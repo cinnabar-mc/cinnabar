@@ -2,11 +2,13 @@
 //! other bone keeping its animated transform relative to its parent.
 
 use hashbrown::HashMap;
-use std::sync::Arc;
+use std::{collections::BTreeMap, sync::Arc};
 
 use super::super::{
-    ActorAnimationStore, BoneTransform, PresentationRevision, RuntimeBone, SkinRenderLayer,
+    ActorAnimationStore, BoneTransform, PresentationRevision, RenderTextureLayer, RuntimeBone,
+    SkinRenderLayer,
     pose::{quat_multiply, rotate_vector, total_scale, with_scale},
+    render::LayerSkeleton,
 };
 
 /// Frames a rig's retained tick transforms survive without being retargeted.
@@ -100,12 +102,34 @@ fn same_bits(left: &[BoneTransform], right: &[BoneTransform]) -> bool {
     left.len() == right.len() && left.iter().zip(right).all(|(a, b)| bits(a) == bits(b))
 }
 
+/// A model a controller draws beside the body, such as a hat, prepared once for retargeting.
+#[derive(Debug)]
+struct ModelRig {
+    skeleton: Arc<LayerSkeleton>,
+    biped: render_model::BipedBones,
+    rest: Vec<BoneTransform>,
+    locals: TickLocals,
+}
+
+impl ModelRig {
+    fn new(skeleton: &Arc<LayerSkeleton>) -> Option<Self> {
+        Some(Self {
+            biped: render_model::BipedBones::new(&skeleton.names),
+            rest: skeleton.compose(&[])?,
+            locals: TickLocals::default(),
+            skeleton: Arc::clone(skeleton),
+        })
+    }
+}
+
 /// Retargeting scratch and each rig's tick-constant transforms, kept across frames so a frame
 /// between ticks only blends and composes.
 #[derive(Debug, Default)]
 pub struct JavaRetargetCache {
     /// By runtime id and slot: the rig's own pose, then its skin layers.
     rigs: HashMap<(u64, usize), (TickLocals, u64)>,
+    /// By runtime id and geometry: the models its controllers draw beside the body.
+    models: HashMap<(u64, u32), (ModelRig, u64)>,
     posed: Vec<bool>,
     output: Vec<BoneTransform>,
     targets: Vec<Option<BoneTransform>>,
@@ -118,6 +142,85 @@ impl JavaRetargetCache {
         self.frame += 1;
         let oldest = self.frame.saturating_sub(RETENTION_FRAMES);
         self.rigs.retain(|_, (_, used)| *used >= oldest);
+        self.models.retain(|_, (_, used)| *used >= oldest);
+    }
+
+    /// Retargets each of `layers` drawing a model of its own by the targets `targets` writes from
+    /// the model's biped indices and rest pose. One it declines keeps its authored pose.
+    pub(crate) fn retarget_models(
+        &mut self,
+        runtime_id: u64,
+        skeletons: &BTreeMap<u32, Option<Arc<LayerSkeleton>>>,
+        layers: &mut [RenderTextureLayer],
+        alpha: f32,
+        mut targets: impl FnMut(
+            &render_model::BipedBones,
+            &[BoneTransform],
+            &mut Vec<Option<BoneTransform>>,
+        ) -> Option<()>,
+    ) {
+        for index in 0..layers.len() {
+            let (done, rest) = layers.split_at_mut(index);
+            let layer = &mut rest[0];
+            let Some(geometry) = layer.geometry else {
+                continue;
+            };
+            // Layers drawing one model share its pose.
+            if let Some(shared) = done.iter().find(|done| done.geometry == layer.geometry) {
+                layer.previous_pose = Arc::clone(&shared.previous_pose);
+                layer.pose = Arc::clone(&shared.pose);
+                continue;
+            }
+            let Some(Some(skeleton)) = skeletons.get(&geometry) else {
+                continue;
+            };
+            let poses = [&*layer.previous_pose, &*layer.pose];
+            let key = (runtime_id, geometry);
+            if let Some(pose) = self.model_pose(key, skeleton, poses, alpha, &mut targets) {
+                layer.previous_pose = Arc::clone(&pose);
+                layer.pose = pose;
+            }
+        }
+    }
+
+    /// One model's pose under its targets; `None` keeps the authored one.
+    fn model_pose(
+        &mut self,
+        key: (u64, u32),
+        skeleton: &Arc<LayerSkeleton>,
+        poses: [&[BoneTransform]; 2],
+        alpha: f32,
+        targets: &mut impl FnMut(
+            &render_model::BipedBones,
+            &[BoneTransform],
+            &mut Vec<Option<BoneTransform>>,
+        ) -> Option<()>,
+    ) -> Option<Arc<[BoneTransform]>> {
+        let bones = &skeleton.bones;
+        if poses.iter().any(|pose| pose.len() != bones.len()) {
+            return None;
+        }
+        let retained = self.models.get(&key);
+        if !retained.is_some_and(|(model, _)| Arc::ptr_eq(&model.skeleton, skeleton)) {
+            self.models
+                .insert(key, (ModelRig::new(skeleton)?, self.frame));
+        }
+        let (model, used) = self.models.get_mut(&key)?;
+        *used = self.frame;
+        targets(&model.biped, &model.rest, &mut self.targets)?;
+        keep_scale(&mut self.targets, poses, alpha);
+        // Frame-sampled poses can change between ticks, so no revision covers them.
+        model.locals.refresh(bones, poses[0], poses[1]);
+        retarget_with(
+            bones,
+            poses,
+            alpha,
+            &self.targets,
+            &model.locals.locals,
+            &mut self.posed,
+            &mut self.output,
+        )?;
+        Some(Arc::from(self.output.as_slice()))
     }
 
     /// [`retarget`] through the retained locals of `key`, borrowing the result.
@@ -151,6 +254,25 @@ impl JavaRetargetCache {
             &mut self.output,
         )?;
         Some(&self.output)
+    }
+}
+
+/// Gives each target its bone's animated scale. A pack hides a part by scaling it away, and a
+/// target at full size would show it again.
+fn keep_scale(
+    targets: &mut [Option<BoneTransform>],
+    [previous, current]: [&[BoneTransform]; 2],
+    alpha: f32,
+) {
+    for (target, (from, to)) in targets.iter_mut().zip(previous.iter().zip(current)) {
+        if let Some(target) = target {
+            let (from, to) = (total_scale(from), total_scale(to));
+            *target = with_scale(
+                target.rotation,
+                translation(*target),
+                std::array::from_fn(|axis| from[axis] + (to[axis] - from[axis]) * alpha),
+            );
+        }
     }
 }
 
@@ -290,7 +412,8 @@ impl ActorAnimationStore {
         )
     }
 
-    /// [`Self::retargeted_pose`] reusing the rig's tick transforms retained in `cache`.
+    /// [`Self::retargeted_pose`] reusing the rig's tick transforms retained in `cache`. The
+    /// targets of a pack's rig keep the scale it animates.
     pub fn retargeted_pose_cached<'c>(
         &self,
         runtime_id: u64,
@@ -299,18 +422,26 @@ impl ActorAnimationStore {
         cache: &'c mut JavaRetargetCache,
     ) -> Option<&'c [BoneTransform]> {
         let (state, revision) = self.rig_with_revision(runtime_id)?;
-        cache.retarget(
-            (runtime_id, BODY_SLOT),
-            revision,
-            state.posed_bones(),
-            [&state.previous, &state.current],
-            alpha.clamp(0.0, 1.0),
-            targets,
-        )
+        let key = (runtime_id, BODY_SLOT);
+        let poses = [&*state.previous, &*state.current];
+        let alpha = alpha.clamp(0.0, 1.0);
+        if !state.pack {
+            return cache.retarget(key, revision, state.posed_bones(), poses, alpha, targets);
+        }
+        let mut scaled = std::mem::take(&mut cache.targets);
+        scaled.clear();
+        scaled.extend_from_slice(targets);
+        keep_scale(&mut scaled, poses, alpha);
+        let posed = cache
+            .retarget(key, revision, state.posed_bones(), poses, alpha, &scaled)
+            .is_some();
+        cache.targets = scaled;
+        posed.then_some(cache.output.as_slice())
     }
 
     /// The animated skin layers at `alpha`, each retargeted by the targets `targets` writes
     /// from its skeleton's biped indices and rest pose, reusing the tick transforms in `cache`.
+    /// They keep a pack's scale as [`Self::retargeted_pose_cached`] does.
     pub fn retargeted_layers(
         &self,
         runtime_id: u64,
@@ -326,21 +457,26 @@ impl ActorAnimationStore {
         let skeletons = state
             .skin_skeleton()
             .map_or(&[][..], |skin| &skin.prepared.layers);
+        let alpha = alpha.clamp(0.0, 1.0);
         // Evaluation emits an ordered subset when a layer fails composition.
         let mut skeletons = skeletons.iter();
         let mut layers = Vec::with_capacity(state.skin.layers.len());
         for (index, layer) in state.skin.layers.iter().enumerate() {
             let skeleton = skeletons.find(|skeleton| skeleton.poses(layer))?;
+            let poses = [&*layer.previous, &*layer.current];
             let mut layer_targets = std::mem::take(&mut cache.targets);
             let written = targets(&skeleton.biped, &skeleton.rest, &mut layer_targets);
             let pose = written.and_then(|()| {
+                if state.pack {
+                    keep_scale(&mut layer_targets, poses, alpha);
+                }
                 cache
                     .retarget(
                         (runtime_id, BODY_SLOT + 1 + index),
                         revision,
                         &skeleton.bones,
-                        [&layer.previous, &layer.current],
-                        alpha.clamp(0.0, 1.0),
+                        poses,
+                        alpha,
                         &layer_targets,
                     )
                     .map(Arc::<[BoneTransform]>::from)

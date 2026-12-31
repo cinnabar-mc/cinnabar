@@ -437,6 +437,14 @@ summary = "The three animation tiers lack full rig history and hardware qualific
 closes_when = "Lobby captures pass on hardware."
 
 [[gap]]
+id = "actors-java-pack-poses"
+kind = "provisional"
+gate = "P4.3-RIGS"
+paths = ["crates/client-presentation/src/actor_publication/java.rs", "crates/actor-animation/src/server_animation.rs"]
+summary = "Java 1.7 animations replace the poses, root motion and ancestor scale a server pack's own controllers give the six body parts, such as sitting on a property; only animations started by packet are kept."
+closes_when = "A pack's special poses are told apart from its standing and walking ones."
+
+[[gap]]
 id = "actors-poly-mesh-limits"
 kind = "unverified"
 gate = "P4.3-RIGS"

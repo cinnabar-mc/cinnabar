@@ -44,6 +44,37 @@ fn retarget_carries_children_with_their_animated_offsets() {
     assert_eq!(posed[1].rotation, half_turn);
 }
 
+/// A target that keeps its bone's animated scale hides or resizes the part and what hangs from it.
+#[test]
+fn kept_scale_resizes_a_target_and_its_children() {
+    let bones = vec![
+        RuntimeBone::default(),
+        RuntimeBone {
+            parent: Some(0),
+            ..Default::default()
+        },
+    ];
+    let identity = [0.0, 0.0, 0.0, 1.0];
+    let pose = |scale: f32| {
+        vec![
+            with_scale(identity, [0.0, 24.0, 0.0], [scale; 3]),
+            with_scale(identity, [0.0, 24.0, 3.0 * scale], [scale; 3]),
+        ]
+    };
+    let half_turn = [0.0, 0.0, 1.0, 0.0];
+    let target = root(half_turn, [1.0, 20.0, 0.0]);
+    for (previous, current, scale) in [(1.0, 1.0, 1.0), (0.0, 0.0, 0.0), (1.0, 0.0, 0.75)] {
+        let (previous, current) = (pose(previous), pose(current));
+        let mut targets = [Some(target), None];
+        keep_scale(&mut targets, [&previous, &current], 0.25);
+        let posed = retarget(&bones, &previous, &current, 0.25, &targets).unwrap();
+        assert_eq!(posed[0].rotation, half_turn);
+        assert_eq!(translation(posed[0]), [1.0, 20.0, 0.0]);
+        assert_eq!(total_scale(&posed[0]), [scale; 3]);
+        assert_eq!(total_scale(&posed[1])[0] == 0.0, scale == 0.0);
+    }
+}
+
 /// Retargeting as it ran before tick transforms were retained: every frame derives each bone's
 /// parent-relative transforms from both poses again.
 fn reference(

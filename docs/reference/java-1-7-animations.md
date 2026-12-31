@@ -66,7 +66,8 @@ Trig uses Java's 65536-entry sine table (angle × 10430.378, truncated, masked).
 ## Kept vanilla or left out
 
 - Swimming, crawling, gliding, sleeping and emoting keep vanilla poses: Java 1.7 has none.
-- Server-authored player rigs and first-person attachables retain their own poses. Uploaded custom/slim skins remain eligible; local emotes drive their animated skin layers with the same sampled pose as the body.
+- A server pack's player model takes Java's body, held items and first-person hand when its skeleton has the six standard parts. Parts keep the scale the pack animates, so hidden ones stay hidden. Models its controllers draw beside the body, such as hats, wings and replaced bodies, follow Java where they turn about the same joints; one with other joints, such as an animal, keeps its authored pose. An animation the server starts keeps the whole authored pose while it moves or turns one of the six parts or a bone they hang from.
+- First-person attachables and player models without the six parts keep their own poses. Uploaded custom/slim skins remain eligible; local emotes drive their animated skin layers with the same sampled pose as the body.
 - Maps, crossbows, tridents, shields, spyglasses and other held attachables keep vanilla's first-person hand; off-hand items keep vanilla placement on Java's arm.
 - Elytra keeps its authored wing poses in both animation modes and hides the separate cape while worn. When a cape is present, its texture replaces the wing texture. The third-person bow pull frames and the cast rod drawn as a stick are not Java's.
 - First-person directional lighting follows Java; environment brightness still comes from the shared Bedrock lightmap. Exact Java lightmap colors, tinted multipass saturation and complete frame lighting remain outside the verified scope.

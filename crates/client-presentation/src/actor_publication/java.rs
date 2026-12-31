@@ -29,6 +29,11 @@ const BOW: &str = assets::facts::VanillaItem::Bow.identifier();
 const BOW_USE_DURATION: u32 = assets::item_use::LONG_WEAPON_USE_TICKS;
 const FILLED_MAP: &str = assets::facts::FILLED_MAP_IDENTIFIER;
 const RIGHT_ARM: usize = 2;
+/// Every standard part, in [`BipedBones`] order.
+const ALL_PARTS: [usize; 6] = [0, 1, 2, 3, 4, 5];
+/// Pixels a model's joint may lie from the standard one it follows; slim arms sit half a pixel
+/// lower.
+const JOINT_TOLERANCE: f32 = 1.0;
 /// Java's `heldItemRight` value for a sword block.
 const JAVA_BLOCKING: u8 = 3;
 const REMOTE_SNEAK_DROP: f32 = 0.125;
@@ -45,6 +50,10 @@ mod mounted_tests;
 #[cfg(test)]
 #[path = "java/clock_tests.rs"]
 mod clock_tests;
+
+#[cfg(test)]
+#[path = "java/pack_tests.rs"]
+mod pack_tests;
 
 /// Java's use of the main-hand `item` at the frame, from the use flag's tick count.
 pub(super) fn java_use(
@@ -182,6 +191,32 @@ fn targets_into(
     Some(())
 }
 
+/// [`targets_into`] for a model the player's controllers draw beside its body, such as a hat or
+/// a replaced body. Parts turning about the standard joints follow Java; a model without any,
+/// such as an animal, yields `None`.
+fn model_targets_into(
+    indices: &BipedBones,
+    rest: &[BoneTransform],
+    pose: &JavaBiped,
+    targets: &mut Vec<Option<BoneTransform>>,
+) -> Option<()> {
+    let standard = JavaBiped::REST.parts();
+    let shared = BipedBones(std::array::from_fn(|part| {
+        indices.0[part].filter(|&index| {
+            rest.get(index).is_some_and(|bone| {
+                let joint = Vec3::from_slice(&bone.translation_scale[..3]);
+                let offset = (joint - standard[part].0.rig_joint()).abs();
+                offset.max_element() <= JOINT_TOLERANCE
+                    && bone.rotation[..3].iter().all(|turn| turn.abs() < 1e-3)
+            })
+        })
+    }));
+    if shared.0.iter().all(Option::is_none) {
+        return None;
+    }
+    targets_into(&shared, rest, pose, &ALL_PARTS, true, targets)
+}
+
 /// Diagnostic rigs may lack the bindings prepared with ordinary geometry.
 fn biped_bones(rig: &ActorRigSnapshot<'_>) -> BipedBones {
     rig.attachments.map_or_else(
@@ -245,6 +280,20 @@ impl PoseScratch {
         )?;
         convert_bones_with(bones, &mut self.render)
     }
+
+    /// Gives the models a posed player's controllers draw beside its body the body's Java pose.
+    pub(super) fn pose_models(
+        &mut self,
+        frame: &mut actor_animation::ActorRenderFrame<'_>,
+        runtime_id: u64,
+        posed: &Posed,
+    ) {
+        frame.retarget_java_models(
+            runtime_id,
+            |indices, rest, targets| model_targets_into(indices, rest, &posed.pose, targets),
+            &mut self.retarget,
+        );
+    }
 }
 
 /// Java's body-yaw rig, pose and animated skin layers for a player at the frame, unless
@@ -259,6 +308,8 @@ pub(super) struct ThirdPerson<'a> {
 pub(super) type PosedPlayers = bevy::platform::collections::HashMap<u64, Posed>;
 
 pub(super) struct Posed {
+    /// The pose of the published bones, which a held frame keeps from an earlier one.
+    pose: JavaBiped,
     pub(super) skin_layers: Vec<SkinRenderLayer>,
     pub(super) cape: JavaCapeInput,
     /// Whether the main hand's sword took the blocking grip.
@@ -303,10 +354,11 @@ impl Posed {
         if !std::mem::take(&mut retained.pending) || held {
             return;
         }
+        let pose = java::java_biped(&retained.input);
         let Some((bones, layers)) = stream
             .authority()
             .actor_rig(body.identity.runtime_id)
-            .and_then(|rig| scratch.biped(stream, &rig, &retained.input, alpha))
+            .and_then(|rig| scratch.biped(stream, &rig, &pose, alpha))
         else {
             self.retained = None;
             return;
@@ -315,17 +367,22 @@ impl Posed {
         body.current_bones = Arc::clone(&bones);
         retained.bones = bones;
         self.skin_layers = layers;
+        self.pose = pose;
     }
 }
 
-/// Whether this player uses the Java body instead of a pack or native posture.
+/// Whether the skeleton has every part Java poses. A pack may replace the player's own.
+fn has_biped(rig: &ActorRigSnapshot<'_>) -> bool {
+    biped_bones(rig)
+        .0
+        .iter()
+        .all(|index| index.is_some_and(|i| i < rig.rest.len()))
+}
+
+/// Whether this player uses the Java body instead of a native posture, a server's animation or
+/// a skeleton Java cannot pose.
 pub(super) fn eligible(rig: &ActorRigSnapshot<'_>) -> bool {
-    !rig.java.vanilla_posture
-        && !render_model::is_pack_rig_id(render_model::EntityRigId(rig.rig.0))
-        && biped_bones(rig)
-            .0
-            .iter()
-            .all(|index| index.is_some_and(|i| i < rig.rest.len()))
+    !rig.java.vanilla_posture && has_biped(rig)
 }
 
 #[cfg(test)]
@@ -390,10 +447,17 @@ pub(super) fn third_person_at<'a>(
             && !retained.pending
             && retained.input.held_right == input.held_right
             && retained.input.aimed_bow == input.aimed_bow)
-            .then_some((retained.bones, posed.skin_layers))
+            .then_some((retained.bones, posed.skin_layers, posed.pose))
     });
     let pending = prior.is_some();
-    let (bones, skin_layers) = prior.or_else(|| scratch.biped(stream, &java_rig, &input, alpha))?;
+    let (bones, skin_layers, pose) = match prior {
+        Some(prior) => prior,
+        None => {
+            let pose = java::java_biped(&input);
+            let (bones, skin_layers) = scratch.biped(stream, &java_rig, &pose, alpha)?;
+            (bones, skin_layers, pose)
+        }
+    };
     let retained = frame.map(|frame| Retained {
         frame,
         revision: rig.presentation_revision,
@@ -415,6 +479,7 @@ pub(super) fn third_person_at<'a>(
         rig: java_rig,
         bones,
         posed: Posed {
+            pose,
             skin_layers,
             cape,
             blocking: input.held_right == JAVA_BLOCKING,
@@ -429,19 +494,19 @@ impl PoseScratch {
         &mut self,
         stream: &WorldStream,
         rig: &ActorRigSnapshot<'_>,
-        input: &JavaBipedInput,
+        pose: &JavaBiped,
         alpha: f32,
     ) -> Option<(Arc<[RenderBoneTransform]>, Vec<SkinRenderLayer>)> {
-        let pose = java::java_biped(input);
-        let parts = [0, 1, 2, 3, 4, 5];
-        let bones = self.retargeted(stream, rig, &pose, &parts, alpha)?;
+        let bones = self.retargeted(stream, rig, pose, &ALL_PARTS, alpha)?;
         let skin_layers = if rig.skin_layers.is_empty() {
             Vec::new()
         } else {
             stream.authority().actor_retargeted_layers(
                 rig.actor.runtime_id,
                 alpha,
-                |indices, rest, targets| targets_into(indices, rest, &pose, &parts, true, targets),
+                |indices, rest, targets| {
+                    targets_into(indices, rest, pose, &ALL_PARTS, true, targets)
+                },
                 &mut self.retarget,
             )?
         };
@@ -650,7 +715,8 @@ fn vanilla_draws(
     main.is_some_and(|item| map(item) || vanilla_attachable(item)) || off.is_some_and(map)
 }
 
-/// Retains the drawn stack through Java's dip while authored player rigs keep their whole hand.
+/// Retains the drawn stack through Java's dip; `None` keeps the whole native hand of a pack's
+/// player without Java's parts.
 /// Attachables read the selected owner's use timing only after their retained stack is adopted.
 pub(super) fn hand_source(
     mut inputs: HandInputs<'_>,
@@ -672,7 +738,7 @@ pub(super) fn hand_source(
         cache.native_pose.apply(&mut inputs);
         rig.held_item_scale = cache.native_pose.held_item_scale;
     }
-    if render_model::is_pack_rig_id(render_model::EntityRigId(rig.rig.0)) {
+    if render_model::is_pack_rig_id(render_model::EntityRigId(rig.rig.0)) && !has_biped(&rig) {
         return None;
     }
     let actor = authority.actor(runtime_id)?;

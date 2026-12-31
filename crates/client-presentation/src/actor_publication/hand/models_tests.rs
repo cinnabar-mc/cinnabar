@@ -240,6 +240,79 @@ fn pack_controllers_hide_a_camera_posed_arm() {
     }
 }
 
+/// A server's player model takes Java's first-person hand like any other. Without every part Java
+/// poses, its hand stays native with its body.
+#[test]
+fn a_pack_player_takes_the_java_hand_with_its_body() {
+    for (main, whole) in [
+        (None, true),
+        (Some("minecraft:diamond_sword"), true),
+        (None, false),
+    ] {
+        let ((mut stream, mut equipment, artwork, input), entities, _) =
+            native_tests::fixture_with_files(main, false, false, true, false, false, |files| {
+                let mut edit = |path: &str, change: &dyn Fn(&mut serde_json::Value)| {
+                    let (_, file) = files.iter_mut().find(|(name, _)| &**name == path).unwrap();
+                    let mut json = serde_json::from_slice(file).unwrap();
+                    change(&mut json);
+                    *file = serde_json::to_vec(&json).unwrap();
+                };
+                edit("models/entity/player.geo.json", &|json| {
+                    json["minecraft:geometry"][0]["bones"]
+                        .as_array_mut()
+                        .unwrap()
+                        .retain(|bone| whole || bone["name"] != "leftleg");
+                });
+                // Vanilla's controller shows the arm of an empty hand only.
+                edit("render_controllers/test.json", &|json| {
+                    json["render_controllers"]["controller.render.test"]["part_visibility"] = serde_json::json!([
+                        {"*": false}, {"rightarm": "query.get_equipped_item_name == ''"}
+                    ]);
+                });
+            });
+        let sample = |stream: &WorldStream, equipment: &mut EquipmentRuntime| {
+            native_tests::hand_source_for_mode(
+                stream,
+                equipment,
+                &artwork,
+                &input,
+                &mut java::HandCache::default(),
+                0.5,
+                true,
+            )
+        };
+        let ordinary = sample(&stream, &mut equipment);
+        let rigs = (0..entities.rig_geometries().len() as u32).collect();
+        equipment.set_pack_layer(Some((Arc::clone(&entities), None, Vec::new())));
+        stream.set_pack_entities(Some((entities, rigs)));
+        let mut feed = native_tests::player_feed();
+        feed.first_person = true;
+        feed.main_hand = main.map(Arc::from);
+        stream.sync_local_player_pose(&feed);
+        stream.prepare_actor_appearance_fixture();
+        stream.advance_actor_interpolation_frame(6);
+        let rig = stream.authority().actor_rig(1).unwrap().rig;
+        assert!(render_model::is_pack_rig_id(render_model::EntityRigId(
+            rig.0
+        )));
+        let packed = sample(&stream, &mut equipment);
+        let item_camera = |source: &HandSource| {
+            source.items[0]
+                .as_ref()
+                .and_then(|(item, _)| item.java_camera)
+        };
+        assert_eq!(ordinary.body_camera.is_some(), main.is_none());
+        assert_eq!(item_camera(&ordinary).is_some(), main.is_some());
+        if whole {
+            assert_eq!(packed.body_camera, ordinary.body_camera);
+            assert_eq!(item_camera(&packed), item_camera(&ordinary));
+        } else {
+            assert!(packed.body_camera.is_none(), "the native arm moves alone");
+        }
+        assert_eq!(packed.body.is_some(), main.is_none());
+    }
+}
+
 /// Every controller drawing the skin reaches the hand's pass, at the player's own placement.
 #[test]
 fn every_skin_layer_of_a_pack_reaches_the_hand_pass() {

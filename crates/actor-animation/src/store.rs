@@ -574,6 +574,12 @@ impl ActorAnimationStore {
         if state.previous.len() != state.current.len() {
             return None;
         }
+        let mut java = state.java.motion;
+        java.vanilla_posture |= state.pack
+            && self
+                .pack
+                .as_ref()
+                .is_some_and(|pack| state.server_poses_biped(&pack.assets));
         Some(ActorRigSnapshot {
             placement_frame: state.placement_frame,
             actor,
@@ -649,7 +655,7 @@ impl ActorAnimationStore {
                 },
                 state,
             ),
-            java: state.java.motion,
+            java,
             java_equipped: state.java.equipped(),
             presentation_revision: self.revision(actor, state),
         })
