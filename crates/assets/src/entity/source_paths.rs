@@ -10,12 +10,57 @@ pub const GLINT_TEXTURE_IDENTIFIERS: [&str; 2] = [
 ];
 /// Paper artwork sampled behind a filled map's server image.
 pub const MAP_BACKGROUND_TEXTURE_IDENTIFIER: &str = "textures/map/map_background";
+/// Four-by-four atlas of the sixteen marker icons drawn on maps.
+pub const MAP_ICONS_TEXTURE_IDENTIFIER: &str = "textures/map/map_icons";
+/// Individual eight-pixel structure icons for map decoration types 17 through 29.
+pub const MAP_STRUCTURE_TEXTURE_IDENTIFIERS: [&str; 13] = [
+    "textures/map/village_desert",
+    "textures/map/village_plains",
+    "textures/map/village_savanna",
+    "textures/map/village_snowy",
+    "textures/map/village_taiga",
+    "textures/map/jungle_temple",
+    "textures/map/swamp_hut",
+    "textures/map/trial_chambers",
+    "textures/map/abandoned_camp",
+    "textures/map/ancient_city",
+    "textures/map/mineshaft",
+    "textures/map/desert_pyramid",
+    "textures/map/warm_ocean_ruins",
+];
+
+/// Which source artwork a map decoration type samples.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MapDecorationArt {
+    /// A tile in [`MAP_ICONS_TEXTURE_IDENTIFIER`], laid out in row-major 4x4 order.
+    Atlas { tile: u8 },
+    /// One of [`MAP_STRUCTURE_TEXTURE_IDENTIFIERS`].
+    Standalone(&'static str),
+}
+
+/// Resolves a Bedrock map decoration type to its source texture, skipping `NoDraw` and unknown ids.
+#[must_use]
+pub fn map_decoration_art(image_type: i8) -> Option<MapDecorationArt> {
+    match image_type {
+        0..=15 => Some(MapDecorationArt::Atlas {
+            tile: image_type as u8,
+        }),
+        17..=29 => Some(MapDecorationArt::Standalone(
+            MAP_STRUCTURE_TEXTURE_IDENTIFIERS[(image_type - 17) as usize],
+        )),
+        _ => None,
+    }
+}
 
 /// Shared equipment images retained alongside authored attachable textures.
 pub fn shared_equipment_textures() -> impl Iterator<Item = &'static str> {
     GLINT_TEXTURE_IDENTIFIERS
         .into_iter()
-        .chain([MAP_BACKGROUND_TEXTURE_IDENTIFIER])
+        .chain([
+            MAP_BACKGROUND_TEXTURE_IDENTIFIER,
+            MAP_ICONS_TEXTURE_IDENTIFIER,
+        ])
+        .chain(MAP_STRUCTURE_TEXTURE_IDENTIFIERS)
 }
 
 pub const BED_GEOMETRY_IDENTIFIER: &str = "geometry.bed";

@@ -102,12 +102,29 @@ fn the_viewer_yaw_turns_the_model_front_toward_the_eye() {
 #[test]
 fn map_pixels_unpack_red_first_and_keys_track_revisions() {
     assert_eq!(
-        maps::map_canvas(&[0x4433_2211]),
+        maps::map_canvas(&[0x4433_2211], &[], false, None),
         vec![0x11, 0x22, 0x33, 0x44]
     );
-    assert_ne!(maps::map_cache_key(1, 1), maps::map_cache_key(1, 2));
-    assert_ne!(maps::map_cache_key(1, 1), maps::map_cache_key(2, 1));
-    assert_eq!(maps::map_cache_key(5, 9), maps::map_cache_key(5, 9));
+    assert_ne!(
+        maps::map_cache_key(1, 1, false, 0),
+        maps::map_cache_key(1, 2, false, 0)
+    );
+    assert_ne!(
+        maps::map_cache_key(1, 1, false, 0),
+        maps::map_cache_key(2, 1, false, 0)
+    );
+    assert_ne!(
+        maps::map_cache_key(1, 1, false, 0),
+        maps::map_cache_key(1, 1, true, 0)
+    );
+    assert_ne!(
+        maps::map_cache_key(1, 1, false, 0),
+        maps::map_cache_key(1, 1, false, 1)
+    );
+    assert_eq!(
+        maps::map_cache_key(5, 9, false, 0),
+        maps::map_cache_key(5, 9, false, 0)
+    );
 }
 
 /// Bell state must not accumulate for every bell ever seen.
@@ -205,7 +222,7 @@ fn framed_map_wire_colors_reach_the_rgba_canvas() {
         panic!("valid map pixels must reach the frame");
     };
     assert_eq!(
-        maps::map_canvas(&event.pixels),
+        maps::map_canvas(&event.pixels, &[], false, None),
         expected.concat(),
         "framed map must preserve wire colors and alpha"
     );

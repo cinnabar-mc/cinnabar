@@ -57,18 +57,55 @@ pub(super) fn request_missing_maps(
     }
 }
 
-/// Cache key for a map image at one revision.
-pub(super) fn map_cache_key(map_id: i64, revision: u64) -> u64 {
+/// Cache key for a map image at one revision, decoration visibility and texture catalog.
+pub(super) fn map_cache_key(
+    map_id: i64,
+    revision: u64,
+    show_decorations: bool,
+    texture_generation: u64,
+) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    (map_id, revision).hash(&mut hasher);
+    (map_id, revision, show_decorations, texture_generation).hash(&mut hasher);
     hasher.finish()
 }
 
-/// A 128x128 RGBA8 canvas from packed map pixels (red in the low byte).
-pub(super) fn map_canvas(pixels: &[u32]) -> Vec<u8> {
-    pixels
-        .iter()
-        .flat_map(|pixel| pixel.to_le_bytes())
-        .collect()
+/// Resolves a framed map's atlas cell, drawing decorations when the item enables them.
+pub(super) fn framed_map(
+    stream: &chunk_pipeline::WorldStream,
+    scene: &mut render_model::BlockEntityScene,
+    id: i64,
+    show_decorations: bool,
+    texture_generation: u64,
+    equipment: Option<&client_presentation::presentation::equipment::EquipmentRuntime>,
+    rotation_degrees: f32,
+) -> Option<render_model::block_entity::FramedMap> {
+    let image = stream.map_image(id)?;
+    let image = scene.map_rect(
+        map_cache_key(id, image.revision, show_decorations, texture_generation),
+        || {
+            map_canvas(
+                &image.pixels,
+                &image.decorations,
+                show_decorations,
+                equipment,
+            )
+        },
+    )?;
+    Some(render_model::block_entity::FramedMap {
+        image,
+        rotation_degrees,
+    })
+}
+
+/// A 128x128 RGBA8 canvas from packed map pixels and their server decorations.
+pub(super) fn map_canvas(
+    pixels: &[u32],
+    decorations: &[protocol::MapDecoration],
+    show_decorations: bool,
+    equipment: Option<&client_presentation::presentation::equipment::EquipmentRuntime>,
+) -> Vec<u8> {
+    client_presentation::map_render::map_canvas(pixels, decorations, show_decorations, |id| {
+        equipment.and_then(|equipment| equipment.map_texture(id))
+    })
 }

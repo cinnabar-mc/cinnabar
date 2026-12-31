@@ -2,10 +2,11 @@
 
 use super::{decode_extra_nbt, read_u16_le, root_tag};
 
-/// Reads a signed map identity from a root long or a decimal string.
-#[must_use]
-pub fn item_map_id(extra_data: &[u8]) -> Option<i64> {
-    let nbt = decode_extra_nbt(extra_data)?;
+/// Root byte marking a map that shows players.
+pub(super) const DISPLAY_PLAYERS: &[u8] = b"map_display_players";
+
+/// Reads the signed map identity from a decoded root compound.
+fn map_id_from_nbt(nbt: &[u8]) -> Option<i64> {
     if let Some(payload) = root_tag(&mut &*nbt, 4, b"map_uuid") {
         return Some(i64::from_le_bytes(payload.get(..8)?.try_into().ok()?));
     }
@@ -14,16 +15,51 @@ pub fn item_map_id(extra_data: &[u8]) -> Option<i64> {
     map_id_from_decimal(payload.get(..length)?)
 }
 
-/// Root byte marking a map that shows players.
-pub(super) const DISPLAY_PLAYERS: &[u8] = b"map_display_players";
+/// Whether the decoded root compound's display byte is set.
+fn displays_players_from_nbt(nbt: &[u8]) -> bool {
+    root_tag(&mut &*nbt, 1, DISPLAY_PLAYERS)
+        .and_then(|payload| payload.first())
+        .is_some_and(|&value| value != 0)
+}
+
+/// A map item's saved image identity and whether its decorations are displayed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MapItemRef {
+    pub id: i64,
+    /// The item's `map_display_players` tag, which enables map decorations.
+    pub display_players: bool,
+}
+
+impl MapItemRef {
+    #[must_use]
+    pub const fn new(id: i64, display_players: bool) -> Self {
+        Self {
+            id,
+            display_players,
+        }
+    }
+}
+
+/// Reads a map's identity and decoration display flag from a root long or decimal string.
+#[must_use]
+pub fn item_map(extra_data: &[u8]) -> Option<MapItemRef> {
+    let nbt = decode_extra_nbt(extra_data)?;
+    Some(MapItemRef::new(
+        map_id_from_nbt(nbt)?,
+        displays_players_from_nbt(nbt),
+    ))
+}
+
+/// Reads a signed map identity from a root long or a decimal string.
+#[must_use]
+pub fn item_map_id(extra_data: &[u8]) -> Option<i64> {
+    map_id_from_nbt(decode_extra_nbt(extra_data)?)
+}
 
 /// Whether a filled or empty map's user data marks it as one that shows players.
 #[must_use]
 pub fn item_map_displays_players(extra_data: &[u8]) -> bool {
-    decode_extra_nbt(extra_data)
-        .and_then(|nbt| root_tag(&mut &*nbt, 1, DISPLAY_PLAYERS))
-        .and_then(|payload| payload.first())
-        .is_some_and(|&value| value != 0)
+    decode_extra_nbt(extra_data).is_some_and(displays_players_from_nbt)
 }
 
 /// Parses a signed decimal prefix after ASCII whitespace, rejecting missing digits and overflow.
@@ -122,6 +158,25 @@ mod tests {
                 "{source:?}"
             );
         }
+    }
+
+    #[test]
+    fn map_display_players_tracks_the_byte_tag() {
+        // Replace the single root long with a compound carrying both tags.
+        let mut with_flag = vec![
+            255, 255, 1, 10, 0, 0, 4, 8, 0, b'm', b'a', b'p', b'_', b'u', b'u', b'i', b'd',
+        ];
+        with_flag.extend_from_slice(&266i64.to_le_bytes());
+        with_flag.extend_from_slice(&[1, DISPLAY_PLAYERS.len() as u8, 0]);
+        with_flag.extend_from_slice(DISPLAY_PLAYERS);
+        with_flag.extend_from_slice(&[1, 0]);
+        assert_eq!(item_map(&with_flag), Some(MapItemRef::new(266, true)));
+        assert_eq!(item_map_id(&with_flag), Some(266));
+        let flag_index = with_flag.len() - 2;
+        with_flag[flag_index] = 0;
+        assert_eq!(item_map(&with_flag), Some(MapItemRef::new(266, false)));
+        let without_flag = extra(4, &266i64.to_le_bytes());
+        assert_eq!(item_map(&without_flag), Some(MapItemRef::new(266, false)));
     }
 
     #[test]

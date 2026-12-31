@@ -278,6 +278,7 @@ fn source_with_equipment_and_map(
                     width: pixels.len() as u32,
                     height: 1,
                     pixels: pixels.into(),
+                    decorations: None,
                 }),
             )
             .unwrap();
@@ -339,7 +340,7 @@ fn source_with_equipment_and_map(
         main: identifier.map(|identifier| WornItem {
             trim: None,
             variant: Default::default(),
-            map_id: map_data.map(|(id, _)| id),
+            map_id: map_data.map(|(id, _)| protocol::MapItemRef::new(id, true)),
             shield_pattern: None,
             charged_projectile: None,
             use_facts: client_world::EffectiveItemUse::default(),

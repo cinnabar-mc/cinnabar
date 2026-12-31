@@ -242,6 +242,18 @@ pub struct BlockEntityUpdateEvent {
 /// Side of a map image in pixels.
 pub const MAP_IMAGE_SIDE: u32 = 128;
 
+/// One server-sent map decoration. `x` and `y` are signed byte offsets from the map center in
+/// half-pixel units; `color` is little-endian ARGB tint with its alpha channel ignored by the
+/// client. Decoration labels are not drawn by the Bedrock client.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MapDecoration {
+    pub image_type: i8,
+    pub rotation: u8,
+    pub x: i8,
+    pub y: i8,
+    pub color: i32,
+}
+
 /// A received map image rectangle, with RGBA pixels and red in the low byte. An empty rectangle
 /// announces saved map data without changing any pixels.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -254,6 +266,8 @@ pub struct MapDataEvent {
     pub width: u32,
     pub height: u32,
     pub pixels: Arc<[u32]>,
+    /// Present when this packet replaces the map's decorations; `None` keeps the previous list.
+    pub decorations: Option<Arc<[MapDecoration]>>,
 }
 
 /// The server opening the sign editor for one face of the sign at `position`.

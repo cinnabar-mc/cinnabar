@@ -41,7 +41,9 @@ pub use poly_mesh::{EntityGeometryPolyCorner, EntityGeometryPolyMesh};
 pub use source_paths::{
     ACTOR_GLINT_TEXTURE_IDENTIFIER, BED_GEOMETRY_IDENTIFIER, CAPE_GEOMETRY_IDENTIFIER,
     ELYTRA_GEOMETRY_IDENTIFIER, GLINT_TEXTURE_IDENTIFIERS, ITEM_GLINT_TEXTURE_IDENTIFIER,
-    LEGACY_ENTITY_GEOMETRY_PATH, MAP_BACKGROUND_TEXTURE_IDENTIFIER, shared_equipment_textures,
+    LEGACY_ENTITY_GEOMETRY_PATH, MAP_BACKGROUND_TEXTURE_IDENTIFIER, MAP_ICONS_TEXTURE_IDENTIFIER,
+    MAP_STRUCTURE_TEXTURE_IDENTIFIERS, MapDecorationArt, map_decoration_art,
+    shared_equipment_textures,
 };
 use source_paths::{validate_relative_path, validate_symbol_source};
 pub use texture_mesh::{EntityGeometryTextureMesh, MAX_ENTITY_GEOMETRY_TEXTURE_MESHES};

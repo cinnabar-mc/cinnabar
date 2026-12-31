@@ -3,13 +3,18 @@
 use crate::raw_packet::decode_packet_raw;
 use bytes::Buf;
 
+use bedrock_protocol_1_26_70::enums::MapDecorationType;
 use bedrock_protocol_1_26_70::packets::{
     BlockEvent, ClientboundMapItemData, ContainerOpen, OpenSign,
 };
-use bedrock_protocol_1_26_70::types::{ActorUniqueID, BlockPos};
+use bedrock_protocol_1_26_70::types::{
+    ActorUniqueID, BlockPos, MapDecoration as WireMapDecoration, MceColor,
+};
 
 use super::*;
-use crate::{BlockEventEvent, MapDataEvent, OpenCommandBlockEvent, OpenSignEvent, WorldEvent};
+use crate::{
+    BlockEventEvent, MapDataEvent, MapDecoration, OpenCommandBlockEvent, OpenSignEvent, WorldEvent,
+};
 
 #[test]
 fn block_event_packets_normalize_with_the_current_dimension() {
@@ -77,6 +82,7 @@ fn map_pixel_updates_normalize_and_out_of_range_rectangles_are_skipped() {
             width: 2,
             height: 2,
             pixels: vec![1, 2, 3, 4].into(),
+            decorations: None,
         }))
     );
     // Past the 128-pixel edge, and a pixel count that does not match the rectangle.
@@ -147,9 +153,119 @@ fn creation_without_pixels_announces_an_unpainted_saved_map() {
             width: 0,
             height: 0,
             pixels: Default::default(),
+            decorations: None,
         }))
     );
     assert_eq!(decode_map(ClientboundMapItemData::default()), None);
+}
+
+#[test]
+fn map_decorations_normalize_signed_offsets_rotation_and_tint() {
+    let packet = ClientboundMapItemData {
+        map_id: ActorUniqueID(77),
+        decorations: Some(vec![
+            WireMapDecoration {
+                image_type: MapDecorationType::Monument,
+                rotation: wire::U8(8),
+                x: wire::U8(228),
+                y: wire::U8(12),
+                label: wire::Str::from_static("ignored label"),
+                color: MceColor(0xffff_0000u32 as i32),
+            },
+            WireMapDecoration {
+                image_type: MapDecorationType::MarkerWhite,
+                rotation: wire::U8(0),
+                x: wire::U8(127),
+                y: wire::U8(128),
+                label: wire::Str::from_static(""),
+                color: MceColor(-1),
+            },
+        ]),
+        ..Default::default()
+    };
+    assert_eq!(
+        decode_map(packet),
+        Some(WorldEvent::MapData(MapDataEvent {
+            map_id: 77,
+            initialized_ids: Default::default(),
+            start_x: 0,
+            start_y: 0,
+            width: 0,
+            height: 0,
+            pixels: Default::default(),
+            decorations: Some(
+                vec![
+                    MapDecoration {
+                        image_type: 15,
+                        rotation: 8,
+                        x: -28,
+                        y: 12,
+                        color: 0xffff_0000u32 as i32,
+                    },
+                    MapDecoration {
+                        image_type: 0,
+                        rotation: 0,
+                        x: 127,
+                        y: -128,
+                        color: -1,
+                    },
+                ]
+                .into()
+            ),
+        }))
+    );
+}
+
+#[test]
+fn decoration_only_map_packets_update_without_pixels() {
+    let packet = ClientboundMapItemData {
+        map_id: ActorUniqueID(77),
+        decorations: Some(vec![WireMapDecoration {
+            image_type: MapDecorationType::MarkerWhite,
+            rotation: wire::U8(3),
+            x: wire::U8(0),
+            y: wire::U8(255),
+            label: wire::Str::from_static(""),
+            color: MceColor(-1),
+        }]),
+        ..Default::default()
+    };
+    assert_eq!(
+        decode_map(packet),
+        Some(WorldEvent::MapData(MapDataEvent {
+            map_id: 77,
+            initialized_ids: Default::default(),
+            start_x: 0,
+            start_y: 0,
+            width: 0,
+            height: 0,
+            pixels: Default::default(),
+            decorations: Some(
+                vec![MapDecoration {
+                    image_type: 0,
+                    rotation: 3,
+                    x: 0,
+                    y: -1,
+                    color: -1,
+                }]
+                .into()
+            ),
+        }))
+    );
+    // A partial pixel rectangle is invalid even when it carries decorations.
+    assert_eq!(
+        decode_map(ClientboundMapItemData {
+            map_id: ActorUniqueID(77),
+            width: Some(wire::ZigZag32(2)),
+            height: Some(wire::ZigZag32(2)),
+            start_x: Some(wire::ZigZag32(127)),
+            start_y: Some(wire::ZigZag32(0)),
+            pixels: Some(vec![wire::U32LE(1); 4]),
+            decorations: Some(vec![]),
+            ..Default::default()
+        }),
+        None
+    );
 }
 
 /// A `ContainerOpen` for `container_type` over `target_actor`.

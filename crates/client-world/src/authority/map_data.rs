@@ -1,8 +1,9 @@
 //! Authoritative map images assembled from server pixel updates.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
-use protocol::{MAP_IMAGE_SIDE, MapDataEvent};
+use protocol::{MAP_IMAGE_SIDE, MapDataEvent, MapDecoration};
 
 use super::WorldAuthority;
 
@@ -10,6 +11,8 @@ use super::WorldAuthority;
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct MapImage {
     pub pixels: Vec<u32>,
+    /// Decorations drawn over the map image, replaced by each packet that carries them.
+    pub decorations: Arc<[MapDecoration]>,
     /// Changes on every applied update.
     pub revision: u64,
 }
@@ -33,6 +36,7 @@ impl MapImages {
             .or_default()
             .get_or_insert_with(|| MapImage {
                 pixels: vec![0; MAP_IMAGE_SIDE as usize * MAP_IMAGE_SIDE as usize],
+                decorations: Default::default(),
                 revision: 0,
             })
     }
@@ -63,18 +67,30 @@ impl MapImages {
         }
         let image = self.saved(event.map_id);
         let width = event.width as usize;
-        for row in 0..event.height as usize {
-            let target = (event.start_y as usize + row) * side + event.start_x as usize;
-            let source = row * width;
-            let (Some(destination), Some(pixels)) = (
-                image.pixels.get_mut(target..target + width),
-                event.pixels.get(source..source + width),
-            ) else {
-                continue;
-            };
-            destination.copy_from_slice(pixels);
+        let mut changed = false;
+        if width != 0 && event.height != 0 {
+            for row in 0..event.height as usize {
+                let target = (event.start_y as usize + row) * side + event.start_x as usize;
+                let source = row * width;
+                let (Some(destination), Some(pixels)) = (
+                    image.pixels.get_mut(target..target + width),
+                    event.pixels.get(source..source + width),
+                ) else {
+                    continue;
+                };
+                destination.copy_from_slice(pixels);
+            }
+            changed = true;
         }
-        image.revision = image.revision.wrapping_add(1);
+        if let Some(decorations) = &event.decorations
+            && image.decorations.as_ref() != decorations.as_ref()
+        {
+            image.decorations = Arc::clone(decorations);
+            changed = true;
+        }
+        if changed {
+            image.revision = image.revision.wrapping_add(1);
+        }
     }
 }
 
@@ -118,6 +134,7 @@ mod tests {
             width,
             height: 2,
             pixels: Arc::from(vec![value; (width * 2) as usize]),
+            decorations: None,
         }
     }
 
@@ -153,6 +170,7 @@ mod tests {
             width: 0,
             height: 0,
             pixels: Default::default(),
+            decorations: None,
         };
         images.apply(&empty);
         assert!(
@@ -167,6 +185,42 @@ mod tests {
         let painted = images.get(3).unwrap().pixels.clone();
         images.apply(&empty);
         assert_eq!(images.get(3).unwrap().pixels, painted);
+    }
+
+    #[test]
+    fn decoration_only_updates_replace_and_clear_without_touching_pixels() {
+        let mut images = MapImages::default();
+        images.apply(&event(3, 0, 1, 0x44332211));
+        let decoration = MapDecoration {
+            image_type: 14,
+            rotation: 4,
+            x: -96,
+            y: 32,
+            color: -1,
+        };
+        let update = |decorations| MapDataEvent {
+            map_id: 3,
+            initialized_ids: Default::default(),
+            start_x: 0,
+            start_y: 0,
+            width: 0,
+            height: 0,
+            pixels: Default::default(),
+            decorations,
+        };
+        images.apply(&update(Some(vec![decoration].into())));
+        let image = images.get(3).unwrap();
+        assert_eq!(image.pixels[MAP_IMAGE_SIDE as usize], 0x44332211);
+        assert_eq!(image.decorations.as_ref(), &[decoration]);
+        assert_eq!(image.revision, 2);
+        images.apply(&update(Some(vec![decoration].into())));
+        assert_eq!(images.get(3).unwrap().revision, 2);
+        images.apply(&update(Some(vec![].into())));
+        let image = images.get(3).unwrap();
+        assert!(image.decorations.is_empty());
+        assert_eq!(image.revision, 3);
+        images.apply(&update(None));
+        assert_eq!(images.get(3).unwrap().revision, 3);
     }
 
     #[test]

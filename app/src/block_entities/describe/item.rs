@@ -8,6 +8,16 @@ pub(super) fn map_id(stack: &NbtCompound) -> Option<i64> {
         .or_else(|| protocol::map_id_from_decimal(tag.string("map_uuid")?.as_bytes()))
 }
 
+/// Reads the item tag that enables decorations on a framed map.
+pub(super) fn map_display_players(stack: &NbtCompound) -> bool {
+    matches!(
+        stack
+            .compound("tag")
+            .and_then(|tag| tag.get("map_display_players")),
+        Some(world::NbtValue::Byte(value)) if *value != 0
+    )
+}
+
 /// Reads a usable retained item stack.
 pub(super) fn held_item(stack: &NbtCompound) -> Option<HeldItem> {
     let name = stack.string("Name").filter(|name| !name.is_empty())?;

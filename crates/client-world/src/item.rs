@@ -10,7 +10,7 @@ pub use use_profile::{
 use assets::{ItemStackIdentity, ItemVisualRoute, RuntimeEntityAssets};
 use protocol::{
     ActorHandedness, ArmorEquipmentEvent, EquipmentEvent, ItemRegistryEntry, ItemRegistryEvent,
-    ItemRegistryVersion, NetworkItemStack,
+    ItemRegistryVersion, MapItemRef, NetworkItemStack,
 };
 use sha2::{Digest, Sha256};
 
@@ -53,8 +53,8 @@ pub struct CanonicalItemStack {
     pub visual: ItemVisualRoute,
     /// Projectile a loaded crossbow holds; `None` for any uncharged stack.
     pub charged_projectile: Option<Arc<str>>,
-    /// Signed image identity retained independently of visual metadata.
-    pub map_id: Option<i64>,
+    /// Signed image identity and decoration display flag retained independently of visual metadata.
+    pub map_id: Option<MapItemRef>,
     /// Shield cloth colors and overlays retained from this admitted stack.
     pub shield_pattern: Option<Arc<render_api::ShieldPattern>>,
     /// Projectile drawing facts resolved when this stack enters canonical admission.
@@ -664,7 +664,7 @@ impl ItemStateStore {
         item.damage = protocol::item_stack_damage(stack);
         item.enchanted = protocol::item_has_enchantment_list(&stack.extra_data);
         item.trim = protocol::item_trim(&stack.extra_data);
-        item.map_id = protocol::item_map_id(&stack.extra_data);
+        item.map_id = protocol::item_map(&stack.extra_data);
         item.shield_pattern = item
             .identifier
             .as_deref()

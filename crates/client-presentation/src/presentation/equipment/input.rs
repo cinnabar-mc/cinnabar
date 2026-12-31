@@ -490,7 +490,7 @@ pub fn local_held_map_ids(
         let authority = stream.authority();
         let identifier = authority.stack_identifier(stack)?;
         (&*identifier == assets::facts::FILLED_MAP_IDENTIFIER)
-            .then(|| held_map_id(&authority.canonical_item_stack(stack)?))
+            .then(|| held_map_id(&authority.canonical_item_stack(stack)?).map(|map| map.id))
             .flatten()
     };
     [
@@ -505,7 +505,7 @@ pub fn local_held_map_ids(
 }
 
 /// The map id a held stack draws, matching the filled-map item [`worn_item`] would report.
-fn held_map_id(item: &CanonicalItemStack) -> Option<i64> {
+fn held_map_id(item: &CanonicalItemStack) -> Option<protocol::MapItemRef> {
     (!item.identity.is_empty()
         && item.identifier.as_deref() == Some(assets::facts::FILLED_MAP_IDENTIFIER))
     .then_some(item.map_id)
@@ -550,7 +550,7 @@ mod tests {
     #[test]
     fn held_map_ids_match_the_worn_filled_maps() {
         let with_map = |identifier: &str, empty: bool| CanonicalItemStack {
-            map_id: Some(7),
+            map_id: Some(protocol::MapItemRef::new(7, true)),
             identity: if empty {
                 assets::ItemStackIdentity::empty()
             } else {
@@ -561,7 +561,7 @@ mod tests {
         for (item, expected) in [
             (
                 with_map(assets::facts::FILLED_MAP_IDENTIFIER, false),
-                Some(7),
+                Some(protocol::MapItemRef::new(7, true)),
             ),
             (with_map("minecraft:stick", false), None),
             (with_map(assets::facts::FILLED_MAP_IDENTIFIER, true), None),

@@ -11,9 +11,9 @@ use bevy::prelude::{
 };
 use render_model::{
     AtlasRect, BellModel, BlockEntityKind, BlockEntityLight, BlockEntityScene,
-    BlockEntitySubmission, ConduitModel, CrackShape, CrackShapeCache, FramedMap, SceneClock,
-    SignFace, SignModel, StaticItemPlacement, item_frame_block_transform,
-    item_frame_item_transform, matrix_rows,
+    BlockEntitySubmission, ConduitModel, CrackShape, CrackShapeCache, SceneClock, SignFace,
+    SignModel, StaticItemPlacement, item_frame_block_transform, item_frame_item_transform,
+    matrix_rows,
 };
 use session_scope::{SessionScopeExt, SessionScoped};
 use ui::TextLayoutCache;
@@ -301,7 +301,10 @@ pub(crate) fn update_block_entity_scene(
     collisions: Res<PhysicsCollisionRegistries>,
     view: Res<LocalViewPose>,
     ui: Res<UiRuntimeResource>,
-    time: Res<Time<Real>>,
+    (equipment, time): (
+        Option<Res<client_presentation::presentation::equipment::EquipmentRuntime>>,
+        Res<Time<Real>>,
+    ),
     font: Res<BlockEntityFont>,
     mut runtime: ResMut<BlockEntityRuntime>,
     mut scene: ResMut<render_scene::BlockEntitySceneResource>,
@@ -332,6 +335,11 @@ pub(crate) fn update_block_entity_scene(
         .as_deref()
         .map(|profiler| profiler.time(render_scene::RuntimeStage::BlockEntities));
     let now_seconds = time.elapsed_secs_f64();
+    let map_texture_generation = equipment.as_deref().map_or(
+        0,
+        client_presentation::presentation::equipment::EquipmentRuntime::map_texture_generation,
+    );
+    let equipment = equipment.as_deref();
     let clock = SceneClock {
         ticks: now_seconds * TICKS_PER_SECOND,
     };
@@ -599,6 +607,8 @@ pub(crate) fn update_block_entity_scene(
                 now_seconds,
                 font: &font.0,
                 readers: &readers,
+                equipment,
+                map_texture_generation,
             };
             let first_held = held.len();
             let kind = if hidden && matches!(template, Template::Beacon { .. }) {
@@ -762,6 +772,8 @@ struct FrameContext<'a> {
     font: &'a RuntimeFontCatalog,
     /// Samples player eyes only when an enchanting book needs a tick.
     readers: &'a dyn Fn() -> Vec<Vec3>,
+    equipment: Option<&'a client_presentation::presentation::equipment::EquipmentRuntime>,
+    map_texture_generation: u64,
 }
 
 /// Yaw that turns a front-toward--Z model to face `eye` from `position`.
@@ -861,23 +873,27 @@ fn resolve(
             item,
             rotation_degrees,
             map_id,
+            map_display_players,
         } => {
-            let (mut model, rotation_degrees, map_id) = (*model, *rotation_degrees, *map_id);
+            let (mut model, rotation_degrees, map_id, map_display_players) =
+                (*model, *rotation_degrees, *map_id, *map_display_players);
             if let Some(id) = map_id
                 && stream.map_image(id).is_none()
             {
                 runtime.missing_maps.push(id);
             }
             let map = map_id.and_then(|id| {
-                let image = stream.map_image(id)?;
-                scene.map_rect(maps::map_cache_key(id, image.revision), || {
-                    maps::map_canvas(&image.pixels)
-                })
+                maps::framed_map(
+                    stream,
+                    scene,
+                    id,
+                    map_display_players,
+                    context.map_texture_generation,
+                    context.equipment,
+                    rotation_degrees,
+                )
             });
-            model.map = map.map(|image| FramedMap {
-                image,
-                rotation_degrees,
-            });
+            model.map = map;
             if let (Some(item), None) = (item, map)
                 && item.identifier.as_ref() != assets::facts::FILLED_MAP_IDENTIFIER
             {

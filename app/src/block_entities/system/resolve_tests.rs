@@ -76,6 +76,8 @@ impl Fixture {
             now_seconds: now,
             font: &self.font,
             readers: &|| self.readers.clone(),
+            equipment: None,
+            map_texture_generation: 0,
         };
         resolve(
             template,
@@ -371,6 +373,7 @@ fn hidden_entities_keep_lids_rings_and_map_requests() {
         item: None,
         rotation_degrees: 0.0,
         map_id: Some(5),
+        map_display_players: false,
     };
     for now in [10.0, 10.25] {
         fixture.runtime.lids.begin();
@@ -435,6 +438,7 @@ fn framed_filled_maps_wait_for_pixels_without_drawing_the_inventory_icon() {
                 }),
                 rotation_degrees: 90.0,
                 map_id,
+                map_display_players: true,
             };
             let Some(BlockEntityKind::ItemFrame(model)) =
                 fixture.resolve(&template, [0, 64, 0], (0.0, 0.0), false)
@@ -461,6 +465,7 @@ fn framed_filled_maps_wait_for_pixels_without_drawing_the_inventory_icon() {
                         width: 1,
                         height: 1,
                         pixels: Arc::from([0xff123456]),
+                        decorations: None,
                     }),
                 )
                 .unwrap();
@@ -495,6 +500,7 @@ fn framed_ordinary_items_keep_their_icon_without_map_data() {
             }),
             rotation_degrees: 0.0,
             map_id: None,
+            map_display_players: false,
         };
         assert!(matches!(
             fixture.resolve(&template, [0, 64, 0], (0.0, 0.0), false),
@@ -651,6 +657,7 @@ fn item_holders() -> Vec<Template> {
                 item: Some(item.clone()),
                 rotation_degrees: turn as f32 * render_model::ITEM_FRAME_ROTATION_STEP_DEGREES,
                 map_id: None,
+                map_display_players: false,
             });
         }
     }

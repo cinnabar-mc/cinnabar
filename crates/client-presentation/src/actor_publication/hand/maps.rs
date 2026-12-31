@@ -7,6 +7,8 @@ struct ImageKey {
     session: u64,
     id: i64,
     revision: u64,
+    show_decorations: bool,
+    texture_generation: u64,
 }
 
 /// Each actual held slot retains only its last image, with no per-frame pixel scans.
@@ -21,36 +23,44 @@ impl MapCache {
         &mut self,
         stream: &WorldStream,
         hand: usize,
-        id: Option<i64>,
+        map: Option<protocol::MapItemRef>,
+        equipment: Option<&EquipmentRuntime>,
     ) -> Option<HandItemAtlas> {
-        let Some((id, image)) = id.and_then(|id| stream.map_image(id).map(|image| (id, image)))
+        let Some((map, image)) =
+            map.and_then(|map| stream.map_image(map.id).map(|image| (map, image)))
         else {
             self.images[hand] = None;
             return None;
         };
+        let texture_generation = equipment.map_or(0, EquipmentRuntime::map_texture_generation);
         let key = ImageKey {
             session: stream.authority().actor_session_id(),
-            id,
+            id: map.id,
             revision: image.revision,
+            show_decorations: map.display_players,
+            texture_generation,
         };
         if self.images[hand]
             .as_ref()
             .is_none_or(|(old, _)| *old != key)
         {
             let side = protocol::MAP_IMAGE_SIDE as usize;
-            let rgba8: Arc<[u8]> = image
-                .pixels
-                .iter()
-                .enumerate()
-                .flat_map(|(index, pixel)| {
-                    if *pixel == 0 {
-                        let odd = (index / side + index % side) & 1 != 0;
-                        [0, 0, 0, if odd { 24 } else { 16 }]
-                    } else {
-                        pixel.to_le_bytes()
-                    }
-                })
-                .collect();
+            let mut rgba8 = crate::map_render::map_canvas(
+                &image.pixels,
+                &image.decorations,
+                map.display_players,
+                |identifier| equipment.and_then(|equipment| equipment.map_texture(identifier)),
+            );
+            for (index, pixel) in image.pixels.iter().enumerate() {
+                if *pixel != 0 {
+                    continue;
+                }
+                let offset = index * 4;
+                if rgba8.get(offset..offset + 4) == Some(&[0, 0, 0, 0]) {
+                    let odd = (index / side + index % side) & 1 != 0;
+                    rgba8[offset + 3] = if odd { 24 } else { 16 };
+                }
+            }
             self.images[hand] = Some((
                 key,
                 HandItemAtlas {
@@ -92,7 +102,12 @@ pub(super) fn layers(
     {
         let map =
             item.filter(|item| item.identifier.as_ref() == assets::facts::FILLED_MAP_IDENTIFIER);
-        let atlas = cache.image(inputs.stream, index, map.and_then(|item| item.map_id));
+        let atlas = cache.image(
+            inputs.stream,
+            index,
+            map.and_then(|item| item.map_id),
+            Some(equipment),
+        );
         if map.is_none() {
             continue;
         }

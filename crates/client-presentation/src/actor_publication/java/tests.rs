@@ -475,7 +475,7 @@ fn mixed_native_map_swaps_publish_the_outgoing_mesh_until_adoption() {
     );
     let item = |identifier: &str| WornItem {
         trim: None,
-        map_id: (identifier == FILLED_MAP).then_some(266),
+        map_id: (identifier == FILLED_MAP).then_some(protocol::MapItemRef::new(266, true)),
         shield_pattern: None,
         charged_projectile: None,
         use_facts: client_world::EffectiveItemUse::default(),
@@ -502,6 +502,7 @@ fn mixed_native_map_swaps_publish_the_outgoing_mesh_until_adoption() {
                     width: 1,
                     height: 1,
                     pixels: Arc::from([0xff28_14c8]),
+                    decorations: None,
                 }),
             )
             .unwrap();
