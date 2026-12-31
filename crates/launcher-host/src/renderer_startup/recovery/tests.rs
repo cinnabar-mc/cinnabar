@@ -131,3 +131,66 @@ fn legacy_identity_fields_are_discarded_on_version_migration() {
     assert!(guard.recovery.failed_backends().is_empty());
     assert_eq!(guard.recovery.version, launcher::PRODUCT_VERSION);
 }
+
+/// Runs one Android session that reached the world on `attempt`, then reports how it ended.
+fn after_session(attempt: Attempt, exit: Exit) -> Recovery {
+    let root = tempfile::tempdir().unwrap();
+    let mut session = StartupGuard::open(root.path()).unwrap();
+    session.watch_session = true;
+    session.begin(attempt).unwrap();
+    session.presented().unwrap();
+    drop(session);
+    let next = StartupGuard::open_after(root.path(), launcher::PRODUCT_VERSION, |file, owner| {
+        assert!(file.exists() && owner.is_some());
+        exit
+    })
+    .unwrap();
+    assert!(!root.path().join(SESSION_FILE).exists());
+    next.recovery.clone()
+}
+
+#[test]
+fn a_crash_long_after_startup_leaves_vulkan_for_gles() {
+    let recovery = after_session(attempt(Backend::Vulkan), Exit::Crashed);
+    assert_eq!(recovery.failed_backends(), [Backend::Vulkan]);
+    let saved = Attempt {
+        explicit: true,
+        ..attempt(Backend::Vulkan)
+    };
+    let recovery = after_session(saved, Exit::Crashed);
+    assert_eq!(recovery.crashed_choice(), Some(Backend::Vulkan));
+}
+
+#[test]
+fn closing_a_session_or_crashing_on_gles_keeps_the_api() {
+    for (backend, exit) in [
+        (Backend::Vulkan, Exit::Closed),
+        (Backend::Vulkan, Exit::Unknown),
+        (Backend::Gl, Exit::Crashed),
+    ] {
+        let recovery = after_session(attempt(backend), exit);
+        assert!(
+            recovery.failed_backends().is_empty(),
+            "{backend:?} {exit:?}"
+        );
+        assert_eq!(recovery.crashed_choice(), None);
+    }
+}
+
+#[test]
+fn gles_stays_the_fallback_when_it_crashes_after_vulkan_did() {
+    let root = tempfile::tempdir().unwrap();
+    for (backend, stage) in [
+        (Backend::Vulkan, Stage::FirstPresentation),
+        (Backend::Gl, Stage::FirstPresentation),
+    ] {
+        let mut guard = StartupGuard::open(root.path()).unwrap();
+        let attempt = Attempt {
+            stage,
+            ..attempt(backend)
+        };
+        guard.begin(attempt).unwrap();
+    }
+    let next = StartupGuard::open(root.path()).unwrap();
+    assert_eq!(next.recovery.failed_backends(), [Backend::Vulkan]);
+}

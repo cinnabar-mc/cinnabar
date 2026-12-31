@@ -8,6 +8,7 @@
 # target, cargo-ndk, Go, a JDK, zip and librsvg or ImageMagick for the launcher icon.
 # CINNABAR_ANDROID_PROFILE picks the Cargo profile (release).
 # CINNABAR_ANDROID_PROFILEABLE=true permits shell profiling and retains native debug symbols.
+# CINNABAR_ANDROID_TURNIP packages a Turnip Vulkan driver, a library or an AdrenoTools ZIP.
 # Signing uses CINNABAR_ANDROID_KEYSTORE and CINNABAR_ANDROID_KEY_ALIAS with passwords in
 # CINNABAR_ANDROID_STORE_PASSWORD and CINNABAR_ANDROID_KEY_PASSWORD, else a generated test key.
 set -euo pipefail
@@ -74,6 +75,10 @@ build_go_helpers
 # shellcheck source=build-box64.sh
 source "$here/build-box64.sh"
 build_box64
+
+# shellcheck source=build-adrenotools.sh
+source "$here/build-adrenotools.sh"
+build_adrenotools
 
 # The desktop resource root, minus the kit's compiler: setup links it from the native libraries.
 stage_resources "$stage/assets/resources" "$libs/$(pin compiler_library)"

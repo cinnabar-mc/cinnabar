@@ -7,6 +7,8 @@ mod device;
 mod direct_display;
 mod guarded;
 mod selection;
+#[cfg(any(target_os = "android", all(test, target_os = "linux")))]
+mod turnip;
 #[cfg(windows)]
 mod windows_output;
 pub(crate) use guarded::RendererSelection;
@@ -45,6 +47,8 @@ pub(super) struct RendererSetup {
     pub pipeline_cache_dir: std::path::PathBuf,
     pub graphics_api_revision: u64,
     pub video_override: Option<launcher::graphics_backend::Backend>,
+    /// The Vulkan driver the player saved.
+    pub vulkan_driver: launcher::menu::settings_options::vulkan_driver::VulkanDriver,
 }
 
 impl bevy::prelude::Plugin for RendererSetup {
@@ -56,6 +60,7 @@ impl bevy::prelude::Plugin for RendererSetup {
             app,
             &self.data_root,
             self.video_override,
+            self.vulkan_driver,
             self.graphics_api_revision,
             settings,
         );

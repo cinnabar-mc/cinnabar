@@ -4,6 +4,13 @@ The checked-in protocol-1001 block registry was derived from pinned, non-Mojang 
 PMMP BedrockData and PrismarineJS minecraft-data, whose notices appear below. The source
 files are not distributed here.
 
+## Android replacement Vulkan driver
+
+Android builds that package a Turnip driver also include
+[libadrenotools](https://github.com/bylaws/libadrenotools) and its liblinkernsbypass, copyright (c)
+2021 Billy Laws, under the BSD 2-Clause license in `assets/licenses/libadrenotools-BSD-2-Clause.txt`.
+Turnip is part of [Mesa](https://mesa3d.org), whose core is under the MIT license.
+
 ## Android dedicated-server runtime
 
 Experimental Android builds package [Box64](https://github.com/ptitSeb/box64), copyright (c) 2020 ptitSeb,

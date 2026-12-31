@@ -151,6 +151,7 @@ impl SettingsOptions {
                     option.id,
                     SettingId::MaxFramerate
                         | SettingId::GraphicsApi
+                        | SettingId::VulkanDriver
                         | SettingId::FarTerrain
                         | SettingId::Reflex
                 ) && !(option.min..=option.max).contains(value)

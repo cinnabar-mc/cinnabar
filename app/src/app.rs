@@ -523,6 +523,7 @@ pub fn run(args: args::ClientArgs) -> Result<()> {
         data_root: renderer_data_root,
         pipeline_cache_dir,
         video_override: saved_settings.graphics_api(),
+        vulkan_driver: saved_settings.vulkan_driver(),
         graphics_api_revision: saved_settings.graphics_api_revision(),
     };
     let plugins = DefaultPlugins

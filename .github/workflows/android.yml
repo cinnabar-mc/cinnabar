@@ -13,6 +13,13 @@ on:
   schedule:
     - cron: "41 */6 * * *"
   workflow_dispatch:
+    inputs:
+      turnip_url:
+        description: Optional Turnip driver to package (AdrenoTools ZIP URL)
+        type: string
+      turnip_sha256:
+        description: SHA-256 of that file
+        type: string
 
 concurrency:
   group: android-${{ github.event.pull_request.number || github.ref }}
@@ -88,6 +95,16 @@ jobs:
           echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$(pin ndk)" >> "$GITHUB_ENV"
           echo "ANDROID_NDK_ROOT=$ANDROID_HOME/ndk/$(pin ndk)" >> "$GITHUB_ENV"
           cargo install cargo-ndk --version "$(pin cargo_ndk)" --locked
+      - name: Download the requested Turnip driver
+        if: inputs.turnip_url != ''
+        env:
+          TURNIP_URL: ${{ inputs.turnip_url }}
+          TURNIP_SHA256: ${{ inputs.turnip_sha256 }}
+        run: |
+          driver="$RUNNER_TEMP/turnip.zip"
+          curl --fail --location --proto '=https' --proto-redir '=https' --output "$driver" "$TURNIP_URL"
+          echo "$TURNIP_SHA256  $driver" | sha256sum --check --strict
+          echo "CINNABAR_ANDROID_TURNIP=$driver" >> "$GITHUB_ENV"
       - name: Build the APK
         run: bash packaging/android/build-apk.sh
       - uses: actions/upload-artifact@v7

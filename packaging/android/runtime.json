@@ -79,6 +79,10 @@
     "guest_bytes": 178760,
     "guest_directory": "x64lib"
   },
+  "adrenotools": {
+    "repository": "https://github.com/bylaws/libadrenotools",
+    "revision": "8fae8ce254dfc1344527e05301e43f37dea2df80"
+  },
   "compiler_library": "libassetc.so",
   "shaderpack_worker_library": "libshaderpack_worker.so"
 }

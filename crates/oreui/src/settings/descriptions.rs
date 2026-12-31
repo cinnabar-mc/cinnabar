@@ -45,6 +45,10 @@ fn text(id: SettingId) -> Option<[&'static str; 2]> {
             "Auto checks driver stability before choosing an API. Changes apply after a restart.",
             "Auto vérifie la stabilité du pilote avant de choisir une API. Le changement s’applique après un redémarrage.",
         ],
+        SettingId::VulkanDriver => [
+            "Turnip is Mesa's open-source driver for Adreno GPUs. It is used only with Vulkan. Changes apply after a restart.",
+            "Turnip est le pilote libre de Mesa pour les GPU Adreno. Il n’est utilisé qu’avec Vulkan. Le changement s’applique après un redémarrage.",
+        ],
         SettingId::ViewBobbing => [
             "Minimal bobs only the hand; Full also bobs the camera.",
             "Minimal ne balance que la main ; Full balance aussi la caméra.",

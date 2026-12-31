@@ -129,6 +129,10 @@ impl MenuView {
         if id == SettingId::GraphicsApi && platform.backends().len() < 2 {
             return false;
         }
+        if id == SettingId::VulkanDriver {
+            let launch = self.settings.renderer.launch;
+            return launch.is_some_and(|renderer| renderer.vulkan_driver.is_some());
+        }
         // iOS surfaces offer only FIFO, so neither choice would do anything.
         if matches!(id, SettingId::Vsync | SettingId::Vrr) && platform == Platform::Ios {
             return false;

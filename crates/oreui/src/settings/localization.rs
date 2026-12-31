@@ -78,6 +78,9 @@ pub(super) fn french_text(key: &str) -> Option<&'static str> {
         notes::OPENGL_ON_WINDOWS => {
             "Attention : OpenGL sous Windows est expérimental et peut réduire les IPS ou causer des instabilités. Utilisez Auto sauf en cas de dépannage."
         }
+        notes::TURNIP_ON_ANDROID => {
+            "Attention : Turnip est expérimental. S’il ne démarre pas, choisissez System et redémarrez."
+        }
         notes::GLES_ON_ANDROID => {
             "Attention : OpenGL ES est plus lent et n’a pas le cache de shaders de Vulkan. Utilisez Auto sauf en cas de dépannage."
         }

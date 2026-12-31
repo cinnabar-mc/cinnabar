@@ -560,6 +560,32 @@ fn a_crash_while_world_pipelines_compile_excludes_the_api_on_restart() {
     }
 }
 
+/// A saved Vulkan whose driver dies during warm-up falls back once instead of crashing every launch.
+#[test]
+fn a_saved_android_api_that_crashes_during_warmup_falls_back_on_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut guard = StartupGuard::open(dir.path()).unwrap();
+    let mut attempt = pending_attempt(Backend::Vulkan);
+    attempt.explicit = true;
+    guard.begin(attempt).unwrap();
+    let mut app = App::new();
+    app.init_resource::<StartupPresentation>()
+        .insert_resource(render_scene::PipelineWarmupReadiness::default())
+        .insert_resource(WorldReady);
+    let chosen = (Platform::Android, Backend::Vulkan);
+    install_recovery(&mut app, guard, false, Some(Backend::Vulkan), None, chosen);
+    app.world()
+        .resource::<StartupPresentation>()
+        .record_completed_frame();
+    for _ in 0..5 {
+        app.update();
+    }
+    drop(app);
+
+    let next = StartupGuard::open(dir.path()).unwrap();
+    assert_eq!(next.recovery.crashed_choice(), Some(Backend::Vulkan));
+}
+
 /// Closing the client during warm-up says nothing about the driver.
 #[test]
 fn closing_during_world_warmup_does_not_exclude_vulkan() {

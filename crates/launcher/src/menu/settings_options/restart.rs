@@ -1,6 +1,6 @@
 //! Restart-only settings: what this launch chose and whether a saved choice still waits.
 
-use super::{SettingId, SettingsOptions, language::is_french};
+use super::{SettingId, SettingsOptions, language::is_french, vulkan_driver::VulkanDriver};
 use crate::graphics_backend::{Backend, Platform};
 
 /// English restart text, which is also its localization key.
@@ -55,6 +55,8 @@ pub struct RendererState {
     pub driver_rules: [Option<&'static str>; Backend::ALL.len()],
     /// The API Auto starts with on the GPU in use, when it is not the platform's first.
     pub preferred: Option<Backend>,
+    /// The Vulkan driver this launch requested; `None` where the player has no choice of driver.
+    pub vulkan_driver: Option<VulkanDriver>,
 }
 
 impl RendererState {
@@ -72,6 +74,7 @@ impl RendererState {
             environment_locked,
             driver_rules: [None; Backend::ALL.len()],
             preferred: None,
+            vulkan_driver: None,
         }
     }
 
@@ -88,18 +91,26 @@ pub struct PendingRestart {
     /// The API the next launch tries first; `None` is Auto.
     pub target: Option<Backend>,
     pub active: Backend,
+    /// The driver the next launch loads and the one in use, when only the driver changes.
+    pub driver: Option<[VulkanDriver; 2]>,
     /// Changes with every choice, so an answer covers one change.
     pub revision: u64,
 }
 
 impl PendingRestart {
     pub fn target_label(&self, platform: Platform) -> &'static str {
-        self.target
-            .map_or("Auto", |backend| backend.label(platform))
+        match (self.driver, self.target) {
+            (Some([target, _]), _) => target.label(),
+            (None, Some(backend)) => backend.label(platform),
+            (None, None) => "Auto",
+        }
     }
 
     pub fn active_label(&self, platform: Platform) -> &'static str {
-        self.active.label(platform)
+        match self.driver {
+            Some([_, active]) => active.label(),
+            None => self.active.label(platform),
+        }
     }
 }
 
@@ -142,14 +153,26 @@ impl SettingsOptions {
             Some(backend) => backend != renderer.active,
             None => renderer.launch_choice.is_some(),
         };
-        (revision != renderer.launch_revision && differs && !renderer.environment_locked).then_some(
-            PendingRestart {
-                setting: SettingId::GraphicsApi,
+        let driver = renderer
+            .vulkan_driver
+            .map(|active| [self.vulkan_driver(), active])
+            .filter(|[next, active]| {
+                !differs && next != active && matches!(target, None | Some(Backend::Vulkan))
+            });
+        (revision != renderer.launch_revision
+            && (differs || driver.is_some())
+            && !renderer.environment_locked)
+            .then_some(PendingRestart {
+                setting: if driver.is_some() {
+                    SettingId::VulkanDriver
+                } else {
+                    SettingId::GraphicsApi
+                },
                 target,
                 active: renderer.active,
+                driver,
                 revision,
-            },
-        )
+            })
     }
 }
 

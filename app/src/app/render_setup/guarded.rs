@@ -30,7 +30,7 @@ use bevy::{
 };
 use launcher::{
     graphics_backend::{Backend, Platform, candidates},
-    menu::settings_options::restart::RendererState,
+    menu::settings_options::{restart::RendererState, vulkan_driver::VulkanDriver},
 };
 use launcher_host::renderer_startup::StartupGuard;
 use session_world::FatalError;
@@ -95,6 +95,7 @@ pub(super) fn render_plugin(
     app: &mut App,
     root: &Path,
     video: Option<Backend>,
+    saved_driver: VulkanDriver,
     graphics_api_revision: u64,
     settings: WgpuSettings,
 ) -> Result<RenderPlugin> {
@@ -103,6 +104,10 @@ pub(super) fn render_plugin(
     if let Some(previous) = &guard.interrupted {
         log(format_args!("Renderer startup interrupted: {previous:?}"));
     }
+    // A build without a packaged Turnip hides the choice, so a saved one cannot apply either.
+    let driver_choice = turnip_packaged().then_some(saved_driver);
+    let driver = driver_choice.unwrap_or_default();
+    log(format_args!("Renderer Vulkan driver: {}", driver.label()));
     // Only Windows has a bundled DXC location; DX12 runs nowhere else.
     if let (wgpu::Dx12Compiler::Fxc, Some(dxc)) = (
         &settings.dx12_shader_compiler,
@@ -169,14 +174,15 @@ pub(super) fn render_plugin(
                         log(format_args!(
                             "Renderer probing {backend:?}; DX12 shader compiler: {compiler:?}"
                         ));
-                        let create = |compiler| backend_instance(app, backend, &settings, compiler);
-                        let mut instance = create(compiler.clone());
+                        let create =
+                            |compiler| backend_instance(app, backend, driver, &settings, compiler);
+                        let mut instance = create(compiler.clone())?;
                         if dxc_failed(backend, &compiler, &instance) {
                             log(format_args!(
                                 "Renderer could not load DX12 with {compiler:?}; using FXC"
                             ));
                             *dx12_shader_compiler.borrow_mut() = wgpu::Dx12Compiler::Fxc;
-                            instance = create(wgpu::Dx12Compiler::Fxc);
+                            instance = create(wgpu::Dx12Compiler::Fxc)?;
                         }
                         let mut native =
                             bevy::tasks::block_on(instance.enumerate_adapters(flags(backend)));
@@ -190,7 +196,7 @@ pub(super) fn render_plugin(
                                 legacy.name, legacy.driver
                             ));
                             *dx12_shader_compiler.borrow_mut() = wgpu::Dx12Compiler::Fxc;
-                            instance = create(wgpu::Dx12Compiler::Fxc);
+                            instance = create(wgpu::Dx12Compiler::Fxc)?;
                             native =
                                 bevy::tasks::block_on(instance.enumerate_adapters(flags(backend)));
                         }
@@ -285,6 +291,7 @@ pub(super) fn render_plugin(
     #[cfg(windows)]
     super::direct_display::configure(app, &creation);
     let mut state = RendererState::new(chosen, video, graphics_api_revision, environment.is_some());
+    state.vulkan_driver = driver_choice;
     probed
         .into_inner()
         .describe(platform, &selected, &mut state);
@@ -312,18 +319,35 @@ pub(super) fn render_plugin(
     })
 }
 
+/// Whether this build ships a Turnip driver the player can choose.
+fn turnip_packaged() -> bool {
+    #[cfg(target_os = "android")]
+    return super::turnip::packaged();
+    #[cfg(not(target_os = "android"))]
+    false
+}
+
 /// Builds one API's instance on the display winit opened, so surfaces share its connection.
+/// `driver` applies to Android's Vulkan; a driver that cannot load is an error, so another API
+/// runs instead of the driver the player chose to avoid.
 fn backend_instance(
     app: &App,
     backend: Backend,
+    driver: VulkanDriver,
     settings: &WgpuSettings,
     compiler: wgpu::Dx12Compiler,
-) -> wgpu::Instance {
+) -> Result<wgpu::Instance> {
+    if (backend, driver) == (Backend::Vulkan, VulkanDriver::Turnip) {
+        #[cfg(target_os = "android")]
+        return super::turnip::instance(settings);
+        #[cfg(not(target_os = "android"))]
+        anyhow::bail!("Turnip is available only on Android");
+    }
     let display = app
         .world()
         .get_resource::<bevy::winit::DisplayHandleWrapper>()
         .map(|display| Box::new(display.0.clone()) as Box<dyn wgpu::wgt::WgpuHasDisplayHandle>);
-    instance(backend, settings, compiler, display)
+    Ok(instance(backend, settings, compiler, display))
 }
 
 /// Returns the candidate's instance and adapter, first rebuilding the instance with FXC and
@@ -344,7 +368,13 @@ fn fxc_on_warp(
         info.name
     ));
     drop((adapter, instance));
-    let instance = backend_instance(app, candidate.backend, settings, wgpu::Dx12Compiler::Fxc);
+    let instance = backend_instance(
+        app,
+        candidate.backend,
+        VulkanDriver::System,
+        settings,
+        wgpu::Dx12Compiler::Fxc,
+    )?;
     let adapter = bevy::tasks::block_on(instance.enumerate_adapters(flags(candidate.backend)))
         .into_iter()
         .find(|rebuilt| identity(rebuilt) == candidate.identity)
@@ -408,7 +438,9 @@ fn install_recovery(
 ) {
     let video = video.filter(|_| fallback.is_none());
     let automatic = !environment && video.is_none();
-    let warmup = (automatic && recovers_late(platform, chosen)).then_some(platform);
+    // An Android driver that ends the process here would otherwise crash every launch of a saved API.
+    let watched = automatic || (platform == Platform::Android && !environment);
+    let warmup = (watched && recovers_late(platform, chosen)).then_some(platform);
     install_guard(app, guard, warmup);
     if !environment {
         install_choice_recovery(app, video, platform, chosen);

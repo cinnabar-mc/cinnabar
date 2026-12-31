@@ -9,6 +9,7 @@ use super::{
     full_keyboard,
     keybindings::GAMEPAD_KEY_PREFIX,
     layout::VideoTab,
+    vulkan_driver::VulkanDriver,
 };
 use crate::menu::settings_sections::SettingSection;
 
@@ -271,7 +272,7 @@ impl SettingsOptions {
     /// Puts back what a reset removed and keeps later edits to anything else. The Graphics API
     /// revision returns too, so that no restart waits, unless the player chose an API since.
     pub fn undo_reset(&mut self, removed: &Removed) {
-        let chosen = self.graphics_api();
+        let chosen = (self.graphics_api(), self.vulkan_driver());
         for &preference in &removed.values {
             self.restore_option_preference(preference);
         }
@@ -284,7 +285,7 @@ impl SettingsOptions {
             Some(before) if self.graphics_api_revision == before.wrapping_add(1) => {
                 self.graphics_api_revision = before;
             }
-            _ if self.graphics_api() != chosen => {
+            _ if (self.graphics_api(), self.vulkan_driver()) != chosen => {
                 self.graphics_api_revision = self.graphics_api_revision.wrapping_add(1);
             }
             _ => {}
@@ -294,16 +295,26 @@ impl SettingsOptions {
     /// Restores one group's defaults without changing bindings or unrelated settings.
     pub fn reset_group(&mut self, group: SettingsGroup) -> bool {
         let mut changed = false;
+        let revision = self.graphics_api_revision;
         for option in group.options() {
             changed |= self.reset_one(option.id);
+        }
+        // The API and driver share one revision, which an undo expects to have moved once.
+        if self.graphics_api_revision != revision {
+            self.graphics_api_revision = revision.wrapping_add(1);
         }
         changed
     }
 
     /// Removes the saved choice so the option follows its live default again.
     pub fn reset_one(&mut self, id: SettingId) -> bool {
-        if id == SettingId::GraphicsApi && self.graphics_api().is_some() {
-            // Returning to Auto also restarts crash recovery; a saved Auto is already there.
+        let chosen = match id {
+            SettingId::GraphicsApi => self.graphics_api().is_some(),
+            SettingId::VulkanDriver => self.vulkan_driver() != VulkanDriver::default(),
+            _ => false,
+        };
+        if chosen {
+            // Returning to the default also restarts crash recovery; a saved one is already there.
             self.graphics_api_revision = self.graphics_api_revision.wrapping_add(1);
         }
         self.values.remove(id.name()).is_some()

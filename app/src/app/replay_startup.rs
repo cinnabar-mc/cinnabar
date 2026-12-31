@@ -57,6 +57,7 @@ pub(super) fn run(args: &ClientArgs, path: &Path) -> Result<()> {
         pipeline_cache_dir: layout.pipeline_cache_dir(),
         graphics_api_revision: settings.graphics_api_revision(),
         video_override: settings.graphics_api(),
+        vulkan_driver: settings.vulkan_driver(),
     };
     let compiled = world_assets.parent().unwrap_or(Path::new("."));
     let painter = StandalonePainter::new(

@@ -63,8 +63,9 @@ impl SettingsOptions {
     /// The graphics API revision only advances from `current`'s, because renderer recovery resets
     /// on any difference and must see each new choice exactly once.
     pub fn adopt_runtime_state(&mut self, current: &Self) {
-        let api = SettingId::GraphicsApi.index();
-        let api_changed = self.option_preference(api) != current.option_preference(api);
+        let api_changed = [SettingId::GraphicsApi, SettingId::VulkanDriver]
+            .into_iter()
+            .any(|id| self.option_preference(id.index()) != current.option_preference(id.index()));
         // Exhaustive, so a new field does not compile until it is kept or replaced here.
         let Self {
             schema: _,

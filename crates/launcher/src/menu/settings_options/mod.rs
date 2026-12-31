@@ -27,6 +27,7 @@ pub mod touch_control_mode;
 pub mod touch_layout;
 pub mod transfer;
 pub mod video_presets;
+pub mod vulkan_driver;
 pub use chat::{CHAT_INPUT_OPTION, CHAT_POSITION_OPTION};
 pub use reset::SettingsGroup;
 #[cfg(test)]
@@ -92,7 +93,7 @@ pub struct SettingsOptions {
     schema: u32,
     values: BTreeMap<String, i32>,
     favorites: favorites::Favorites,
-    /// Increments on Graphics API selections so choosing Auto can reset crash recovery.
+    /// Increments on Graphics API and Vulkan driver selections so each can reset crash recovery.
     graphics_api_revision: u64,
     anti_aliasing_support: ui::AntiAliasingSupport,
     render_distance_defaults: ui::RenderDistanceDefaults,
@@ -273,7 +274,7 @@ impl SettingsOptions {
             value
         };
         let changed = self.values.insert(definition.name.to_owned(), value) != Some(value);
-        if definition.id == SettingId::GraphicsApi {
+        if vulkan_driver::restarts_recovery(definition.id) {
             self.graphics_api_revision = self.graphics_api_revision.wrapping_add(1);
             return true;
         }

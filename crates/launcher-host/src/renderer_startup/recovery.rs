@@ -28,6 +28,28 @@ impl Recovery {
         }
     }
 
+    /// Leaves an API that crashed after startup had succeeded. GLES is what the others fall back to,
+    /// so its own later crashes never exclude it; neither does an exit without a reported crash.
+    pub(super) fn session_ended(
+        &mut self,
+        session: &Attempt,
+        environment_override: bool,
+        exit: Exit,
+    ) {
+        if exit == Exit::Crashed && session.backend != Backend::Gl {
+            self.recover_attempt(session, environment_override);
+        }
+    }
+
+    /// Whether GLES got as far as drawing after Vulkan had already failed. Excluding it as well
+    /// would only return to the API that is known to crash.
+    fn is_last_fallback(&self, pending: &Attempt) -> bool {
+        pending.backend == Backend::Gl
+            && pending.stage == Stage::FirstPresentation
+            && (self.failed.contains(&Backend::Vulkan)
+                || self.crashed_choice == Some(Backend::Vulkan))
+    }
+
     /// Counts a startup that never finished against its backend, given how its process ended.
     pub(super) fn interrupted(
         &mut self,
@@ -37,6 +59,7 @@ impl Recovery {
     ) {
         match exit {
             Exit::Closed => {}
+            _ if self.is_last_fallback(pending) => {}
             Exit::Unknown if self.unexplained != Some(pending.backend) => {
                 self.unexplained = Some(pending.backend);
             }

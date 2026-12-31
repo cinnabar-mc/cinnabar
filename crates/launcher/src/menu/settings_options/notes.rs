@@ -5,6 +5,7 @@
 use render_api::{VrrPreference, far_terrain::FarTerrainMode};
 
 use super::restart::RendererState;
+use super::vulkan_driver::VulkanDriver;
 use super::{SettingId, SettingsOptions};
 use crate::graphics_backend::{Backend, Platform};
 use crate::menu::view::VsyncView;
@@ -17,6 +18,8 @@ pub const LOCKED_BY_ENVIRONMENT: &str =
     "Controlled by the WGPU_BACKEND environment variable. Using %1$s now.";
 pub const OPENGL_ON_WINDOWS: &str = "Caution: OpenGL on Windows is experimental and may lower FPS or cause instability. Use Auto unless troubleshooting.";
 pub const GLES_ON_ANDROID: &str = "Caution: OpenGL ES is slower and lacks Vulkan shader caching. Use Auto unless troubleshooting.";
+pub const TURNIP_ON_ANDROID: &str =
+    "Caution: Turnip is experimental. If it fails to start, choose System and restart.";
 pub const VULKAN_ON_WINDOWS: &str = "Caution: DirectX 12 (Auto) is recommended on Windows. Vulkan lacks GPU frame pacing and can lower FPS.";
 /// The driver rule itself stays in English, as in the logs.
 pub const DRIVER_RULE: &str =
@@ -129,6 +132,7 @@ impl SettingsOptions {
         let on = |id: SettingId| self.value(id) != 0;
         let notes: &[(bool, NoteKind, &'static str)] = match id {
             SettingId::GraphicsApi => return self.graphics_api_note(session.renderer.as_ref()),
+            SettingId::VulkanDriver => return self.vulkan_driver_note(session.renderer.as_ref()),
             SettingId::RenderResolution => return self.render_resolution_note(),
             SettingId::RenderDistance => &[(
                 value > i32::from(self.comfortable_render_distance()),
@@ -260,7 +264,10 @@ impl SettingsOptions {
                     [active],
                 ));
             }
-            if let Some(pending) = self.pending_restart(renderer) {
+            if let Some(pending) = self
+                .pending_restart(renderer)
+                .filter(|pending| pending.setting == SettingId::GraphicsApi)
+            {
                 let labels = [
                     pending.target_label(platform).to_owned(),
                     pending.active_label(platform).to_owned(),
@@ -283,6 +290,23 @@ impl SettingsOptions {
             _ => return None,
         };
         Some(Note::new(NoteKind::Caution, text))
+    }
+
+    /// Asks for a restart after a driver change, and otherwise warns that Turnip can fail here.
+    fn vulkan_driver_note(&self, renderer: Option<&RendererState>) -> Option<Note> {
+        let platform = self.platform();
+        if let Some(pending) = renderer
+            .and_then(|renderer| self.pending_restart(renderer))
+            .filter(|pending| pending.setting == SettingId::VulkanDriver)
+        {
+            let labels = [
+                pending.target_label(platform).to_owned(),
+                pending.active_label(platform).to_owned(),
+            ];
+            return Some(Note::with(NoteKind::Restart, RESTART, labels));
+        }
+        (self.vulkan_driver() == VulkanDriver::Turnip)
+            .then(|| Note::new(NoteKind::Caution, TURNIP_ON_ANDROID))
     }
 
     /// Cautions from 1.5 times the pixels recommended for this device and window, once known.

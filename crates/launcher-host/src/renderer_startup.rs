@@ -80,6 +80,8 @@ pub struct StartupGuard {
     completed: Option<Attempt>,
     retried: bool,
     environment_override: bool,
+    /// Keeps a record of the working renderer, so a crash long after startup counts too.
+    watch_session: bool,
 }
 
 /// Whether a client has started its renderer with this data root before.
@@ -102,18 +104,24 @@ impl StartupGuard {
     fn open_after(
         root: &Path,
         version: &str,
-        previous: impl FnOnce(&Path, Option<&Owner>) -> Exit,
+        previous: impl Fn(&Path, Option<&Owner>) -> Exit,
     ) -> Result<Self> {
         let mut active = termination::active()?;
         fs::create_dir_all(root)?;
         let lock = lease(root)?;
         let owner = Owner::current()?;
         let mut interrupted = load::<Sentinel>(&root.join(SENTINEL_FILE))?;
+        let mut session = load::<Sentinel>(&root.join(SESSION_FILE))?;
         let mut recovery = Self::saved(root)?;
         if recovery.version != version {
             recovery.reset();
             recovery.version = version.to_owned();
             interrupted = None;
+            session = None;
+        }
+        if let Some(session) = &session {
+            let exit = previous(&root.join(SESSION_FILE), session.owner.as_ref());
+            recovery.session_ended(&session.attempt, session.environment_override, exit);
         }
         if let Some(sentinel) = &interrupted {
             let exit = previous(&root.join(SENTINEL_FILE), sentinel.owner.as_ref());
@@ -123,8 +131,10 @@ impl StartupGuard {
             }
         }
         save(&root.join(CHOICE_FILE), &recovery)?;
-        if root.join(SENTINEL_FILE).exists() {
-            fs::remove_file(root.join(SENTINEL_FILE))?;
+        for file in [SENTINEL_FILE, SESSION_FILE] {
+            if root.join(file).exists() {
+                fs::remove_file(root.join(file))?;
+            }
         }
         active.register(&root.join(SENTINEL_FILE), &lock);
         Ok(Self {
@@ -137,6 +147,7 @@ impl StartupGuard {
             completed: None,
             retried: false,
             environment_override: false,
+            watch_session: cfg!(target_os = "android"),
         })
     }
 
@@ -223,8 +234,19 @@ impl StartupGuard {
             return Ok(());
         };
         self.require_lease()?;
-        self.recovery.succeeded(attempt, self.environment_override);
+        self.recovery
+            .succeeded(attempt.clone(), self.environment_override);
         save(&self.root.join(CHOICE_FILE), &self.recovery)?;
+        if self.watch_session {
+            save(
+                &self.root.join(SESSION_FILE),
+                &Sentinel {
+                    owner: Some(self.owner.clone()),
+                    environment_override: self.environment_override,
+                    attempt: attempt.clone(),
+                },
+            )?;
+        }
         fs::remove_file(self.root.join(SENTINEL_FILE))
             .context("clear renderer startup sentinel")?;
         crash_state::set_renderer(&self.root, self.recovery.working.as_ref());
@@ -244,6 +266,8 @@ impl StartupGuard {
 }
 
 const SENTINEL_FILE: &str = "renderer-startup.json";
+/// The renderer of the last session on Android, whose exit record tells whether it crashed.
+const SESSION_FILE: &str = "renderer-session.json";
 const LOCK_FILE: &str = "renderer-startup.lock";
 const CHOICE_FILE: &str = "renderer-choice.json";
 const MAX_FILE_BYTES: u64 = 64 * 1024;

@@ -188,7 +188,7 @@ pub(super) fn instance(
 }
 
 /// The build's default flags with wgpu's environment overrides applied last.
-fn instance_flags(flags: wgpu::InstanceFlags, debug: bool) -> wgpu::InstanceFlags {
+pub(super) fn instance_flags(flags: wgpu::InstanceFlags, debug: bool) -> wgpu::InstanceFlags {
     default_instance_flags(flags, debug).with_env()
 }
 

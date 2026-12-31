@@ -86,6 +86,7 @@ fn aliases(id: SettingId, platform: Platform) -> &'static str {
         SettingId::GuiScale => "ui size interface scale",
         SettingId::Vsync => "vertical sync screen tearing",
         SettingId::GraphicsApi if platform.backends().contains(&Backend::Dx12) => "dx12 d3d12",
+        SettingId::VulkanDriver => "gpu adreno mesa pilote",
         _ => "",
     }
 }

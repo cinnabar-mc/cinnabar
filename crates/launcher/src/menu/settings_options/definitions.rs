@@ -695,5 +695,7 @@ settings! {
         [(SettingPanel::Touch, 4)], None, None;
     RenderFog => "render_fog", toggle("options.renderFog", true),
         [(SettingPanel::VideoClouds, 5)], None, None;
+    VulkanDriver => "vulkan_driver", dropdown("Vulkan Driver", super::vulkan_driver::CHOICES, 0),
+        [(SettingPanel::VideoRenderer, 1)], None, None;
 
 }
