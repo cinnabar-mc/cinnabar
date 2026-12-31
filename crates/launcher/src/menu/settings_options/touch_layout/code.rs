@@ -4,8 +4,10 @@ use super::{TouchLayout, TouchSetup};
 use crate::menu::settings_options::touch_control_mode::TOUCH_CONTROL_MODES;
 use ui::mod_touch::TOUCH_CONTROL_SCALE;
 
-// Version 1 reserves these bit positions for the lifetime of the code.
-const CONTROLS: [&str; 10] = [
+const PERSPECTIVE: &str = "perspective";
+// Version 1 uses the first ten control bits and stores the mode immediately above them.
+const V1_CONTROL_COUNT: usize = 10;
+const CONTROLS: [&str; 11] = [
     "joystick",
     "dpad",
     "jump",
@@ -16,8 +18,10 @@ const CONTROLS: [&str; 10] = [
     "menu",
     "chat",
     "utilities",
+    PERSPECTIVE,
 ];
-const VERSION: u8 = 1;
+const VERSION_1: u8 = 1;
+const VERSION_2: u8 = 2;
 const ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 const HEADER: usize = 3;
 /// Bytes per placed control: x, y and scale.
@@ -42,10 +46,15 @@ pub enum TouchCodeError {
 impl TouchSetup {
     /// Encodes built-in control placements and mode as a compact, case-insensitive offline code.
     pub fn share_code(&self) -> String {
-        let mut bytes = vec![VERSION, 0, 0];
-        let mut flags = u16::from(self.mode) << CONTROLS.len();
+        let (version, controls) = if self.layout.position(PERSPECTIVE).is_some() {
+            (VERSION_2, CONTROLS.as_slice())
+        } else {
+            (VERSION_1, &CONTROLS[..V1_CONTROL_COUNT])
+        };
+        let mut bytes = vec![version, 0, 0];
+        let mut flags = u16::from(self.mode) << controls.len();
         let [min, max] = TOUCH_CONTROL_SCALE;
-        for (index, name) in CONTROLS.into_iter().enumerate() {
+        for (index, &name) in controls.iter().enumerate() {
             if let Some(position) = self.layout.position(name) {
                 flags |= 1 << index;
                 bytes.extend(position.map(unit_byte));
@@ -113,12 +122,14 @@ impl TouchSetup {
         if body.len() < HEADER || checksum(body) != check {
             return Err(Invalid);
         }
-        if body[0] != VERSION {
-            return Err(Version);
-        }
+        let controls = match body[0] {
+            VERSION_1 => &CONTROLS[..V1_CONTROL_COUNT],
+            VERSION_2 => CONTROLS.as_slice(),
+            _ => return Err(Version),
+        };
         let flags = u16::from_le_bytes([body[1], body[2]]);
-        let mode = flags >> CONTROLS.len();
-        let mask = flags & ((1 << CONTROLS.len()) - 1);
+        let mode = flags >> controls.len();
+        let mask = flags & ((1 << controls.len()) - 1);
         if usize::from(mode) >= TOUCH_CONTROL_MODES.len()
             || body.len() != HEADER + RECORD * mask.count_ones() as usize
         {
@@ -128,7 +139,7 @@ impl TouchSetup {
         let [min, max] = TOUCH_CONTROL_SCALE;
         let (records, _) = body[HEADER..].as_chunks::<RECORD>();
         let mut records = records.iter();
-        for (index, name) in CONTROLS.into_iter().enumerate() {
+        for (index, &name) in controls.iter().enumerate() {
             if mask & (1 << index) != 0 {
                 let &[x, y, scale] = records.next().expect("validated placement count");
                 let position = [x, y].map(|v| f32::from(v) / 255.);
@@ -164,6 +175,41 @@ fn checksum(bytes: &[u8]) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::menu::settings_options::{SettingId, SettingsOptions};
+
+    #[test]
+    fn saved_perspective_position_and_size_survive_sharing_in_each_mode() {
+        let mut source = SettingsOptions::default();
+        let mut layout = TouchLayout::default();
+        let position = [0., 1.];
+        let scale = TOUCH_CONTROL_SCALE[1];
+        layout.set_scaled(PERSPECTIVE, position, scale);
+        assert!(source.save_touch_layout(layout));
+
+        for (index, mode) in TOUCH_CONTROL_MODES.into_iter().enumerate() {
+            source.set(SettingId::TouchControlMode.index(), index as i32);
+            let code = source.touch_setup().share_code();
+            let setup = TouchSetup::from_share_code(&code).unwrap();
+            let mut destination = SettingsOptions::default();
+            assert!(destination.apply_shared_touch_setup(setup));
+            assert_eq!(destination.touch_control_mode(), mode);
+            assert_eq!(
+                destination.touch_layout().position(PERSPECTIVE),
+                Some(position)
+            );
+            assert_eq!(destination.touch_layout().scale(PERSPECTIVE), scale);
+        }
+    }
+
+    #[test]
+    fn version_one_codes_keep_their_mode_and_placements() {
+        let code = "0400M-07ZZY-8G";
+        let mut layout = TouchLayout::default();
+        layout.set_scaled("utilities", [0., 1.], TOUCH_CONTROL_SCALE[1]);
+        let setup = TouchSetup { mode: 2, layout };
+        assert_eq!(TouchSetup::from_share_code(code), Ok(setup.clone()));
+        assert_eq!(setup.share_code(), code);
+    }
 
     #[test]
     fn portable_codes_round_trip_every_control_and_leave_mod_data_out() {

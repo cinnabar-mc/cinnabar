@@ -365,6 +365,7 @@ fn builtin_label(name: &str) -> &str {
         "menu" => "Pause",
         "chat" => "Chat",
         "utilities" => "Menu",
+        "perspective" => "Perspective",
         "jump" => "Jump",
         "sprint" => "Sprint",
         "sneak" => "Sneak",

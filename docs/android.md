@@ -152,6 +152,9 @@ Enable **Auto-jump** under **Settings > Touch** to jump onto one-block ledges wh
 walking with the joystick or D-pad. It defaults to off. Crouch to approach a ledge
 without jumping.
 
+Tap the eye to the left of the gem at the top of the screen to cycle through first person,
+third person from behind and third person from the front.
+
 The stick moves, dragging elsewhere turns, and separate fingers hold jump, sneak, sprint,
 attack and use; use also opens a held book. The top-right buttons open pause and the inventory,
 and tapping a hotbar slot selects it. Screens without touch handling of their own, such as the
@@ -253,9 +256,9 @@ and does not require Minecraft assets or a server download.
 
 Typing sign or book text still needs a hardware keyboard. Featured servers need only
 sign-in, whose code you enter on another device.
-The touch utility menu's emote wheel and player list are untested on a device.
-These stay keyboard, mouse or controller only: dropping the held item from the hotbar, pick
-block, perspective, and mod or server Experience key bindings. Also missing are Back during
+The perspective button and the utility menu's emote wheel and player list are untested on a device.
+Dropping the held item from the hotbar, pick block and mod or server Experience key bindings
+still require a keyboard, mouse or controller. Also missing are Back during
 gameplay, clipboard access in text fields, opening links, Microsoft sign-in while the app is in the background,
 touch scrolling in forms and menus outside Settings,
 and the native touch layouts, remapping and control customization. Device performance, audio
