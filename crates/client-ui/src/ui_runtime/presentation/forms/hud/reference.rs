@@ -132,6 +132,7 @@ pub(super) fn hud_model(
         hide_centered,
         hotbar_visible: mode_allows_hotbar && !hide_centered && selected.is_some(),
         touch_inventory: false,
+        gamepad: semantic::gamepad_buttons(runtime, settings),
         xp_bar: survival && experience.is_some() && frame.mount_jump.is_none() && !locator,
         locator_bar: locator,
         exp_progress: experience.map_or(0.0, |xp| f64::from(xp.progress)),

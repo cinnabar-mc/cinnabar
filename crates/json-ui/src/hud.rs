@@ -21,6 +21,8 @@ pub struct HudModel {
     pub hotbar_visible: bool,
     /// Shows inventory access beside the classic hotbar on touch-capable hosts.
     pub touch_inventory: bool,
+    /// The controller's button icons while gamepad input is active.
+    pub gamepad: Option<HudGamepad>,
     /// The classic experience bar shows (else the hotbar stands alone).
     pub xp_bar: bool,
     /// Server locations replace the experience artwork while retaining its level label.
@@ -94,6 +96,14 @@ impl Default for ChatText {
             line_spacing: 0.0,
         }
     }
+}
+
+/// Texture names relative to `textures/ui`. Unbound actions have no prompt.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct HudGamepad {
+    pub emote: Option<&'static str>,
+    pub drop_item: Option<&'static str>,
+    pub inventory: Option<&'static str>,
 }
 
 /// One hotbar cell: an index into the caller's icon table, the count, and the
@@ -469,6 +479,55 @@ fn hotbar_data(data: &mut DataSource, model: &HudModel, _: Option<&DataSource>) 
         "offhand_items",
         model.offhand.iter().map(slot_item).collect(),
     );
+    if let Some(buttons) = model.gamepad {
+        gamepad_data(data, model, buttons);
+    }
+}
+
+/// Supplies the HUD's two helper factories, retaining the indices of hidden actions.
+fn gamepad_data(data: &mut DataSource, model: &HudModel, buttons: HudGamepad) {
+    data.set_global("#is_using_gamepad", Scalar::Bool(true));
+    data.set_global("#is_gamepad_tip", Scalar::Bool(true));
+    let holding_item = model
+        .hotbar
+        .iter()
+        .any(|slot| slot.selected && slot.count > 0);
+    let hidden = || CollectionItem::default().with("#tooltip_visible", Scalar::Bool(false));
+    let prompt = |key: &str, icon: Option<&str>| {
+        let Some(icon) = icon.filter(|_| model.hotbar_visible) else {
+            return hidden();
+        };
+        CollectionItem::default()
+            .with("#tooltip_visible", Scalar::Bool(true))
+            .with("#helper_description", Scalar::Text(key.into()))
+            .with(
+                "#gamepad_button_icon",
+                Scalar::Text(format!("textures/ui/{icon}")),
+            )
+            .with("#gamepad_postfix_text", Scalar::Text(String::new()))
+    };
+    let left = vec![
+        hidden(), // Use
+        prompt("hudScreen.tooltip.emote", buttons.emote),
+        prompt(
+            "hudScreen.tooltip.dropItem",
+            buttons.drop_item.filter(|_| holding_item),
+        ),
+    ];
+    let right = vec![
+        hidden(), // Attack
+        prompt("hudScreen.tooltip.inventory", buttons.inventory),
+        hidden(),
+        hidden(),
+        hidden(),
+    ];
+    for (count, collection, rows) in [
+        ("#left_helper_count", "left_helper_collection", left),
+        ("#right_helper_count", "right_helper_collection", right),
+    ] {
+        data.set_global(count, Scalar::Num(rows.len() as f64));
+        data.set_collection(collection, rows);
+    }
 }
 
 /// Writes timed text and controller creation identities.
