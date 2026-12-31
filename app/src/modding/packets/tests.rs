@@ -7,13 +7,19 @@ fn startup_cache_uses_enabled_packet_consent_before_program_admission() {
     let root = tempfile::tempdir().unwrap();
     let owner = ClientBlobCacheOwner::default();
     let mods = PacketMods::default();
-    for (enabled, packets, expected) in [
-        (false, true, true),
-        (true, false, true),
-        (true, true, false),
+    let missing = root.path().join("missing.wasm");
+    let installed = root.path().join("packet.wasm");
+    let source = include_str!("../../../../crates/mod-host/src/packet_mod/tests/both.wat");
+    std::fs::write(&installed, wat::parse_str(source).unwrap()).unwrap();
+    for (platform, component, enabled, packets, expected) in [
+        (Platform::Linux, &missing, false, true, true),
+        (Platform::Linux, &missing, true, false, true),
+        (Platform::Linux, &missing, true, true, false),
+        (Platform::Ios, &installed, true, true, true),
+        (Platform::Linux, &installed, true, true, false),
     ] {
         let entry = Entry {
-            component: root.path().join("packet.wasm"),
+            component: component.clone(),
             enabled,
             grants: ModGrants {
                 packets,
@@ -31,8 +37,12 @@ fn startup_cache_uses_enabled_packet_consent_before_program_admission() {
             .unwrap(),
         )
         .unwrap();
-        let cache = mods.startup_cache(&owner, root.path());
-        assert_eq!(cache.enables_upstream_client_cache(), expected);
+        let cache = mods.startup_cache(&owner, root.path(), platform);
+        assert_eq!(
+            cache.enables_upstream_client_cache(),
+            expected,
+            "{platform:?}"
+        );
         assert_eq!(cache.cache().is_some(), expected);
     }
 }

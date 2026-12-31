@@ -314,7 +314,8 @@ pub fn run(args: args::ClientArgs) -> Result<()> {
     } else {
         Default::default()
     };
-    let startup_cache = packet_mods.startup_cache(&client_blob_cache, &layout.user_config_root);
+    let startup_cache =
+        packet_mods.startup_cache(&client_blob_cache, &layout.user_config_root, platform);
     // Bound before the core guard is declared so Rust's reverse local-drop
     // order always stops the core before releasing this directory, including
     // every startup `?` before the app takes ownership of the guard.
