@@ -2,6 +2,59 @@ use super::*;
 use crate::movement::{LocalMovementEffectTimeline, LocalMovementSpeedAuthority, LocomotionState};
 
 #[test]
+fn touch_flight_keeps_held_descend_through_input_suspension() {
+    use client_world::game_mode_capabilities::FlightAuthority;
+    use semantic_input::ActionPhase;
+
+    let (mut physics, mut ticker) = walked_physics(0);
+    let mut locals = LocomotionState::default();
+    let mut effects = LocalMovementEffectTimeline::default();
+    let mut speed = LocalMovementSpeedAuthority::default();
+    let step = |active, held, pressed, released| {
+        let mut frame = speed_frame(ActionPhase::default());
+        frame.active = active;
+        frame.input_authority_released = !active;
+        frame.input_mode = PlayerInputMode::Touch;
+        frame.facts.can_fly = true;
+        frame.facts.flight = FlightAuthority::Mutable(true);
+        frame.sneak = ActionPhase {
+            held,
+            pressed,
+            released,
+        };
+        frame
+    };
+
+    let inputs = [
+        step(true, false, false, false),
+        step(true, true, true, false),
+        step(false, false, false, false),
+        step(true, true, false, false),
+        step(true, false, false, true),
+        step(true, true, true, false),
+    ];
+    let flags = inputs.map(|frame| {
+        assert!(locals.advance(
+            frame,
+            &mut physics,
+            &mut ticker,
+            &mut effects,
+            &mut speed,
+            &VersionedFloor(1),
+        ));
+        ticker.pending_snapshots().last().unwrap().flags
+    });
+    assert_eq!(
+        flags.map(|flags| flags.bits() & PlayerInputFlags::STOP_FLYING.bits() != 0),
+        [false, false, false, false, false, true]
+    );
+    assert_eq!(
+        flags.map(|flags| flags.bits() & PlayerInputFlags::CHANGE_HEIGHT.bits() != 0),
+        [false, true, true, true, false, true]
+    );
+}
+
+#[test]
 fn touch_flight_does_not_count_a_released_crouch_latch() {
     use client_world::game_mode_capabilities::FlightAuthority;
     use semantic_input::ActionPhase;

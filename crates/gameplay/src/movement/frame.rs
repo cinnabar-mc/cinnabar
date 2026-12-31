@@ -135,6 +135,8 @@ pub struct LocomotionState {
     controls: ControlModes,
     /// Last active device; suspended input keeps reporting it.
     input_mode: protocol::PlayerInputMode,
+    /// Last routed touch Sneak hold, retained when no input snapshot is available.
+    touch_sneak_held: bool,
     previous_blocker: Option<String>,
     /// A deferred press belongs to one session and one vehicle.
     pending_dismount: Option<PendingDismount>,
@@ -217,6 +219,7 @@ impl LocomotionState {
     /// Clears input latches when local prediction is inactive.
     pub fn reset(&mut self) {
         self.controls.reset();
+        self.touch_sneak_held = false;
         self.pending_dismount = None;
         self.holds_ticks = false;
         self.touch_sprint_steering = TouchSprintSteering::Off;
@@ -531,6 +534,7 @@ impl LocomotionState {
         } = frame;
         if active {
             self.input_mode = input_mode;
+            self.touch_sneak_held = input_mode == protocol::PlayerInputMode::Touch && sneak.held;
         }
         let input_mode = self.input_mode;
         // Vanilla normalizes what the locks leave, so a locked side never shortens the other axis.
@@ -719,7 +723,7 @@ impl LocomotionState {
                         kept_sprint: false,
                         sneak_down: input.sneaking,
                         touch_descend_held: (input_mode == protocol::PlayerInputMode::Touch)
-                            .then_some(active && sneak.held),
+                            .then_some(self.touch_sneak_held),
                         // A gamepad's sneak control is vanilla's toggle-sneak
                         // control under either sneak setting.
                         sneak_toggle_down: (controlled.sneak_toggles
