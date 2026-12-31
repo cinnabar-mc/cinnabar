@@ -4,7 +4,7 @@ use bevy::{
     math::DVec3,
     prelude::*,
     render::pipelined_rendering::{RenderAppChannels, run_fast_render_frame},
-    time::{TimeReceiver, TimeSystems, TimeUpdateStrategy},
+    time::{TimeSystems, TimeUpdateStrategy},
     window::{CursorOptions, PrimaryWindow},
 };
 use client_interaction::movement::LocalPhysicsController;
@@ -412,10 +412,6 @@ fn drive(
     }
     profiler.begin_frame_at(started, true, false);
     profiler.trace_frame(true, false, elapsed.as_secs_f64());
-    // Match TimePlugin's single receive. Otherwise the bounded render clock fills on replay.
-    if let Some(receiver) = world.get_resource::<TimeReceiver>() {
-        let _ = receiver.0.try_recv();
-    }
     world.resource_mut::<Replay>().full = Some(full);
     world.resource_mut::<Time<Real>>().update_with_instant(now);
     let rotation = world

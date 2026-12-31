@@ -156,7 +156,7 @@ impl UiPresentationRuntime {
             && built.next_glint.is_none_or(|next| now_millis < next)
             && self.pending_glyph_seed(now_millis).is_none()
             && built.player_model.as_ref().is_none_or(|model| {
-                !built.inputs.preview_sways()
+                (!built.inputs.preview_sways() || self.hud_doll_settled_between_ticks())
                     && model.revision == self.preview.player_model_revision
             })
             && !self.preview.preview_dirty
@@ -231,7 +231,8 @@ impl UiPresentationRuntime {
                     }
                     Some(model)
                         if same_pose
-                            && !inputs.preview_sways()
+                            && (!inputs.preview_sways()
+                                || self.hud_doll_settled_between_ticks())
                             && model.revision == self.preview.player_model_revision =>
                     {
                         Reuse::Repeat
