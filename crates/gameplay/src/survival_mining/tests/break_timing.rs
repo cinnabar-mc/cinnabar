@@ -172,6 +172,7 @@ fn press_then_tick(block: &DestroyTarget, input: DestroyInput<'_>) -> MiningAdmi
     admission.frame(DestroyInput::Released, Server);
     admission.flush();
     admission.accept_block(block);
+    admission.frame_with_attack(DestroyInput::Held(Some(block)), Server, None, false);
     admission
         .ticker
         .enqueue_completed_physics(crate::test_support::survival_mining::completed(102))
