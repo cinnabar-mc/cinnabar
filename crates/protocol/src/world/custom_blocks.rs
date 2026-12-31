@@ -131,6 +131,8 @@ pub struct CustomVisualComponents {
     pub geometry_use_block_type_light_absorption: bool,
     /// Geometry's `needsLegacyTopRotation` flag; absent means false.
     pub geometry_needs_legacy_top_rotation: bool,
+    /// `uv_lock` of the same geometry component.
+    pub geometry_uv_lock: CustomUvLock,
     /// `bone_visibility` of the same geometry component: bone name and Molang expression.
     pub bone_visibility: Box<[(Arc<str>, Arc<str>)]>,
     pub materials: Option<Box<[CustomMaterialInstance]>>,
@@ -139,6 +141,27 @@ pub struct CustomVisualComponents {
     pub light_dampening: Option<u8>,
     /// `minecraft:light_emission` (0..=15).
     pub light_emission: Option<u8>,
+}
+
+/// Bones whose textures keep their orientation when the block's transformation turns them.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub enum CustomUvLock {
+    #[default]
+    None,
+    All,
+    Bones(Box<[Arc<str>]>),
+}
+
+impl CustomUvLock {
+    /// Whether the cubes of `bone` keep their texture orientation.
+    #[must_use]
+    pub fn locks(&self, bone: &str) -> bool {
+        match self {
+            Self::None => false,
+            Self::All => true,
+            Self::Bones(bones) => bones.iter().any(|locked| **locked == *bone),
+        }
+    }
 }
 
 impl CustomVisualComponents {
@@ -853,6 +876,17 @@ fn visual_descriptions(
                 .collect(),
             _ => Box::default(),
         };
+    let geometry_uv_lock = match geometry_component.and_then(|geometry| geometry.field("uv_lock")) {
+        Some(Nbt::Byte(value)) if value != 0 => CustomUvLock::All,
+        Some(Nbt::List(bones)) => CustomUvLock::Bones(
+            bones
+                .iter()
+                .filter_map(Nbt::as_str)
+                .map(Arc::from)
+                .collect(),
+        ),
+        _ => CustomUvLock::None,
+    };
     let materials = materials::instances(material_component);
     let transformation = transformation_component(components);
     let nibble = |key: &str, field: &str| {
@@ -879,6 +913,7 @@ fn visual_descriptions(
             geometry_component.and_then(|geometry| geometry.field("needsLegacyTopRotation")),
             Some(Nbt::Byte(value)) if value != 0
         ),
+        geometry_uv_lock,
         bone_visibility,
         materials,
         transformation,

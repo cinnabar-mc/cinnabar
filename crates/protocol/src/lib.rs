@@ -251,6 +251,7 @@ pub use ui::{
     modal_form_submit_response, npc_request_packet, quote_chat_player_name,
     server_settings_request_packet, slider_grid_value,
 };
+pub use world::CustomUvLock;
 pub use world::{
     ActorBlockSyncMessage, ActorMotionEvent, ActorPropertySyncEvent, BiomeDefinitionEvent,
     BiomeDefinitionsEvent, BlockEntityUpdateEvent, BlockEventEvent, BlockUpdateEvent,
