@@ -516,6 +516,37 @@ fn queue_weather(
 
 type DrawWeatherCommands = (SetItemPipeline, SetWeatherBindGroup<0>, DrawWeather);
 
+#[cfg(any(target_os = "windows", target_os = "linux", target_os = "android"))]
+/// Retain the precipitation bind group and instance bounds for native replay.
+pub(crate) fn replay<'a>(
+    world: &'a World,
+    item: &Transparent3d,
+    f: &bevy::render::render_phase::DrawFunctionsInternal<Transparent3d>,
+) -> Option<(
+    &'a wgpu::BindGroup,
+    std::ops::Range<u32>,
+    std::ops::Range<u32>,
+)> {
+    if Some(item.draw_function) != f.get_id::<DrawWeatherCommands>() {
+        return None;
+    }
+    let gpu = world.get_resource::<WeatherGpu>()?;
+    if gpu.layer_count == 0
+        || gpu.max_particles == 0
+        || gpu.view_buffer_id
+            != world
+                .get_resource::<ViewUniforms>()?
+                .uniforms
+                .buffer()
+                .map(|b| b.id())
+        || gpu.atmosphere_buffer_id != Some(world.get_resource::<AtmosphereGpu>()?.buffer.id())
+    {
+        return None;
+    }
+    let vertices = gpu.max_particles.checked_mul(6)?;
+    Some((gpu.bind_group.as_ref()?, 0..vertices, 0..gpu.layer_count))
+}
+
 struct SetWeatherBindGroup<const I: usize>;
 
 impl<P: PhaseItem, const I: usize> RenderCommand<P> for SetWeatherBindGroup<I> {

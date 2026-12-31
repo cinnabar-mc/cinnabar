@@ -176,7 +176,8 @@ fn native_draws_reuse_layouts_and_preserve_mixed_pass_order() {
         multiview_mask: None,
         cache: None,
     });
-    let mut capture = Capture::new(world, entity, None).unwrap();
+    let mut layouts = std::collections::HashMap::new();
+    let mut capture = Capture::new(world, entity, &mut layouts).unwrap();
     assert!(capture.admitted(wgpu::Backend::Dx12));
     capture.early = Some(2);
     let groups = [&group; 3];
@@ -197,7 +198,9 @@ fn native_draws_reuse_layouts_and_preserve_mixed_pass_order() {
         (2..3, LinearColor),
         (3..4, EncodedSrgb)
     ]));
-    let mut next = Capture::new(world, entity, Some(&capture.draws)).unwrap();
+    drop(capture);
+    assert_eq!(layouts.len(), 1);
+    let mut next = Capture::new(world, entity, &mut layouts).unwrap();
     next.early = Some(2);
     assert!(next.push(&pipeline, &groups, 12..18, 1..2) == &draw);
     assert!(next.push(&pipeline, &groups, 12..24, 1..2) != &draw);

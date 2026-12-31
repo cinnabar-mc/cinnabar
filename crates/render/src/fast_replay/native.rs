@@ -54,9 +54,37 @@ struct Replay {
     late_drawn: AtomicBool,
     witnessed: AtomicBool,
     rgb_only: AtomicBool,
+    layouts: std::collections::HashMap<wgpu::RenderPipeline, wgpu::PipelineLayout>,
     recordings: Vec<(ImageKey, Arc<wgpu::ReusableRawCommandBuffer>)>,
     retirement: Option<Arc<Mutex<Retirement>>>,
     sky: Option<Arc<Sky>>,
+}
+
+pub(super) const LAYOUT_CACHE_CAPACITY: usize = 256;
+
+/// Retain pipeline layouts across misses so unsupported frames never thrash driver allocations.
+pub(super) fn cached_layout(
+    cache: &mut std::collections::HashMap<wgpu::RenderPipeline, wgpu::PipelineLayout>,
+    device: &wgpu::Device,
+    pipeline: &wgpu::RenderPipeline,
+    group_count: usize,
+) -> wgpu::PipelineLayout {
+    if let Some(layout) = cache.get(pipeline) {
+        return layout.clone();
+    }
+    if cache.len() >= LAYOUT_CACHE_CAPACITY {
+        cache.clear();
+    }
+    let groups: [_; 3] = std::array::from_fn(|i| {
+        (i < group_count).then(|| pipeline.get_bind_group_layout(i as u32))
+    });
+    let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: Some("resident replay"),
+        bind_group_layouts: &groups.each_ref().map(Option::as_ref)[..group_count],
+        immediate_size: 0,
+    });
+    cache.insert(pipeline.clone(), layout.clone());
+    layout
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -373,46 +401,6 @@ fn decide(world: &mut World, mut queries: Local<Queries>) {
     });
 }
 
-/// Retain layouts across camera changes and refreshed publications with the same pipelines.
-fn layout(
-    device: &wgpu::Device,
-    pipeline: &wgpu::RenderPipeline,
-    light: bool,
-    old: Option<&Sky>,
-) -> wgpu::PipelineLayout {
-    if let Some(old) = old {
-        let terrain = old.terrain.as_ref().map(|t| &t.draws[0].pipeline);
-        let hand = old.hand.as_ref().map(|h| &h.pipeline);
-        let hud = old.hud.as_ref();
-        let invert = hud.and_then(|h| h.invert.as_ref()).map(|i| &i.pipeline);
-        for (prior, layout) in [
-            (Some(&old.layers.stock), Some(&old.layout)),
-            (
-                old.shadow.as_ref().map(|s| &s.pipeline),
-                old.shadow.as_ref().map(|s| &s.layout),
-            ),
-            (terrain, old.terrain_layout.as_ref()),
-            (hand, old.hand_layout.as_ref()),
-            (hud.map(|h| &h.pipeline), old.hud_layout.as_ref()),
-            (invert, old.invert_layout.as_ref()),
-        ] {
-            if prior == Some(pipeline)
-                && let Some(layout) = layout
-            {
-                return layout.clone();
-            }
-        }
-    }
-    let first = pipeline.get_bind_group_layout(0);
-    let second = light.then(|| pipeline.get_bind_group_layout(1));
-    let groups = [Some(&first), second.as_ref()];
-    device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-        label: Some("resident replay"),
-        bind_group_layouts: &groups[..1 + usize::from(light)],
-        immediate_size: 0,
-    })
-}
-
 /// Capture a full frame or submit its matching replay. A miss invalidates the capture.
 fn try_frame(world: &mut World, queries: &mut Queries, replay: &mut Replay) -> Option<()> {
     let fast = world.get_resource::<FastRenderFrame>().is_some_and(|f| f.0)
@@ -496,7 +484,7 @@ fn try_frame(world: &mut World, queries: &mut Queries, replay: &mut Replay) -> O
         Some(crate::entity_shadow_render::replay(
             world,
             entity,
-            |pipeline| layout(device, pipeline, false, replay.sky.as_deref()),
+            |pipeline| cached_layout(&mut replay.layouts, device, pipeline, 1),
         )?)
     } else {
         None
@@ -533,7 +521,8 @@ fn try_frame(world: &mut World, queries: &mut Queries, replay: &mut Replay) -> O
     replay.reason = fast.then_some(Skip::UiUnsupported);
     let hud = direct.replay(world, entity)?;
     replay.reason = fast.then_some(Skip::UnsupportedPhase);
-    let mut capture = draws::Capture::new(world, entity, replay.sky.as_ref().map(|s| &s.draws))?;
+    let mut capture = draws::Capture::new(world, entity, &mut replay.layouts)?;
+    capture.transparent(transparent)?;
     let terrain = if opaque.is_empty() && !culled {
         None
     } else {
@@ -545,7 +534,6 @@ fn try_frame(world: &mut World, queries: &mut Queries, replay: &mut Replay) -> O
         };
         terrain
     };
-    capture.transparent(transparent)?;
     let extra = shadow.is_some() || capture.early.is_some() || !transparent.items.is_empty();
     if !capture.admitted(backend)
         || fast
@@ -631,21 +619,20 @@ fn try_frame(world: &mut World, queries: &mut Queries, replay: &mut Replay) -> O
         replay.witnessed.store(false, Ordering::Relaxed);
         if !matches {
             replay.recordings.clear();
-            let old = replay.sky.as_deref();
             let hand_layout = hand
                 .as_ref()
-                .map(|h| layout(device, &h.pipeline, true, old));
+                .map(|h| cached_layout(&mut replay.layouts, device, &h.pipeline, 2));
             let hud_layout = hud
                 .as_ref()
-                .map(|h| layout(device, &h.pipeline, false, old));
+                .map(|h| cached_layout(&mut replay.layouts, device, &h.pipeline, 1));
             let invert_layout = hud
                 .as_ref()
                 .and_then(|h| h.invert.as_ref())
-                .map(|i| layout(device, &i.pipeline, false, old));
+                .map(|i| cached_layout(&mut replay.layouts, device, &i.pipeline, 1));
             let terrain_layout = terrain
                 .as_ref()
-                .map(|t| layout(device, &t.draws[0].pipeline, true, old));
-            let layout = layout(device, &layers.stock, false, old);
+                .map(|t| cached_layout(&mut replay.layouts, device, &t.draws[0].pipeline, 2));
+            let layout = cached_layout(&mut replay.layouts, device, &layers.stock, 1);
             replay.sky = Some(Arc::new(Sky {
                 draws,
                 light_revision,

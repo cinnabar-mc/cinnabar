@@ -40,7 +40,6 @@ pub(crate) struct Draws {
     pub(crate) actor_clock: Option<wgpu::Buffer>,
     pub(super) nametag_clock: Option<wgpu::Buffer>,
     pub(crate) receipts: usize,
-    layouts: HashMap<wgpu::RenderPipeline, wgpu::PipelineLayout>,
 }
 
 impl Draws {
@@ -63,15 +62,19 @@ pub(crate) struct Capture<'a> {
     pub(crate) light: Option<&'a wgpu::BindGroup>,
     offset: u32,
     device: &'a wgpu::Device,
-    old: Option<&'a Draws>,
+    layouts: &'a mut HashMap<wgpu::RenderPipeline, wgpu::PipelineLayout>,
     pub(super) opaque_rejected: bool,
     pub(super) early: Option<usize>,
     pub(super) target: Option<TransparentPassTarget>,
 }
 
 impl<'a> Capture<'a> {
-    /// Reuse layouts only from the previous publication and the current capture.
-    pub(super) fn new(world: &'a World, entity: Entity, old: Option<&'a Draws>) -> Option<Self> {
+    /// Reuse persistent layouts across captures and missed frames.
+    pub(super) fn new(
+        world: &'a World,
+        entity: Entity,
+        layouts: &'a mut HashMap<wgpu::RenderPipeline, wgpu::PipelineLayout>,
+    ) -> Option<Self> {
         Some(Self {
             world,
             entity,
@@ -82,7 +85,7 @@ impl<'a> Capture<'a> {
                 .map(|g| &*g.bind_group),
             offset: world.get::<ViewUniformOffset>(entity)?.offset,
             device: world.get_resource::<RenderDevice>()?.wgpu_device(),
-            old,
+            layouts,
             opaque_rejected: false,
             early: None,
             target: None,
@@ -91,7 +94,8 @@ impl<'a> Capture<'a> {
 
     /// Only Vulkan has witnessed the additional phase commands and their attachment transitions.
     pub(super) fn admitted(&self, backend: wgpu::Backend) -> bool {
-        self.early.is_none() && self.target.is_none() || backend == wgpu::Backend::Vulkan
+        self.draws.opaque.is_empty() && self.draws.transparent.is_empty()
+            || backend == wgpu::Backend::Vulkan
     }
 
     /// Group zero uses the camera offset. Higher groups are static.
@@ -102,24 +106,11 @@ impl<'a> Capture<'a> {
         range: Range<u32>,
         instances: Range<u32>,
     ) -> &mut RawDraw {
-        let layouts = &mut self.draws.layouts;
-        let layout = layouts.entry(pipeline.clone()).or_insert_with(|| {
-            if let Some(layout) = self.old.and_then(|old| old.layouts.get(pipeline)) {
-                return layout.clone();
-            }
-            let layouts: [_; 3] = std::array::from_fn(|i| {
-                (i < groups.len()).then(|| pipeline.get_bind_group_layout(i as u32))
-            });
-            self.device
-                .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-                    label: Some("native phase"),
-                    bind_group_layouts: &layouts.each_ref().map(Option::as_ref)[..groups.len()],
-                    immediate_size: 0,
-                })
-        });
+        let layout =
+            super::native::cached_layout(self.layouts, self.device, pipeline, groups.len());
         let draw = RawDraw {
             pipeline: pipeline.clone(),
-            layout: layout.clone(),
+            layout,
             groups: std::array::from_fn(|i| {
                 groups
                     .get(i)
@@ -201,6 +192,10 @@ impl<'a> Capture<'a> {
                 let cloud = gpu.views.get(&item.entity.0)?;
                 let count = cloud.record_count.checked_mul(6)?;
                 self.push(pipeline, &[cloud.bind_group.as_ref()?], 0..count, 0..1);
+            } else if let Some((group, vertices, instances)) =
+                crate::weather_render::replay(world, item, &functions)
+            {
+                self.push(pipeline, &[group], vertices, instances);
             } else if id == functions.get_id::<DrawTransparentActorCommands>() {
                 actor_render::phase::capture(self, Some(item))?;
             } else if let Some((group, range)) =
@@ -212,6 +207,7 @@ impl<'a> Capture<'a> {
                 blocks.capture_transparent(self, item.draw_function, &functions, pipeline)?;
             }
         }
+        self.target = None;
         Some(())
     }
 }
