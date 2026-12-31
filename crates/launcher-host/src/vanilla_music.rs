@@ -12,7 +12,10 @@ use launcher::install_layout::InstallLayout;
 mod android_extract;
 
 #[cfg(target_os = "android")]
-use android_extract::{cache_current, cache_dir, extract_archive, source_stamp};
+use android_extract::{
+    ExtractError, cache_current, cache_dir, checked_current, clear_checked, extract_archives,
+    source_stamp, write_checked,
+};
 
 /// A pack already usable for a check without extracting or copying anything.
 #[must_use]
@@ -20,7 +23,14 @@ pub fn locate(layout: &InstallLayout) -> Option<PathBuf> {
     #[cfg(target_os = "android")]
     {
         let cache = cache_dir(layout);
-        cache_current(&cache, apk_path().as_deref()).then_some(cache)
+        let archives = apk_paths();
+        if cache_current(&cache, &archives) {
+            return Some(cache);
+        }
+        if checked_current(&cache, &archives) && assets::vanilla_music::is_pack_dir(&cache) {
+            return Some(cache);
+        }
+        None
     }
     #[cfg(not(target_os = "android"))]
     {
@@ -36,32 +46,42 @@ pub fn prepare(layout: &InstallLayout, cancel: &AtomicBool) -> Option<PathBuf> {
     #[cfg(target_os = "android")]
     {
         let cache = cache_dir(layout);
-        let apk = apk_path();
-        if cache_current(&cache, apk.as_deref()) {
+        let archives = apk_paths();
+        if cache_current(&cache, &archives) {
             return Some(cache);
         }
-        let Some(apk) = apk else {
-            return assets::vanilla_music::is_pack_dir(&cache).then_some(cache);
+        let existing = assets::vanilla_music::is_pack_dir(&cache).then(|| cache.clone());
+        if archives.is_empty() {
+            return existing;
+        }
+        let Some(stamp) = source_stamp(&archives) else {
+            return existing;
         };
-        let stamp = source_stamp(&apk).unwrap_or_else(|| format!("{}\n", apk.display()));
-        match extract_archive(&apk, &cache, &stamp, cancel) {
+        if checked_current(&cache, &archives) {
+            return existing;
+        }
+        match extract_archives(&archives, &cache, &stamp, cancel) {
             Ok(()) => {
+                clear_checked(&cache);
                 tracing::info!(
-                    apk = %apk.display(),
                     cache = %cache.display(),
                     "extracted local vanilla_music pack"
                 );
                 Some(cache)
             }
-            Err(error) => {
+            Err(ExtractError::NoPack) => {
+                write_checked(&cache, &stamp);
+                existing
+            }
+            Err(ExtractError::Cancelled) => existing,
+            Err(ExtractError::Failed(error)) => {
                 if !cancel.load(std::sync::atomic::Ordering::Relaxed) {
                     tracing::warn!(
-                        apk = %apk.display(),
                         error = %error,
                         "local vanilla_music pack unavailable"
                     );
                 }
-                assets::vanilla_music::is_pack_dir(&cache).then_some(cache)
+                existing
             }
         }
     }
@@ -83,16 +103,12 @@ pub fn prepare(layout: &InstallLayout, cancel: &AtomicBool) -> Option<PathBuf> {
 pub fn needs_preparation(layout: &InstallLayout) -> bool {
     #[cfg(target_os = "android")]
     {
-        let Some(apk) = apk_path() else {
+        let archives = apk_paths();
+        if archives.is_empty() || source_stamp(&archives).is_none() {
             return false;
-        };
-        let Some(stamp) = source_stamp(&apk) else {
-            return false;
-        };
+        }
         let cache = cache_dir(layout);
-        !assets::vanilla_music::is_pack_dir(&cache)
-            || !std::fs::read_to_string(cache.join(android_extract::STAMP_FILE))
-                .is_ok_and(|saved| saved == stamp)
+        !cache_current(&cache, &archives) && !checked_current(&cache, &archives)
     }
     #[cfg(not(target_os = "android"))]
     {
@@ -102,8 +118,8 @@ pub fn needs_preparation(layout: &InstallLayout) -> bool {
 }
 
 #[cfg(target_os = "android")]
-fn apk_path() -> Option<PathBuf> {
-    crate::ownership::android::package_source_dir(launcher::ownership::android::PACKAGE)
+fn apk_paths() -> Vec<PathBuf> {
+    crate::ownership::android::package_apk_paths(launcher::ownership::android::PACKAGE)
 }
 
 #[cfg(not(target_os = "android"))]
@@ -146,10 +162,10 @@ fn windows_package_pack() -> Option<assets::vanilla_music::VanillaMusicSource> {
     if !matches!(status, ERROR_SUCCESS | ERROR_INSUFFICIENT_BUFFER) || count == 0 {
         return None;
     }
-    let mut names = vec![0u16; count as usize];
+    let mut names = vec![std::ptr::null_mut::<u16>(); count as usize];
     let mut buffer = vec![0u16; length as usize];
     let (mut count, mut length) = (count, length);
-    // SAFETY: both buffers hold the sizes the first call requested.
+    // SAFETY: names receives `count` pointers into `buffer`, sized by the first call.
     let status = unsafe {
         GetPackagesByPackageFamily(
             family.as_ptr(),
@@ -162,16 +178,26 @@ fn windows_package_pack() -> Option<assets::vanilla_music::VanillaMusicSource> {
     if status != ERROR_SUCCESS {
         return None;
     }
-    let mut cursor = 0usize;
-    for _ in 0..count {
-        let start = cursor;
-        while cursor < names.len() && names[cursor] != 0 {
-            cursor += 1;
+    for pointer in names.iter().take(count as usize) {
+        if pointer.is_null() {
+            continue;
         }
-        let name = OsString::from_wide(&names[start..cursor])
+        // SAFETY: each returned pointer addresses a NUL-terminated name inside `buffer`.
+        let offset = unsafe { (*pointer).offset_from(buffer.as_ptr()) };
+        if offset < 0 {
+            continue;
+        }
+        let start = offset as usize;
+        if start >= buffer.len() {
+            continue;
+        }
+        let end = buffer[start..]
+            .iter()
+            .position(|&unit| unit == 0)
+            .map_or(buffer.len(), |index| start + index);
+        let name = OsString::from_wide(&buffer[start..end])
             .to_string_lossy()
             .into_owned();
-        cursor = cursor.saturating_add(1);
         let full: Vec<u16> = name.encode_utf16().chain(Some(0)).collect();
         let mut path_len = 0u32;
         // SAFETY: full is NUL-terminated; a null path asks for the length.

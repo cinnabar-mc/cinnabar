@@ -46,15 +46,9 @@ impl Context {
     ) -> Result<Self, Box<dyn Error>> {
         let source = VanillaSource::read(&sources.resolve(VANILLA_MANIFEST))?;
         let pack = source.local_paths(&workspace)?;
-        if let Some(music_pack) = &music_pack
-            && !assets::vanilla_music::is_pack_dir(music_pack)
-        {
-            return Err(format!(
-                "music pack at {} is not a vanilla_music resource pack",
-                music_pack.display()
-            )
-            .into());
-        }
+        // Local music is optional: an unreadable pack falls back to the sample pack alone.
+        let music_pack =
+            music_pack.filter(|music_pack| assets::vanilla_music::is_readable_pack(music_pack));
         Ok(Self {
             sources,
             workspace,
@@ -356,14 +350,19 @@ fn fingerprint(
             Input::MusicPack => {
                 field(b"music-pack");
                 match &context.music_pack {
-                    Some(pack) => {
-                        let files = assets::vanilla_music::sound_files(pack)?;
-                        field(files.len().to_string().as_bytes());
-                        for file in files {
-                            field(file.stem.as_bytes());
-                            field(digests.sha256(&file.path)?.as_bytes());
+                    Some(pack) => match assets::vanilla_music::sound_files(pack) {
+                        Ok(files) => {
+                            field(files.len().to_string().as_bytes());
+                            for file in files {
+                                field(file.stem.as_bytes());
+                                match digests.sha256(&file.path) {
+                                    Ok(hash) => field(hash.as_bytes()),
+                                    Err(_) => field(b"unreadable"),
+                                }
+                            }
                         }
-                    }
+                        Err(_) => field(b"unreadable"),
+                    },
                     None => field(b"none"),
                 }
             }

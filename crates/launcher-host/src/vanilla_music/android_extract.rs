@@ -1,16 +1,12 @@
-//! Bounded extraction of `vanilla_music` sound files from an installed Android APK.
+//! Bounded extraction of `vanilla_music` sound files from an installed Android APK split set.
 
 use std::{
-    fs,
+    fmt, fs,
     io::{self, Read},
-    path::Path,
+    path::{Path, PathBuf},
     sync::atomic::{AtomicBool, Ordering},
 };
 
-#[cfg(target_os = "android")]
-use std::path::PathBuf;
-
-use anyhow::{Context, Result, bail};
 #[cfg(target_os = "android")]
 use launcher::install_layout::InstallLayout;
 
@@ -33,55 +29,198 @@ pub(super) fn cache_dir(layout: &InstallLayout) -> PathBuf {
     layout.prepare_workspace().join(CACHE_DIR)
 }
 
-/// Whether `cache` is a usable pack matching `apk`'s current identity.
-pub(super) fn cache_current(cache: &Path, apk: Option<&Path>) -> bool {
+#[derive(Debug)]
+pub(super) enum ExtractError {
+    NoPack,
+    Cancelled,
+    Failed(anyhow::Error),
+}
+
+impl fmt::Display for ExtractError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NoPack => formatter.write_str("the installed APKs contain no vanilla_music pack"),
+            Self::Cancelled => formatter.write_str("extraction was cancelled"),
+            Self::Failed(error) => write!(formatter, "{error}"),
+        }
+    }
+}
+
+impl std::error::Error for ExtractError {}
+
+fn failed(action: &str, path: &Path, error: impl fmt::Display) -> ExtractError {
+    ExtractError::Failed(anyhow::anyhow!("{action} {}: {error}", path.display()))
+}
+
+/// Identity of every candidate APK from its path, length and modification time.
+pub(super) fn source_stamp(paths: &[PathBuf]) -> Option<String> {
+    if paths.is_empty() {
+        return None;
+    }
+    let mut stamp = String::new();
+    for path in paths {
+        let meta = fs::metadata(path).ok()?;
+        let modified = meta
+            .modified()
+            .ok()
+            .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+            .map_or(0, |since| since.as_nanos());
+        stamp.push_str(&format!(
+            "path={}\nlen={}\nmtime={modified}\n",
+            path.display(),
+            meta.len()
+        ));
+    }
+    Some(stamp)
+}
+
+/// Whether `cache` is a usable pack matching the current APK identities.
+pub(super) fn cache_current(cache: &Path, archives: &[PathBuf]) -> bool {
     if !assets::vanilla_music::is_pack_dir(cache) {
         return false;
     }
-    match apk.and_then(source_stamp) {
+    if archives.is_empty() {
+        return true;
+    }
+    match source_stamp(archives) {
         Some(stamp) => fs::read_to_string(cache.join(STAMP_FILE)).is_ok_and(|saved| saved == stamp),
-        // Without readable package metadata, keep an already extracted pack.
         None => true,
     }
 }
 
-/// Identity of the installed APK from its path, length and modification time.
-pub(super) fn source_stamp(path: &Path) -> Option<String> {
-    let meta = fs::metadata(path).ok()?;
-    let modified = meta
-        .modified()
-        .ok()
-        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
-        .map_or(0, |since| since.as_nanos());
-    Some(format!("{}\n{}\n{modified}", path.display(), meta.len()))
+/// Marker beside the cache recording APKs already checked without finding a music pack.
+fn checked_path(cache: &Path) -> PathBuf {
+    cache.with_extension("checked")
 }
 
-/// Extracts only `.ogg` and `.fsb` files below the APK's `vanilla_music/sounds/` tree into
+/// Whether this exact APK split set was already checked and shipped no music pack.
+pub(super) fn checked_current(cache: &Path, archives: &[PathBuf]) -> bool {
+    let Some(stamp) = source_stamp(archives) else {
+        return false;
+    };
+    fs::read_to_string(checked_path(cache)).is_ok_and(|saved| saved == stamp)
+}
+
+/// Records that `archives` were fully inspected without finding a music pack.
+pub(super) fn write_checked(cache: &Path, stamp: &str) {
+    let path = checked_path(cache);
+    if let Some(parent) = path.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    let _ = fs::write(path, stamp);
+}
+
+/// Clears an earlier no-pack marker after a successful extraction.
+pub(super) fn clear_checked(cache: &Path) {
+    let _ = fs::remove_file(checked_path(cache));
+}
+
+fn cleanup(staging: &Path) {
+    let _ = fs::remove_dir_all(staging);
+}
+
+/// Extracts only `.ogg` and `.fsb` files below the APKs' `vanilla_music/sounds/` trees into
 /// `cache`, replacing any earlier copy after the new one is complete.
-pub(super) fn extract_archive(
-    archive_path: &Path,
+pub(super) fn extract_archives(
+    archives: &[PathBuf],
     cache: &Path,
     stamp: &str,
     cancel: &AtomicBool,
-) -> Result<()> {
-    let file = fs::File::open(archive_path)
-        .with_context(|| format!("open APK {}", archive_path.display()))?;
-    let mut archive = zip::ZipArchive::new(file)
-        .with_context(|| format!("read APK {}", archive_path.display()))?;
+) -> Result<(), ExtractError> {
     let staging = cache.with_extension("partial");
     let _ = fs::remove_dir_all(&staging);
     if let Some(parent) = cache.parent() {
-        fs::create_dir_all(parent).with_context(|| format!("create {}", parent.display()))?;
+        fs::create_dir_all(parent).map_err(|error| failed("create", parent, error))?;
     }
-    let result = extract_into(&mut archive, &staging, stamp, cancel);
-    if let Err(error) = result {
-        let _ = fs::remove_dir_all(&staging);
-        return Err(error);
+    fs::create_dir_all(&staging).map_err(|error| failed("create", &staging, error))?;
+    let mut files = 0usize;
+    let mut total = 0u64;
+    for archive_path in archives {
+        if cancel.load(Ordering::Relaxed) {
+            cleanup(&staging);
+            return Err(ExtractError::Cancelled);
+        }
+        let file = fs::File::open(archive_path)
+            .map_err(|error| failed("open APK", archive_path, error))?;
+        let mut archive =
+            zip::ZipArchive::new(file).map_err(|error| failed("read APK", archive_path, error))?;
+        for index in 0..archive.len() {
+            if cancel.load(Ordering::Relaxed) {
+                cleanup(&staging);
+                return Err(ExtractError::Cancelled);
+            }
+            let mut entry = archive
+                .by_index(index)
+                .map_err(|error| failed("read APK entry", archive_path, error))?;
+            if !entry.is_file() {
+                continue;
+            }
+            let name = entry.name().to_owned();
+            let Some(relative) = PACK_PREFIXES
+                .iter()
+                .find_map(|prefix| name.strip_prefix(prefix))
+                .map(str::to_owned)
+            else {
+                continue;
+            };
+            if !is_safe_relative(&relative) || !relative.starts_with("sounds/") {
+                continue;
+            }
+            let is_sound = Path::new(&relative).extension().is_some_and(|ext| {
+                ext.eq_ignore_ascii_case("ogg") || ext.eq_ignore_ascii_case("fsb")
+            });
+            if !is_sound || entry.size() > MAX_FILE_BYTES {
+                continue;
+            }
+            let target = staging.join(&relative);
+            if target.exists() {
+                continue;
+            }
+            files += 1;
+            if files > MAX_FILES {
+                cleanup(&staging);
+                return Err(ExtractError::Failed(anyhow::anyhow!(
+                    "vanilla_music pack has too many sound files"
+                )));
+            }
+            total = total.saturating_add(entry.size());
+            if total > MAX_BYTES {
+                cleanup(&staging);
+                return Err(ExtractError::Failed(anyhow::anyhow!(
+                    "vanilla_music pack exceeds its byte bound"
+                )));
+            }
+            if let Some(parent) = target.parent() {
+                fs::create_dir_all(parent).map_err(|error| failed("create", parent, error))?;
+            }
+            let mut output =
+                fs::File::create(&target).map_err(|error| failed("create", &target, error))?;
+            let copied = io::copy(
+                &mut (&mut entry).take(MAX_FILE_BYTES.saturating_add(1)),
+                &mut output,
+            )
+            .map_err(|error| failed("extract", &target, error))?;
+            if copied > MAX_FILE_BYTES {
+                cleanup(&staging);
+                return Err(ExtractError::Failed(anyhow::anyhow!(
+                    "vanilla_music sound file exceeds its byte bound"
+                )));
+            }
+        }
     }
+    if files == 0 {
+        cleanup(&staging);
+        return Err(ExtractError::NoPack);
+    }
+    fs::write(staging.join(STAMP_FILE), stamp)
+        .map_err(|error| failed("write source stamp", &staging, error))?;
     let old = cache.with_extension("old");
     let _ = fs::remove_dir_all(&old);
-    if cache.exists() {
-        fs::rename(cache, &old).with_context(|| format!("move {} aside", cache.display()))?;
+    if cache.exists()
+        && let Err(error) = fs::rename(cache, &old)
+    {
+        cleanup(&staging);
+        return Err(failed("move aside", cache, error));
     }
     match fs::rename(&staging, cache) {
         Ok(()) => {
@@ -92,76 +231,10 @@ pub(super) fn extract_archive(
             if old.exists() {
                 let _ = fs::rename(&old, cache);
             }
-            let _ = fs::remove_dir_all(&staging);
-            Err(error).with_context(|| format!("publish {}", cache.display()))
+            cleanup(&staging);
+            Err(failed("publish", cache, error))
         }
     }
-}
-
-fn extract_into(
-    archive: &mut zip::ZipArchive<fs::File>,
-    staging: &Path,
-    stamp: &str,
-    cancel: &AtomicBool,
-) -> Result<()> {
-    fs::create_dir_all(staging).with_context(|| format!("create {}", staging.display()))?;
-    let mut files = 0usize;
-    let mut total = 0u64;
-    for index in 0..archive.len() {
-        if cancel.load(Ordering::Relaxed) {
-            bail!("cancelled");
-        }
-        let mut entry = archive
-            .by_index(index)
-            .with_context(|| format!("read APK entry {index}"))?;
-        if !entry.is_file() {
-            continue;
-        }
-        let name = entry.name().to_owned();
-        let Some(relative) = PACK_PREFIXES
-            .iter()
-            .find_map(|prefix| name.strip_prefix(prefix))
-            .map(str::to_owned)
-        else {
-            continue;
-        };
-        if !is_safe_relative(&relative) || !relative.starts_with("sounds/") {
-            continue;
-        }
-        let is_sound = Path::new(&relative)
-            .extension()
-            .is_some_and(|ext| ext.eq_ignore_ascii_case("ogg") || ext.eq_ignore_ascii_case("fsb"));
-        if !is_sound || entry.size() > MAX_FILE_BYTES {
-            continue;
-        }
-        files += 1;
-        if files > MAX_FILES {
-            bail!("vanilla_music pack has too many sound files");
-        }
-        total = total.saturating_add(entry.size());
-        if total > MAX_BYTES {
-            bail!("vanilla_music pack exceeds its byte bound");
-        }
-        let target = staging.join(&relative);
-        if let Some(parent) = target.parent() {
-            fs::create_dir_all(parent).with_context(|| format!("create {}", parent.display()))?;
-        }
-        let mut output =
-            fs::File::create(&target).with_context(|| format!("create {}", target.display()))?;
-        let copied = io::copy(
-            &mut (&mut entry).take(MAX_FILE_BYTES.saturating_add(1)),
-            &mut output,
-        )
-        .with_context(|| format!("extract {}", target.display()))?;
-        if copied > MAX_FILE_BYTES {
-            bail!("vanilla_music sound file exceeds its byte bound");
-        }
-    }
-    if files == 0 {
-        bail!("APK contains no vanilla_music sound files");
-    }
-    fs::write(staging.join(STAMP_FILE), stamp).with_context(|| "write source stamp")?;
-    Ok(())
 }
 
 fn is_safe_relative(relative: &str) -> bool {
@@ -218,8 +291,14 @@ mod tests {
             ],
         );
         let cache = dir.path().join("cache/vanilla-music");
-        let stamp = source_stamp(&apk).unwrap();
-        extract_archive(&apk, &cache, &stamp, &AtomicBool::new(false)).unwrap();
+        let stamp = source_stamp(std::slice::from_ref(&apk)).unwrap();
+        extract_archives(
+            std::slice::from_ref(&apk),
+            &cache,
+            &stamp,
+            &AtomicBool::new(false),
+        )
+        .unwrap();
         assert!(assets::vanilla_music::is_pack_dir(&cache));
         assert_eq!(
             fs::read(cache.join("sounds/music/game/calm1.ogg")).unwrap(),
@@ -232,11 +311,49 @@ mod tests {
         assert!(!cache.join("manifest.json").exists());
         assert!(!cache.join("sounds/other.ogg").exists());
         assert!(!cache.with_extension("partial").exists());
-        assert!(cache_current(&cache, Some(&apk)));
+        assert!(cache_current(&cache, std::slice::from_ref(&apk)));
     }
 
     #[test]
-    fn an_apk_without_music_leaves_no_cache() {
+    fn merges_split_apks_and_stamps_every_split() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path().join("base.apk");
+        let music = dir.path().join("split_music.apk");
+        let ambient = dir.path().join("split_ambient.apk");
+        write_apk(&base, &[("AndroidManifest.xml", b"manifest")]);
+        write_apk(
+            &music,
+            &[(
+                "assets/assets/resource_packs/vanilla_music/sounds/music/game/calm1.ogg",
+                b"calm1",
+            )],
+        );
+        write_apk(
+            &ambient,
+            &[(
+                "assets/assets/resource_packs/vanilla_music/sounds/ambient/nether/basalt.fsb",
+                b"ambient",
+            )],
+        );
+        let archives = vec![base, music.clone(), ambient];
+        let cache = dir.path().join("cache/vanilla-music");
+        let stamp = source_stamp(&archives).unwrap();
+        extract_archives(&archives, &cache, &stamp, &AtomicBool::new(false)).unwrap();
+        assert!(cache.join("sounds/music/game/calm1.ogg").is_file());
+        assert!(cache.join("sounds/ambient/nether/basalt.fsb").is_file());
+        assert!(cache_current(&cache, &archives));
+        write_apk(
+            &music,
+            &[(
+                "assets/assets/resource_packs/vanilla_music/sounds/music/game/calm1.ogg",
+                b"changed",
+            )],
+        );
+        assert_ne!(stamp, source_stamp(&archives).unwrap());
+    }
+
+    #[test]
+    fn an_apk_without_music_reports_no_pack_and_leaves_no_cache() {
         let dir = tempfile::tempdir().unwrap();
         let apk = dir.path().join("base.apk");
         write_apk(
@@ -244,9 +361,33 @@ mod tests {
             &[("assets/assets/resource_packs/vanilla/sounds/a.ogg", b"a")],
         );
         let cache = dir.path().join("cache/vanilla-music");
-        let stamp = source_stamp(&apk).unwrap();
-        assert!(extract_archive(&apk, &cache, &stamp, &AtomicBool::new(false)).is_err());
+        let stamp = source_stamp(std::slice::from_ref(&apk)).unwrap();
+        assert!(matches!(
+            extract_archives(
+                std::slice::from_ref(&apk),
+                &cache,
+                &stamp,
+                &AtomicBool::new(false)
+            ),
+            Err(ExtractError::NoPack)
+        ));
         assert!(!cache.exists());
         assert!(!cache.with_extension("partial").exists());
+    }
+
+    #[test]
+    fn checked_marker_remembers_an_installation_without_music() {
+        let dir = tempfile::tempdir().unwrap();
+        let apk = dir.path().join("base.apk");
+        write_apk(&apk, &[("AndroidManifest.xml", b"manifest")]);
+        let archives = vec![apk];
+        let cache = dir.path().join("cache/vanilla-music");
+        let stamp = source_stamp(&archives).unwrap();
+        assert!(!checked_current(&cache, &archives));
+        write_checked(&cache, &stamp);
+        assert!(checked_current(&cache, &archives));
+        assert!(!cache.exists());
+        clear_checked(&cache);
+        assert!(!checked_current(&cache, &archives));
     }
 }

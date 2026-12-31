@@ -86,11 +86,9 @@ pub(super) fn probe() -> LocalProbe {
     probe.local()
 }
 
-/// Path of the installed APK for `package`, or `None` when absent or unreadable.
-pub(crate) fn package_source_dir(package: &str) -> Option<PathBuf> {
-    with_packages(|packages| packages.source_dir(package).ok().flatten())
-        .ok()
-        .flatten()
+/// Installed base and split APK paths for `package`, or empty when absent or unreadable.
+pub(crate) fn package_apk_paths(package: &str) -> Vec<PathBuf> {
+    with_packages(|packages| packages.apk_paths(package).unwrap_or_default()).unwrap_or_default()
 }
 
 /// Runs `read` over this app's `PackageManager`.
@@ -163,14 +161,42 @@ struct Jni<'a, 'local> {
 }
 
 impl Jni<'_, '_> {
-    /// `ApplicationInfo.sourceDir` of `package`, or `None` when it is absent or unreadable.
-    fn source_dir(&mut self, package: &str) -> Result<Option<PathBuf>, ReadFailed> {
+    /// `ApplicationInfo.sourceDir` and `splitSourceDirs` of `package`, deduplicated and sorted.
+    fn apk_paths(&mut self, package: &str) -> Result<Vec<PathBuf>, ReadFailed> {
         self.read(|env, manager| {
             let info = package_info(env, manager, package, 0)?;
-            let source = env
-                .get_field(&info, "sourceDir", "Ljava/lang/String;")?
+            let app = env
+                .get_field(
+                    &info,
+                    "applicationInfo",
+                    "Landroid/content/pm/ApplicationInfo;",
+                )?
                 .l()?;
-            Ok(optional_string(env, source)?.map(PathBuf::from))
+            if app.is_null() {
+                return Ok(Vec::new());
+            }
+            let mut paths = Vec::new();
+            let source = env
+                .get_field(&app, "sourceDir", "Ljava/lang/String;")?
+                .l()?;
+            if let Some(source) = optional_string(env, source)? {
+                paths.push(PathBuf::from(source));
+            }
+            let splits = env
+                .get_field(&app, "splitSourceDirs", "[Ljava/lang/String;")?
+                .l()?;
+            if !splits.is_null() {
+                let splits = JObjectArray::from(splits);
+                for index in 0..env.get_array_length(&splits)? {
+                    let value = env.get_object_array_element(&splits, index)?;
+                    if let Some(value) = optional_string(env, value)? {
+                        paths.push(PathBuf::from(value));
+                    }
+                }
+            }
+            paths.sort();
+            paths.dedup();
+            Ok(paths)
         })
     }
 }

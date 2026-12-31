@@ -137,6 +137,22 @@ fn collect(
     Ok(())
 }
 
+/// Collects the optional music pack's encoded sounds; failures leave the sample bank alone.
+fn collect_music_pack(
+    music_root: &Path,
+    skipped: &mut usize,
+) -> Result<Vec<(String, Vec<u8>)>, AudioBankCompileError> {
+    let music_sounds = music_root.join("sounds");
+    if !music_sounds.is_dir() {
+        return Err(AudioBankCompileError::Invalid(
+            "vanilla_music pack has no sounds directory",
+        ));
+    }
+    let mut extra = Vec::new();
+    collect(music_root, &music_sounds, 0, &mut extra, skipped)?;
+    Ok(extra)
+}
+
 pub fn compile_audio_bank(
     pack: &Path,
     music_pack: Option<&Path>,
@@ -153,16 +169,10 @@ pub fn compile_audio_bank(
         collect(&root, &sounds_dir, 0, &mut files, &mut skipped)?;
     }
     let mut music_files = 0;
-    if let Some(music_pack) = music_pack {
-        let music_root = music_pack.canonicalize().map_err(io_error(music_pack))?;
-        let music_sounds = music_root.join("sounds");
-        if !music_sounds.is_dir() {
-            return Err(AudioBankCompileError::Invalid(
-                "vanilla_music pack has no sounds directory",
-            ));
-        }
-        let mut extra = Vec::new();
-        collect(&music_root, &music_sounds, 0, &mut extra, &mut skipped)?;
+    if let Some(music_pack) = music_pack
+        && let Ok(music_root) = music_pack.canonicalize()
+        && let Ok(extra) = collect_music_pack(&music_root, &mut skipped)
+    {
         let present: std::collections::HashSet<String> =
             files.iter().map(|(stem, _)| stem.clone()).collect();
         let before = files.len();

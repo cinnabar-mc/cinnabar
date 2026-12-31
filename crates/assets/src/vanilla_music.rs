@@ -121,6 +121,7 @@ pub fn discover() -> Option<VanillaMusicSource> {
 pub fn discover_with(environment: &SearchEnvironment) -> Option<VanillaMusicSource> {
     if let Some(explicit) = &environment.override_path {
         if let Some(path) = normalize_pack(explicit) {
+            let path = fs::canonicalize(&path).unwrap_or(path);
             return Some(VanillaMusicSource {
                 path,
                 label: format!("{ENV_OVERRIDE} ({})", explicit.display()),
@@ -209,6 +210,14 @@ pub fn is_pack_dir(path: &Path) -> bool {
     fs::metadata(path).is_ok_and(|meta| meta.is_dir())
         && path.join("sounds").is_dir()
         && (path.join("sounds/music").is_dir() || path.join("sounds/ambient").is_dir())
+}
+
+/// Whether `path` is a pack whose sound files can be opened for reading.
+#[must_use]
+pub fn is_readable_pack(path: &Path) -> bool {
+    sound_files(path).is_ok_and(|files| {
+        !files.is_empty() && files.iter().all(|file| fs::File::open(&file.path).is_ok())
+    })
 }
 
 /// Accepts a pack directory, a `sounds` directory, or a root containing `resource_packs`.
