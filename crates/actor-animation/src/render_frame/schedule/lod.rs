@@ -42,7 +42,7 @@ impl AnimationTier {
     fn hertz(self, lod: &AnimationLod) -> f64 {
         match self {
             Self::High => lod.refresh.map_or(f64::from(FAST_HZ), |rate| {
-                (f64::from(rate.millihertz()) / 1_000.0).max(60.0)
+                f64::from(rate.millihertz()) / 1_000.0
             }),
             Self::Medium => 30.0,
             Self::LowFrequency => 12.0,
@@ -163,8 +163,9 @@ pub(in super::super) struct Paced {
     /// Crossing into close range or changing combat cadence also wakes the pose.
     fresh: Option<(u64, bool)>,
     state: u64,
-    /// Expected snapshot and rig revisions, absent when snapshots are untracked.
-    source: Option<(u64, rig_map::Stamp)>,
+    /// Authored frame outputs need independent source edits even in distant tiers.
+    live: bool,
+    source: (Option<u64>, rig_map::Stamp),
     /// A bulk stamp advanced without refreshing the pose digest.
     recheck: bool,
     java: bool,
@@ -172,18 +173,17 @@ pub(in super::super) struct Paced {
 
 impl ActorRigState {
     /// A fixed tick stamps the whole world. Recheck the digest on the next draw, but only
-    /// an independent snapshot or rig edit should interrupt an ordinary High actor's slot.
+    /// an independent snapshot or rig edit should interrupt a slot between ticks.
     pub(crate) fn expect_tick_source(&mut self, motion_revision: Option<u64>) {
         if let Some(frame) = &mut self.render_frame
             && let Some(last) = &mut frame.cache.get_mut().unwrap().paced
-            && last.tier == AnimationTier::High
+            && (last.tier == AnimationTier::High || last.live)
             && last.fresh.is_none()
-            && let Some((snapshot, _)) = last.source
         {
-            last.source = Some((
-                motion_revision.unwrap_or(snapshot),
+            last.source = (
+                motion_revision.or(last.source.0),
                 self.presentation_revision,
-            ));
+            );
             last.recheck = true;
         }
     }
@@ -255,61 +255,69 @@ impl Pacing {
             return request;
         };
         let context = &frame.motion.context;
-        let exact = match request {
-            layers::Request::Java => request,
-            _ => layers::Request::Layers,
-        };
-        // Poses or layers that follow the camera or frame, and sampled scales, would visibly step.
-        if context.is_local
-            || context.is_local_player
-            || context.is_local_first_person
+        if context.is_local || context.is_local_player || context.is_local_first_person {
+            return match request {
+                layers::Request::Java => request,
+                _ => layers::Request::Layers,
+            };
+        }
+        let mut cache = frame.cache.lock().unwrap();
+        let timing = *cache
+            .layer_timing
+            .get_or_insert_with(|| layer_timing(store, state, frame));
+        let camera = timing == camera::LayerTiming::Camera
             || frame.samples_camera_poses()
-            || state.samples_worn_setup(context)
             || frame
                 .motion
                 .sampling
                 .as_ref()
-                .is_some_and(|plan| plan.camera_output)
-            || frame.samples_rig_scale(actor)
-        {
-            return exact;
-        }
-        let mut cache = frame.cache.lock().unwrap();
-        if layers_follow_frame(store, state, frame, actor, &mut cache.layer_dependencies) {
-            return exact;
-        }
-        let subject = subject(actor, state, context, self.camera, self.forward);
-        let tier = self.lod.tier(subject, &self.work);
+                .is_some_and(|plan| plan.camera_output);
+        let live = camera
+            || state.pack
+            || timing == camera::LayerTiming::Frame
+            || state.samples_worn_setup(context)
+            || frame.samples_rig_scale(actor);
+        // Even distant billboards turn at display refresh. Crossing the view ray does not
+        // start a second sampling clock while the camera is moving.
+        let subject = (!camera).then(|| subject(actor, state, context, self.camera, self.forward));
+        let tier = subject.map_or(AnimationTier::High, |subject| {
+            self.lod.tier(subject, &self.work)
+        });
         match tier {
             AnimationTier::High => self.work.high += 1,
             AnimationTier::Medium => self.work.medium += 1,
             AnimationTier::LowFrequency => self.work.low_frequency += 1,
         }
-        // Combat stays High even beyond the crowd budget. Only pace the draws between
-        // transitions, at the display rate or faster on slower displays.
+        // Ordinary poses keep their minimum cadence on slower displays.
         let mut lod = self.lod;
-        if subject.urgent {
-            lod.refresh = lod.refresh.max(FrameRate::from_hz(FAST_HZ));
+        let urgent = subject.is_some_and(|subject| subject.urgent);
+        if !live && lod.refresh.is_some() {
+            lod.refresh = lod
+                .refresh
+                .max(FrameRate::from_hz(if urgent { FAST_HZ } else { 60 }));
         }
         let remote = match request {
             layers::Request::Remote(revision) => Some(revision),
             _ => None,
         };
-        let source = remote
-            .or_else(|| actors.snapshot_revision(id))
-            .map(|snapshot| (snapshot, state.presentation_revision));
+        let source = (
+            remote.or_else(|| actors.snapshot_revision(id)),
+            state.presentation_revision,
+        );
         let paced = &mut cache.paced;
         let digest = || pose_state(actor, state, context);
-        let known = paced.filter(|last| !last.recheck && source.is_some() && last.source == source);
+        let known =
+            paced.filter(|last| !last.recheck && source.0.is_some() && last.source == source);
         let drawn = Paced {
             java: request == layers::Request::Java,
             frame: lod.frame,
             now: lod.now,
             slot: tier.slot(id, &lod),
             tier,
+            live,
             fresh: subject
-                .follows_tick()
-                .then_some((state.completed_tick, subject.urgent)),
+                .filter(|subject| subject.follows_tick())
+                .map(|subject| (state.completed_tick, subject.urgent)),
             state: known.map_or_else(digest, |last| last.state),
             source,
             recheck: false,
@@ -321,11 +329,12 @@ impl Pacing {
             last.frame.wrapping_add(1) == drawn.frame
                 && last.java == drawn.java
                 && last.fresh == drawn.fresh
-                && (tier != AnimationTier::High || last.source == drawn.source)
+                && last.live == live
+                && ((!live && tier != AnimationTier::High) || last.source == drawn.source)
                 && last.state == drawn.state
                 && last.tier == drawn.tier
                 && last.slot == drawn.slot
-                && tier.may_hold(drawn.now.saturating_sub(last.now), &lod)
+                && (live || tier.may_hold(drawn.now.saturating_sub(last.now), &lod))
         }) {
             self.work.held += 1;
             return if drawn.java {
@@ -338,7 +347,8 @@ impl Pacing {
         match request {
             layers::Request::Java => request,
             layers::Request::Remote(stamp)
-                if !subject.urgent
+                if !live
+                    && !urgent
                     && cache
                         .retained
                         .as_ref()
@@ -352,31 +362,20 @@ impl Pacing {
     }
 }
 
-/// Applies [`camera::layers_follow_frame`] to the layers and clips of the completed tick.
-fn layers_follow_frame(
+/// Uses the catalog that supplied the completed tick's layers and clips.
+fn layer_timing(
     store: &ActorAnimationStore,
     state: &ActorRigState,
     frame: &FrameState,
-    actor: &dyn AnimatedActor,
-    dependencies: &mut [Option<bool>; 2],
-) -> bool {
-    let moving = frame.needs_swell_sampling(actor)
-        || frame.needs_rotation_sampling()
-        || frame.needs_walk_sampling();
-    let entry = &mut dependencies[usize::from(moving)];
-    if let Some(follows) = *entry {
-        return follows;
-    }
+) -> camera::LayerTiming {
     let catalog = if state.pack {
         store.pack.as_ref().map(|pack| (&pack.assets, &pack.layout))
     } else {
         store.assets.as_ref().map(|assets| (assets, &store.layout))
     };
-    let follows = catalog.is_some_and(|(assets, layout)| {
-        camera::layers_follow_frame(assets, layout, &frame.motion.clips, &state.render, !moving)
-    });
-    *entry = Some(follows);
-    follows
+    catalog.map_or(camera::LayerTiming::Tick, |(assets, layout)| {
+        camera::layer_timing(assets, layout, &frame.motion.clips, &state.render)
+    })
 }
 
 /// Measures an actor's body centre against the view.

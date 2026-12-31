@@ -149,6 +149,8 @@ pub struct ActorRenderFrame<'a> {
     camera_position: [f32; 3],
     alpha: f32,
     remaining_ops: usize,
+    /// The current admission's spawn-checked inputs, borrowed only for this frame.
+    admitting: Option<(u64, &'a ActorRigState, &'a dyn AnimatedActor)>,
     /// One sample per actor, shared by every consumer of the frame.
     sampled_layers: HashMap<u64, Option<SharedRenderLayers<'a>>>,
     /// Controller-only samples must never answer a request for native bones.
@@ -177,6 +179,7 @@ impl<'a> ActorRenderFrame<'a> {
                 0.0
             },
             remaining_ops: MAX_MOLANG_OPS_PER_RENDER_FRAME,
+            admitting: None,
             sampled_layers: HashMap::new(),
             java_layers: HashMap::new(),
             pacing: None,
@@ -193,29 +196,24 @@ impl<'a> ActorRenderFrame<'a> {
         self.java_layers.reserve(players);
     }
 
+    /// Checks for a live scale on the same spawn whose bounds are being tested.
     fn samples_rig_scale(&self, runtime_id: u64) -> bool {
-        self.actors
-            .animated_actor(runtime_id)
-            .is_some_and(|actor| self.store.samples_rig_scale(actor))
-    }
-
-    /// Checks inactive material branches before spending the frame's sampling budget.
-    fn may_use_occlusion_bypass_material(&self, runtime_id: u64) -> bool {
-        self.actors
-            .animated_actor(runtime_id)
-            .is_some_and(|actor| self.store.may_use_occlusion_bypass_material(actor))
+        self.body_and_actor(runtime_id)
+            .is_some_and(|(state, actor)| {
+                state
+                    .render_frame
+                    .as_ref()
+                    .is_some_and(|frame| frame.samples_rig_scale(actor))
+            })
     }
 
     /// Whether admission can spend this actor's frame budget before its body is sampled.
-    pub fn samples_during_admission(&self, runtime_id: u64) -> bool {
-        self.body_and_actor(runtime_id)
-            .is_some_and(|(state, actor)| {
-                state.may_use_occlusion_bypass_material
-                    || state
-                        .render_frame
-                        .as_ref()
-                        .is_some_and(|frame| frame.samples_rig_scale(actor))
-            })
+    pub fn samples_during_admission(&mut self, runtime_id: u64) -> bool {
+        let Some((state, actor)) = self.body_and_actor(runtime_id) else {
+            return false;
+        };
+        self.admitting = Some((runtime_id, state, actor));
+        state.may_use_occlusion_bypass_material || self.samples_rig_scale(runtime_id)
     }
 
     /// Looks up the current lifetime without sampling any of its controllers.
@@ -224,7 +222,15 @@ impl<'a> ActorRenderFrame<'a> {
     }
 
     /// Resolves both admission inputs against the same spawn.
-    fn body_and_actor(&self, runtime_id: u64) -> Option<(&ActorRigState, &dyn AnimatedActor)> {
+    fn body_and_actor(
+        &self,
+        runtime_id: u64,
+    ) -> Option<(&'a ActorRigState, &'a dyn AnimatedActor)> {
+        if let Some((id, state, actor)) = self.admitting
+            && runtime_id == id
+        {
+            return Some((state, actor));
+        }
         let actor = self.actors.animated_actor(runtime_id)?;
         let lifetime = self.store.runtime_to_lifetime.get(&runtime_id)?;
         if lifetime.spawn_revision != actor.spawn_revision() {
@@ -406,7 +412,8 @@ impl<'a> ActorRenderFrame<'a> {
     /// Samples rigs that can pass behind terrain and retains their frame layers for drawing.
     /// Ordinary materials do not spend the shared frame budget during occlusion checks.
     pub fn has_occlusion_bypass_material(&mut self, runtime_id: u64) -> bool {
-        self.may_use_occlusion_bypass_material(runtime_id)
+        self.body_state(runtime_id)
+            .is_some_and(|state| state.may_use_occlusion_bypass_material)
             && self.cached_layers(runtime_id).is_some_and(|layers| {
                 layers.render.iter().any(|layer| {
                     layer
@@ -513,8 +520,8 @@ pub(crate) struct FrameSamplingCache {
     mask: Vec<[u8; 3]>,
     mapped: Vec<tick::WeightedClip>,
     replay: [clips::Replay; 2],
-    /// Whether completed layers read live frame inputs, indexed by idle or moving.
-    layer_dependencies: [Option<bool>; 2],
+    /// Timing of the completed tick's selected geometry and clips.
+    layer_timing: Option<camera::LayerTiming>,
     retained: Option<retained::Sample>,
     visibility: Option<visibility::Plan>,
     /// Survives ticks, so a held actor still wakes when its state changes.
@@ -524,7 +531,7 @@ pub(crate) struct FrameSamplingCache {
 impl FrameSamplingCache {
     /// A tick replaces frozen inputs while preserving storage and immutable expression plans.
     fn rebase(&mut self, sampling: Option<&motion_sampling::MotionSampling>) {
-        self.layer_dependencies = [None; 2];
+        self.layer_timing = None;
         self.variables.rebase();
         self.current.rebase();
         self.previous.rebase();

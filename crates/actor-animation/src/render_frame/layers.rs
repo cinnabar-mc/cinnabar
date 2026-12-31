@@ -99,23 +99,7 @@ impl ActorAnimationStore {
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             completed()
         };
-        let Some(frame) = state.render_frame.as_ref().filter(|frame| {
-            (partial_tick > 0.0
-                || (actor.shows_fire() && actor.shows_damage())
-                || state.may_sample_camera
-                || state.samples_worn_setup(&frame.motion.context)
-                || state.samples_swing_poses
-                || frame.needs_swell_sampling(actor)
-                || frame.needs_rotation_sampling()
-                || frame.needs_walk_sampling()
-                || frame.samples_local_walk(state))
-                && (!state.culled
-                    || state.may_sample_camera
-                    || state.held_item_scale.is_some()
-                    || state.visibility.hide_held_items.is_some()
-                    || frame.samples_rig_scale(actor))
-                && !state.reset_pending
-        }) else {
+        let Some(frame) = state.render_frame.as_ref().filter(|_| !state.reset_pending) else {
             return Some(completed());
         };
         if matches!(request, Request::Held | Request::HeldJava) {
@@ -129,7 +113,35 @@ impl ActorAnimationStore {
             }
             return Some(completed());
         }
+        let paced = matches!(
+            request,
+            Request::Paced(_) | Request::Idle(_) | Request::Java
+        );
+        let samples = (partial_tick > 0.0
+            || (actor.shows_fire() && actor.shows_damage())
+            || state.may_sample_camera
+            || state.samples_worn_setup(&frame.motion.context)
+            || state.samples_swing_poses
+            || frame.needs_swell_sampling(actor)
+            || frame.needs_rotation_sampling()
+            || frame.needs_walk_sampling()
+            || frame.samples_local_walk(state))
+            && (!state.culled
+                || state.may_sample_camera
+                || state.held_item_scale.is_some()
+                || state.visibility.hide_held_items.is_some()
+                || frame.samples_rig_scale(actor));
+        if !samples {
+            if paced {
+                // A due draw at the tick endpoint supersedes the previous slot's sample.
+                frame.cache.lock().unwrap().retained = None;
+            }
+            return Some(completed());
+        }
         if *remaining_ops == 0 {
+            if paced {
+                frame.cache.lock().unwrap().paced = None;
+            }
             return Some(fallback());
         }
         let view = query::FrameInputs {
@@ -192,6 +204,11 @@ impl ActorAnimationStore {
         let motion_changed = swell_changed || rotation_changed || walk_changed;
         if !state.samples_layers(actor, &frame.motion.context) && !swing_changed && !motion_changed
         {
+            if paced {
+                locked
+                    .unwrap_or_else(|| frame.cache.lock().unwrap())
+                    .retained = None;
+            }
             return Some(completed());
         }
         let camera_inputs_changed = std::iter::once(&frame.motion)
@@ -301,7 +318,7 @@ impl ActorAnimationStore {
             replay: [previous_replay, current_replay],
             retained,
             visibility: _,
-            layer_dependencies: _,
+            layer_timing: _,
             paced: _,
         } = &mut *scratch;
         let native_remote = !state.pack

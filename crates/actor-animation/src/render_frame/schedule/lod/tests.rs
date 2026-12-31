@@ -221,6 +221,31 @@ fn spent(frame: &ActorRenderFrame<'_>) -> usize {
     MAX_MOLANG_OPS_PER_RENDER_FRAME - frame.remaining_ops()
 }
 
+/// Resolving scale, geometry and bounds shares one lookup until the next admission.
+#[test]
+fn admission_reuses_only_the_current_actors_lookup() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    struct Counted<'a>(&'a HashMap<u64, TestActor>, AtomicUsize);
+    impl AnimatedActors for Counted<'_> {
+        fn animated_actor(&self, id: u64) -> Option<&dyn AnimatedActor> {
+            self.1.fetch_add(1, Ordering::Relaxed);
+            self.0.animated_actor(id)
+        }
+    }
+    let lobby = Lobby::new(2, |_| 10.0);
+    let actors = Counted(&lobby.actors, AtomicUsize::new(0));
+    let mut frame = ActorRenderFrame::new(&lobby.store, &actors, [0.0; 2], lobby.camera, 0.5);
+    for (count, id) in [(1, 1), (2, 2), (3, 1)] {
+        assert!(!frame.samples_during_admission(id));
+        let rig = frame.sample_rig_scale(lobby.store.get(id).unwrap());
+        assert_eq!(rig.actor.runtime_id, id);
+        let _ = frame.may_replace_body_geometry(id);
+        let _ = frame.body_geometry_bounds(id);
+        assert_eq!(actors.1.load(Ordering::Relaxed), count);
+    }
+    assert!(frame.body_geometry_bounds(3).is_none());
+}
+
 #[test]
 fn tiers_follow_distance_view_urgency_and_budgets() {
     use AnimationTier::{High, LowFrequency, Medium};
@@ -494,56 +519,73 @@ fn close_players_and_mobs_sample_every_frame_past_the_high_budget() {
     }
 }
 
-/// A standing mob's layer on its own geometry leaves its completed pose pair between ticks when
-/// it follows frame time or the camera, so holding it would step it back. One that follows the
-/// walk stands still with the mob and stays paced.
+/// A pack layer may follow the camera even when its base skeleton does not.
 #[test]
-fn idle_mobs_hold_only_layers_that_match_their_completed_pose() {
+fn pack_layers_hold_complete_samples_until_their_display_or_distance_slot() {
     let sway = MolangOp::LoadVariable(SWAY);
-    for (name, source, read, held) in [
-        ("frame time", MolangQuery::LifeTime, sway, false),
+    use AnimationTier::{High, LowFrequency, Medium};
+    for (source, read, distance, tier) in [
+        (MolangQuery::LifeTime, sway, 4.0, High),
+        (MolangQuery::LifeTime, sway, 25.0, Medium),
+        (MolangQuery::LifeTime, sway, 60.0, LowFrequency),
         (
-            "camera",
             MolangQuery::ModifiedDistanceMoved,
             MolangOp::LoadQuery(CAMERA_DISTANCE),
-            false,
+            60.0,
+            High,
         ),
-        ("walk", MolangQuery::ModifiedDistanceMoved, sway, true),
+        (MolangQuery::ModifiedDistanceMoved, sway, 60.0, LowFrequency),
     ] {
         let assets = layered_mob(source, read);
-        let lobby = || Lobby::mobs(Arc::clone(&assets), 1, 0.0, |_| 60.0);
+        let lobby = || {
+            let mut store = ActorAnimationStore::with_assets(Arc::clone(&assets));
+            store.set_pack(Some((Arc::clone(&assets), vec![0])));
+            let actor = TestActor::default();
+            store.insert(1, 0, &actor);
+            Lobby::settle(store, HashMap::from([(1, actor)]), 0.0, |_| distance)
+        };
         let (mut paced, mut exact) = (lobby(), lobby());
         let body = paced.store.rigs.values().next().unwrap();
+        assert!(body.pack);
         assert!(
             !body.render_frame.as_ref().unwrap().samples_camera_poses(),
-            "{name}: only the layer's own clip may read the camera"
+            "only the layer's own clip may read the camera"
         );
-        let (mut holds, mut offsets) = (0, Vec::new());
-        for index in 0..12 {
-            if index % 3 == 0 {
-                paced.tick();
-                exact.tick();
-            }
-            let alpha = 0.1 + (index % 3) as f32 * 0.3;
+        let mut previous = Vec::new();
+        let mut offsets = Vec::new();
+        for index in 0..75 {
+            let alpha = (index + 1) as f32 / 76.0;
             for lobby in [&mut paced, &mut exact] {
-                lobby.camera[2] = index as f32 * 0.25;
+                lobby.camera[2] = (index / 2) as f32 * 0.01;
             }
-            let (mut actual, mut expected) = (paced.paced(index, alpha), exact.frame(None, alpha));
-            holds += actual.animation_work().held;
-            assert!(
-                output(&mut actual, &[1]) == output(&mut expected, &[1]),
-                "{name}: frame {index}"
+            let mut actual = paced.frame(Some(fast_draw(index)), alpha);
+            let mut expected = exact.frame(None, alpha);
+            let slot = |i| tier.slot(1, &fast_draw(i));
+            let held = index > 0 && slot(index) == slot(index - 1);
+            assert_eq!(
+                actual.animation_work().held,
+                usize::from(held),
+                "{tier:?} frame {index}"
             );
-            let layers = actual.layers_with_skin(1).unwrap();
+            if held {
+                assert_eq!(spent(&actual), 0);
+            } else {
+                previous = output(&mut expected, &[1]);
+            }
+            assert_eq!(
+                output(&mut actual, &[1]),
+                previous,
+                "{tier:?} frame {index}"
+            );
+            let layers = expected.layers_with_skin(1).unwrap();
             assert_eq!(layers.render[0].geometry, Some(1));
-            let [previous, current] = paced
+            let [previous, current] = exact
                 .drawn(1, &layers.render[0])
                 .map(|pose| pose[0].translation_scale[0]);
             offsets.push((previous + (current - previous) * alpha).abs());
         }
-        assert_eq!(holds > 0, held, "{name}: held {holds} frames");
         if source == MolangQuery::LifeTime {
-            assert!(offsets.is_sorted_by(|a, b| a < b), "{name}: {offsets:?}");
+            assert!(offsets.is_sorted_by(|a, b| a < b), "{offsets:?}");
         }
     }
 }
@@ -695,15 +737,15 @@ fn tick_replacement_discards_the_previous_layer_dependency_decision() {
             .cache
             .lock()
             .unwrap()
-            .layer_dependencies
+            .layer_timing
     };
-    assert_eq!(dependencies(&lobby), [None; 2]);
+    assert_eq!(dependencies(&lobby), None);
     lobby.paced(3, 0.1);
-    assert!(dependencies(&lobby).contains(&Some(false)));
+    assert_eq!(dependencies(&lobby), Some(camera::LayerTiming::Tick));
     lobby.tick();
-    assert_eq!(dependencies(&lobby), [None; 2]);
+    assert_eq!(dependencies(&lobby), None);
     lobby.paced(4, 0.2);
-    assert!(dependencies(&lobby).contains(&Some(false)));
+    assert_eq!(dependencies(&lobby), Some(camera::LayerTiming::Tick));
 }
 
 #[test]

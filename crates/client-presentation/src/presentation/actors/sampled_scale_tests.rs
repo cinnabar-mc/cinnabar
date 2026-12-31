@@ -153,6 +153,47 @@ fn sampled_scales_can_admit_a_frame_after_the_animation_tick_was_culled() {
     assert_sampled_admission(true);
 }
 
+/// Admission, occlusion and drawing share the same scale and material on a held frame.
+#[test]
+fn paced_scale_and_frame_selected_depth_change_together_on_the_next_slot() {
+    for axis in [false, true] {
+        let world = world_with_frame_layer("1 + query.swell_amount", axis, [0.0, 0.0, -5.0], true);
+        let rig = world.actor_rig(1).unwrap();
+        let draw = |index, alpha| {
+            let mut frame = world.actor_render_frame(alpha);
+            frame.set_animation_lod(actor_animation::AnimationLod::at_fps(index, 1, 1_500));
+            assert!(frame.samples_during_admission(1));
+            let sampled = frame.sample_rig_scale(rig);
+            let bypass = frame.has_occlusion_bypass_material(1);
+            let layers = frame.layers_with_skin(1).unwrap();
+            assert_eq!(frame.animation_work().crowd(), 1);
+            assert_eq!(frame.animation_work().held, usize::from(index == 2));
+            if index == 2 {
+                assert_eq!(
+                    frame.remaining_ops(),
+                    actor_animation::MAX_MOLANG_OPS_PER_RENDER_FRAME
+                );
+            }
+            ((sampled.scale, sampled.axis_scale), bypass, layers)
+        };
+        let (scale, bypass, layers) = draw(1, 0.75);
+        assert!(bypass);
+        assert_ne!(scale, (rig.scale, rig.axis_scale));
+        let (held, bypass, repeated) = draw(2, 0.1);
+        assert!(bypass);
+        assert_eq!(scale, held);
+        assert!(std::ptr::eq(&*layers, &*repeated));
+        let (due, bypass, updated) = draw(3, 0.1);
+        assert!(!bypass);
+        assert!(updated.render.is_empty());
+        assert_eq!(due, (rig.scale, rig.axis_scale));
+        assert_eq!(
+            updated.visibility,
+            world.actor_render_frame(0.1).visibility(1).unwrap()
+        );
+    }
+}
+
 #[test]
 fn scale_independent_distance_gate_retains_edges_and_rejects_far_actors() {
     let radius = render_model::ACTOR_CANDIDATE_RADIUS_BLOCKS;

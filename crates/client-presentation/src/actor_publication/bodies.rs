@@ -62,14 +62,15 @@ pub(super) struct BodyScratch {
     emotes: bevy::platform::collections::HashMap<(u64, u64), RemoteEmote>,
     /// Emptied before it is kept, so it never holds a borrow from an earlier frame.
     rigs: Vec<AdmittedRig<'static>>,
+    /// Sort compact keys instead of moving full snapshots at every swap.
+    order: Vec<((bool, u32, u64), usize)>,
     /// Emptied like `rigs`.
     pending: Vec<parallel::RemoteBody<'static>>,
     remotes: Vec<ActorRigPresentation>,
 }
 
-/// One rig in admission order, with the actor it poses.
+/// One rig in store order, with the actor it poses.
 type AdmittedRig<'a> = (
-    (bool, u32, u64),
     &'a client_world::ActorSnapshot,
     actor_animation::ActorRigSnapshot<'a>,
 );
@@ -185,6 +186,7 @@ pub(super) fn sample<'a>(
         samples,
         emotes,
         rigs: rig_storage,
+        order,
         pending: pending_storage,
         remotes: remote_storage,
         ..
@@ -213,6 +215,8 @@ pub(super) fn sample<'a>(
                 // Sized up front so a steady frame allocates the same however many actors it draws.
                 let mut rigs: Vec<AdmittedRig<'a>> = reuse_storage(std::mem::take(rig_storage));
                 rigs.reserve(stream.authority().actor_count());
+                order.clear();
+                order.reserve(stream.authority().actor_count());
                 let mut remote_players = 0;
                 for rig in stream.authority().actor_rigs() {
                     let Some(actor) = stream.authority().actor(rig.actor.runtime_id) else {
@@ -222,12 +226,13 @@ pub(super) fn sample<'a>(
                         actor.runtime_id != local_runtime_id
                             && matches!(actor.kind, protocol::ActorKind::Player { .. }),
                     );
-                    let order = admission_order(actor, local_runtime_id, partial_tick, cull_view);
-                    rigs.push((order, actor, rig));
+                    let key = admission_order(actor, local_runtime_id, partial_tick, cull_view);
+                    order.push((key, rigs.len()));
+                    rigs.push((actor, rig));
                 }
                 let rigged = rigs.len();
                 // Runtime ids make every key unique, so an unstable sort is deterministic.
-                rigs.sort_unstable_by_key(|(order, ..)| *order);
+                order.sort_unstable_by_key(|&(key, _)| key);
                 let java_players = if java_mode { remote_players } else { 0 };
                 let native = rigged - java_players;
                 let mut pending: Vec<parallel::RemoteBody<'a>> =
@@ -237,7 +242,8 @@ pub(super) fn sample<'a>(
                     frame.reserve_layers(native);
                     frame.reserve_java_layers(java_players);
                 }
-                for (_, actor, rig) in rigs.drain(..) {
+                for (_, index) in order.drain(..) {
+                    let (actor, rig) = rigs[index];
                     if actor.painting.is_some() || camera_subject == Some(rig.actor) {
                         continue;
                     }
@@ -252,7 +258,7 @@ pub(super) fn sample<'a>(
                     }
                     let remote_emote = emotes.get(&(rig.actor.runtime_id, actor.spawn_revision));
                     let static_admission = render_frame
-                        .as_ref()
+                        .as_mut()
                         .is_some_and(|frame| !frame.samples_during_admission(rig.actor.runtime_id));
                     let batch_body = !coverage
                         && rig.actor.runtime_id != local_runtime_id
@@ -385,10 +391,10 @@ pub(super) fn sample<'a>(
                     let sampled_rig = remote_emote_pose
                         .as_ref()
                         .map_or(rig, |pose| pose.snapshot(rig));
-                    let profile = stream
-                        .authority()
-                        .actor_player_profile(rig.actor.runtime_id);
                     let presentation = if matches!(actor.kind, protocol::ActorKind::Player { .. }) {
+                        let profile = stream
+                            .authority()
+                            .actor_player_profile(rig.actor.runtime_id);
                         let local = rig.actor.runtime_id == local_runtime_id;
                         let java_pose = (java_mode
                             && remote_emote_pose.is_none()
@@ -488,7 +494,11 @@ pub(super) fn sample<'a>(
                             render_frame.as_ref(),
                         );
                     if batch_body || batch_geometry {
-                        if let Some(frame) = render_frame.as_mut() {
+                        // A scale or depth check can already have paced and sampled this body.
+                        if let Some(frame) = render_frame.as_mut()
+                            && (static_admission
+                                || frame.sampled_layers(rig.actor.runtime_id).is_none())
+                        {
                             samples.push(frame.pace_remote(rig.actor.runtime_id));
                         }
                         pending.push(parallel::RemoteBody {

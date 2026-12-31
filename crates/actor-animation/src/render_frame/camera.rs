@@ -201,36 +201,42 @@ pub(super) fn layer_needs_pose_sampling(
     Ok(false)
 }
 
-/// Whether a skipped frame would visibly step a layer posed on its own geometry: its clips read
-/// the camera or, on an `idle` rig, variables that follow frame time. An idle rig samples those
-/// at the frame but keeps completed pairs a tick behind; a moving rig samples pairs throughout.
-pub(super) fn layers_follow_frame(
+/// Camera-facing layers take priority over timed layers sharing the same body.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum LayerTiming {
+    Tick,
+    Frame,
+    Camera,
+}
+
+/// Classifies the selected geometry's clips independently of the base skeleton.
+pub(super) fn layer_timing(
     assets: &RuntimeEntityAssets,
     layout: &VariableLayout,
     clips: &[tick::WeightedClip],
     layers: &[RenderTextureLayer],
-    idle: bool,
-) -> bool {
+) -> LayerTiming {
     let timed = |symbol: u32| {
         layout.symbol_inputs(symbol).time
             && assets.molang_symbols()[symbol as usize].kind == assets::MolangSymbolKind::Variable
     };
-    layers
-        .iter()
-        .filter_map(|layer| layer.geometry)
-        .any(|geometry| {
-            clips
-                .iter()
-                .filter_map(|clip| render::clip_for_layer(assets, *clip, geometry))
-                .any(|mapped| {
-                    layout.clip_inputs(mapped.clip).camera
-                        || (idle
-                            && layout
-                                .clip_reads(mapped.clip)
-                                .iter()
-                                .any(|&symbol| timed(symbol)))
-                })
-        })
+    let mut timing = LayerTiming::Tick;
+    for geometry in layers.iter().filter_map(|layer| layer.geometry) {
+        for mapped in clips
+            .iter()
+            .filter_map(|clip| render::clip_for_layer(assets, *clip, geometry))
+        {
+            if layout.clip_inputs(mapped.clip).camera {
+                return LayerTiming::Camera;
+            }
+            if timing == LayerTiming::Tick
+                && layout.clip_reads(mapped.clip).iter().copied().any(timed)
+            {
+                timing = LayerTiming::Frame;
+            }
+        }
+    }
+    timing
 }
 
 /// Compares cached authored inputs within the frame work budget, independent of keyframe count.
