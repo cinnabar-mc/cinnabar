@@ -1,6 +1,80 @@
 use super::*;
 use crate::movement::{LocalMovementEffectTimeline, LocalMovementSpeedAuthority, LocomotionState};
 
+#[test]
+fn touch_flight_does_not_count_a_released_crouch_latch() {
+    use client_world::game_mode_capabilities::FlightAuthority;
+    use semantic_input::ActionPhase;
+
+    for server_takeoff in [true, false] {
+        let (mut physics, mut ticker) = walked_physics(0);
+        let mut locals = LocomotionState::default();
+        let mut effects = LocalMovementEffectTimeline::default();
+        let mut speed = LocalMovementSpeedAuthority::default();
+        let tap = ActionPhase {
+            held: true,
+            pressed: true,
+            released: false,
+        };
+        let up = ActionPhase::default();
+        let mut advance = |ticks: u64, jump, sneak, flying| {
+            let mut frame = speed_frame(up);
+            frame.delta = Duration::from_millis(50 * ticks);
+            frame.input_mode = PlayerInputMode::Touch;
+            frame.toggle_sneak = true;
+            frame.jump = jump;
+            frame.sneak = sneak;
+            frame.facts.can_fly = true;
+            frame.facts.flight = FlightAuthority::Mutable(flying);
+            assert!(locals.advance(
+                frame,
+                &mut physics,
+                &mut ticker,
+                &mut effects,
+                &mut speed,
+                &VersionedFloor(1)
+            ));
+            let tick = physics.state().unwrap().tick;
+            (
+                physics.sample_at(tick).unwrap().clone(),
+                ticker.pending_snapshots().last().unwrap().flags,
+            )
+        };
+
+        advance(1, up, tap, false);
+        let (latched, _) = advance(
+            1,
+            up,
+            ActionPhase {
+                released: true,
+                ..up
+            },
+            false,
+        );
+        assert!(latched.input.sneak_down && !latched.input.sneak.held);
+
+        let (_, entering_flags) = if server_takeoff {
+            advance(1, up, up, true)
+        } else {
+            advance(1, tap, up, false);
+            advance(1, up, up, false);
+            advance(2, tap, up, false)
+        };
+        advance(1, up, up, server_takeoff);
+        let (first, first_flags) = advance(1, up, tap, server_takeoff);
+        assert_eq!(
+            first.processed.mode,
+            sim::MovementMode::Flying,
+            "server_takeoff={server_takeoff}"
+        );
+        assert!(entering_flags.bits() & PlayerInputFlags::CHANGE_HEIGHT.bits() == 0);
+        assert!(first_flags.bits() & PlayerInputFlags::CHANGE_HEIGHT.bits() != 0);
+        advance(1, up, up, server_takeoff);
+        let (_, second_flags) = advance(1, up, tap, server_takeoff);
+        assert!(second_flags.bits() & PlayerInputFlags::STOP_FLYING.bits() != 0);
+    }
+}
+
 /// Server stance updates must preserve local intent and send the corrective action once.
 #[test]
 fn server_sneak_updates_preserve_controls_and_correct_the_next_input() {

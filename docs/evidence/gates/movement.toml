@@ -594,7 +594,7 @@ kind = "unverified"
 gate = "P3.4-INPUT-CAMERA"
 paths = ["assets/touch-controls.json", "crates/gameplay/src/movement/locomotion.rs", "crates/gameplay/src/movement/encoding.rs"]
 summary = "Touch flight icons, descent flags and double-tap timing lack a matched retail run on a touchscreen."
-closes_when = "The icons, input packet bodies, order and tick offsets match retail through takeoff, landing and double-tapping each flight control."
+closes_when = "The icons, input packet bodies, order and tick offsets match retail through takeoff with Sneak held or latched, landing, and double-tapping each flight control with and without terrain waits."
 
 [[gap]]
 id = "movement-touch-scaffolding"

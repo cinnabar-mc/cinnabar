@@ -718,6 +718,8 @@ impl LocomotionState {
                         sprint_down: controlled.sprint_down,
                         kept_sprint: false,
                         sneak_down: input.sneaking,
+                        touch_descend_held: (input_mode == protocol::PlayerInputMode::Touch)
+                            .then_some(active && sneak.held),
                         // A gamepad's sneak control is vanilla's toggle-sneak
                         // control under either sneak setting.
                         sneak_toggle_down: (controlled.sneak_toggles

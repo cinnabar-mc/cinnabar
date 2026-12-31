@@ -119,6 +119,8 @@ pub(super) struct ModeObservation {
     pub jump_edge: bool,
     /// Jump state sent as `JumpDown` this tick, which the flight double-tap reads.
     pub jump_down: bool,
+    /// Held touch button that sends `ChangeHeight` in ordinary flight.
+    pub touch_descend_down: bool,
     /// A Riptide spin was active before this tick.
     pub spinning: bool,
 }
@@ -196,7 +198,8 @@ pub(super) struct ModeTracker {
     /// The two controls share one window, but a pair must use the same control.
     fly_countdown: u8,
     fly_control: FlightControl,
-    previous_change_height: bool,
+    fly_window_opened_in_touch_flight: bool,
+    previous_touch_descend_down: bool,
     /// Consecutive gliding ticks, including the one that started the glide.
     fall_fly_ticks: u32,
     /// A liquid stop released the latched sprint request. Until sprint restarts,
@@ -413,7 +416,9 @@ impl ModeTracker {
             self.last_flight = intent.flight;
             self.last_ability_sequence = intent.ability_sequence;
             self.fly_countdown = 0;
-            self.previous_change_height = false;
+            self.previous_touch_descend_down = observed.input_mode
+                == protocol::PlayerInputMode::Touch
+                && observed.touch_descend_down;
             self.fall_fly_ticks = 0;
             self.previous_feet = Some(observed.feet);
             self.sneaking = false;
@@ -722,21 +727,27 @@ impl ModeTracker {
         pose_fits(world, feet, mode, sneaking, self.sneak_profile)
     }
 
+    /// A completed wait tick still uses one tick of the ordinary touch flight window.
+    pub(super) fn wait_flight_tick(&mut self) {
+        if self.fly_window_opened_in_touch_flight {
+            self.fly_countdown = self.fly_countdown.saturating_sub(1);
+        }
+    }
+
     /// Counts rising edges on fixed ticks. Jump wins a tie, but both controls count as held.
     fn fly_trigger(&mut self, intent: ModeIntent, flying: bool, observed: ModeObservation) -> bool {
         self.fly_countdown = self.fly_countdown.saturating_sub(1);
-        let change_height = flying
-            && intent.ride.is_none()
-            && observed.input_mode == protocol::PlayerInputMode::Touch
-            && observed.sneaking;
-        let height_pressed = change_height && !self.previous_change_height;
-        self.previous_change_height = change_height;
+        let touch = observed.input_mode == protocol::PlayerInputMode::Touch;
+        let descend_down = touch && observed.touch_descend_down;
+        let descend_pressed = descend_down && !self.previous_touch_descend_down;
+        // Keep the held state through takeoff so a held crouch cannot become a fresh press.
+        self.previous_touch_descend_down = descend_down;
         let control = if observed.jump_down
             && !self.previous_jumping
             && (flying || (intent.can_fly && intent.ride.is_none()))
         {
             FlightControl::Jump
-        } else if height_pressed {
+        } else if flying && intent.ride.is_none() && descend_pressed {
             FlightControl::ChangeHeight
         } else {
             return false;
@@ -744,6 +755,7 @@ impl ModeTracker {
         if self.fly_countdown == 0 || self.fly_control != control {
             self.fly_countdown = FLY_TRIGGER_TICKS;
             self.fly_control = control;
+            self.fly_window_opened_in_touch_flight = touch && flying && intent.ride.is_none();
             return false;
         }
         self.fly_countdown = 0;

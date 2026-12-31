@@ -101,21 +101,21 @@ pub(super) fn input_flags(sample: &PhysicsMovementSample, previous: HeldInput) -
     let touch_descend = sample.input_mode == protocol::PlayerInputMode::Touch
         && sample.processed.ride.is_none()
         && flying;
+    let ordinary_touch_flight = touch_descend && !sample.processed.spectator;
+    let sneak_down = if ordinary_touch_flight {
+        sample.input.touch_descend_down()
+    } else {
+        sample.input.sneak_down
+    };
     flags = flags
-        .with_mask(PlayerInputFlags::SNEAKING, sample.input.sneak_down)
-        .with_mask(
-            PlayerInputFlags::SNEAK_DOWN,
-            sample.input.sneak_down && !touch_descend,
-        )
-        .with_mask(
-            PlayerInputFlags::DESCEND,
-            sample.input.sneak_down && touch_descend,
-        )
+        .with_mask(PlayerInputFlags::SNEAKING, sneak_down)
+        .with_mask(PlayerInputFlags::SNEAK_DOWN, sneak_down && !touch_descend)
+        .with_mask(PlayerInputFlags::DESCEND, sneak_down && touch_descend)
         .with_mask(
             PlayerInputFlags::CHANGE_HEIGHT,
-            sample.input.sneak_down && touch_descend && !sample.processed.spectator,
+            sneak_down && ordinary_touch_flight,
         )
-        .with_mask(PlayerInputFlags::WANT_DOWN, sample.input.sneak_down)
+        .with_mask(PlayerInputFlags::WANT_DOWN, sneak_down)
         .with_mask(
             PlayerInputFlags::SNEAK_TOGGLE_DOWN,
             sample.input.sneak_toggle_down,
