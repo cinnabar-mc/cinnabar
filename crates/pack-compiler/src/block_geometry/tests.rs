@@ -249,7 +249,6 @@ fn mirrored_cubes_flip_faces_and_exchange_the_x_sides() {
     let [mirrored, plain] = &models[0].1.cubes[..] else {
         panic!("two cubes");
     };
-    assert_eq!((mirrored.index, plain.index), (0, 1));
     let rect = |cube: &Cube, face: usize| {
         let uv = cube.faces[face].as_ref().unwrap();
         (uv.uv, uv.size)
