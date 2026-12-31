@@ -640,8 +640,8 @@ mod tests {
     fn face_pixel(uvs: impl Iterator<Item = [f32; 2]>, size: [u32; 2], pixels: &[u8]) -> [u8; 4] {
         let center = uvs.map(glam::Vec2::from).sum::<glam::Vec2>() / 6.0;
         let [x, y] = (center * glam::Vec2::from(size.map(|v| v as f32)))
-            .as_uvec2()
-            .to_array();
+            .to_array()
+            .map(|v| v as u32);
         let at = ((y * size[0] + x) * 4) as usize;
         pixels[at..at + 4].try_into().unwrap()
     }

@@ -267,27 +267,28 @@ fn inherited_armour_inflation_keeps_the_shell_outside_the_player_body() {
     assert_bounds(&mesh.vertices, [-5.0, 11.0, -3.0], [5.0, 25.0, 3.0]);
 }
 
-/// Geometry made only of a polygon mesh keeps it through the pack compile and the carrier, and
-/// draws on an entity and as a held attachable.
-#[test]
-fn pack_entity_with_only_a_polygon_mesh_draws() {
+/// Loads a single bone through server-pack normalization and the entity carrier.
+fn pack_catalog_with_bone(bone: serde_json::Value) -> RuntimeEntityAssets {
     let geometry = serde_json::json!({"format_version": "1.16.0", "minecraft:geometry": [{
         "description": {
             "identifier": "geometry.fixture", "texture_width": 64, "texture_height": 64
         },
-        "bones": [{"name": "root", "pivot": [0, 0, 0], "poly_mesh": {
-            "normalized_uvs": true,
-            "positions": [[-8, 0, 0], [8, 0, 0], [8, 16, 0], [-8, 16, 0]],
-            "normals": [[0, 0, -1]],
-            "uvs": [[0, 0], [1, 0], [1, 1], [0, 1]],
-            "polys": [[[0, 0, 0], [1, 0, 1], [2, 0, 2], [3, 0, 3]]]
-        }}]
+        "bones": [bone]
     }]});
     let entity = serde_json::json!({"format_version": "1.10.0", "minecraft:client_entity": {
         "description": {
-            "identifier": "fixture:model", "geometry": {"default": "geometry.fixture"}
+            "identifier": "fixture:model", "geometry": {"default": "geometry.fixture"},
+            "textures": {"default": "textures/entity/fixture"},
+            "render_controllers": ["controller.render.fixture"]
         }
     }});
+    let controller = serde_json::json!({"format_version": "1.8.0", "render_controllers": {
+        "controller.render.fixture": {"geometry": "Geometry.default", "textures": ["Texture.default"]}
+    }});
+    let mut texture = std::io::Cursor::new(Vec::new());
+    image::RgbaImage::from_pixel(64, 64, image::Rgba([255; 4]))
+        .write_to(&mut texture, image::ImageFormat::Png)
+        .unwrap();
     let compiled = pack_entity_compiler::compile_entity_pack(vec![
         (
             "entity/fixture.json".into(),
@@ -297,11 +298,134 @@ fn pack_entity_with_only_a_polygon_mesh_draws() {
             "models/entity/fixture.geo.json".into(),
             geometry.to_string().into_bytes(),
         ),
+        (
+            "render_controllers/fixture.json".into(),
+            controller.to_string().into_bytes(),
+        ),
+        ("textures/entity/fixture.png".into(), texture.into_inner()),
     ])
     .unwrap()
     .unwrap();
     let bytes = assets::encode_entity_blob(&compiled.assets).unwrap();
-    let runtime = RuntimeEntityAssets::decode(&bytes).unwrap();
+    RuntimeEntityAssets::decode(&bytes).unwrap()
+}
+
+#[test]
+fn pack_outline_faces_inward_around_the_textured_cube() {
+    let pixel = serde_json::json!({"uv": [63, 63], "uv_size": [1, 1]});
+    let runtime = pack_catalog_with_bone(serde_json::json!({
+        "name": "root", "cubes": [
+            {"origin": [-4, -4, -4], "size": [8, 8, 8], "uv": [0, 0]},
+            {"origin": [4.5, 4.5, 4.5], "size": [-9, -9, -9], "uv": {
+                "north": pixel, "south": pixel, "east": pixel, "west": pixel,
+                "up": pixel, "down": pixel
+            }}
+        ]
+    }));
+    let built = entity_geometry(&runtime, 0, EntityRigId(0)).unwrap();
+    assert_eq!(built.vertices.len(), 72);
+    // Both cubes are centered at the origin. A front face points away from it on
+    // the textured cube and toward it on the single-texel outline.
+    let mut outline_triangles = 0;
+    for triangle in built.vertices.chunks_exact(3) {
+        let [a, b, c] = [0, 1, 2].map(|i| glam::Vec3::from_array(triangle[i].position));
+        let normal = (b - a).cross(c - a).normalize();
+        let outline = triangle[0].uv[0] >= 63.0 / 64.0;
+        outline_triangles += usize::from(outline);
+        let distance = if outline { -4.5 } else { 4.0 };
+        assert_eq!(normal.dot(a) * 16.0, distance);
+    }
+    assert_eq!(outline_triangles, 12);
+}
+
+#[test]
+fn pack_signed_cube_box_uv_keeps_distinct_face_regions() {
+    for mirror in [false, true] {
+        let runtime = pack_catalog_with_bone(serde_json::json!({
+            "name": "root", "cubes": [
+                {"origin": [4, -4, 4], "size": [-8, 8, -8], "mirror": mirror, "uv": [0, 0]}
+            ]
+        }));
+        let built = entity_geometry(&runtime, 0, EntityRigId(0)).unwrap();
+        assert_eq!(built.vertices.len(), 36);
+        // North, south, down, up, east and west in draw order, in 64x64 atlas texels.
+        let regions = [
+            [8.0, 8.0, 16.0, 16.0],
+            [24.0, 8.0, 32.0, 16.0],
+            [16.0, 0.0, 24.0, 8.0],
+            [8.0, 0.0, 16.0, 8.0],
+            [0.0, 8.0, 8.0, 16.0],
+            [16.0, 8.0, 24.0, 16.0],
+        ];
+        for (face, expected) in built.vertices.chunks_exact(6).zip(regions) {
+            let mut bounds = [f32::INFINITY, f32::INFINITY, 0.0, 0.0];
+            for vertex in face {
+                let [u, v] = vertex.uv.map(|coordinate| coordinate * 64.0);
+                bounds = [
+                    bounds[0].min(u),
+                    bounds[1].min(v),
+                    bounds[2].max(u),
+                    bounds[3].max(v),
+                ];
+                let position = glam::Vec3::from_array(vertex.position);
+                let normal = glam::Vec3::from_array(vertex.normal);
+                assert_eq!(position.dot(normal), 0.25);
+            }
+            assert_eq!(bounds, expected, "mirror = {mirror}");
+        }
+    }
+}
+
+#[test]
+fn pack_signed_cube_collapse_keeps_drawable_siblings_with_positive_depth() {
+    assert_pack_signed_cube_collapse_keeps_drawable_siblings([-2, -2, 8], 1.0);
+}
+
+#[test]
+fn pack_signed_cube_collapse_keeps_drawable_siblings_with_negative_depth() {
+    assert_pack_signed_cube_collapse_keeps_drawable_siblings([-1, -1, -3], 0.5);
+}
+
+/// Compares the rig and held mesh with a pack containing only the drawable cube.
+fn assert_pack_signed_cube_collapse_keeps_drawable_siblings(size: [i32; 3], inflate: f32) {
+    let ordinary = serde_json::json!({"origin": [-4, -4, -4], "size": [8, 8, 8], "uv": [0, 0]});
+    let control = pack_catalog_with_bone(serde_json::json!({"name": "root", "cubes": [ordinary]}));
+    let expected = super::pack_geometries(&control);
+    let body = expected
+        .iter()
+        .find(|geometry| geometry.id == super::super::pack_rig_id(0))
+        .expect("fixture has a bound body rig");
+    assert_eq!(body.vertices.len(), 36);
+    let runtime = pack_catalog_with_bone(serde_json::json!({
+        "name": "root", "cubes": [
+            ordinary,
+            {"origin": [0, 0, 0], "size": size, "inflate": inflate, "uv": [0, 0]}
+        ]
+    }));
+    assert_eq!(super::pack_geometries(&runtime), expected, "size {size:?}");
+    let texture = assets::EquipmentTexture {
+        identifier: "fixture".into(),
+        width: 64,
+        height: 64,
+        rgba8: Arc::from(vec![255; 64 * 64 * 4]),
+    };
+    let held = super::super::attachable_geometry(&runtime, 0, EntityRigId(0), &texture).unwrap();
+    assert_eq!(held.vertices, body.vertices, "size {size:?}");
+}
+
+/// Geometry made only of a polygon mesh keeps it through the pack compile and the carrier, and
+/// draws on an entity and as a held attachable.
+#[test]
+fn pack_entity_with_only_a_polygon_mesh_draws() {
+    let runtime = pack_catalog_with_bone(serde_json::json!({
+        "name": "root", "pivot": [0, 0, 0], "poly_mesh": {
+            "normalized_uvs": true,
+            "positions": [[-8, 0, 0], [8, 0, 0], [8, 16, 0], [-8, 16, 0]],
+            "normals": [[0, 0, -1]],
+            "uvs": [[0, 0], [1, 0], [1, 1], [0, 1]],
+            "polys": [[[0, 0, 0], [1, 0, 1], [2, 0, 2], [3, 0, 3]]]
+        }
+    }));
     let built = entity_geometry(&runtime, 0, EntityRigId(0)).unwrap();
     assert_eq!(built.vertices.len(), 6);
     assert_eq!(built.vertices[0].position, [0.5, 0.0, 0.0]);
