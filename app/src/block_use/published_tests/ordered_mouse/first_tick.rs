@@ -123,18 +123,18 @@ fn a_click_on_an_unsent_tick_mines_it_only_while_held() {
     }
 }
 
-/// Returns the ticks carrying a predicted break relative to the last tick before the press.
-fn break_ticks(
+const AIM: [f32; 2] = [180.0, 5.0];
+
+/// Presses Attack between ticks and returns the last tick before the press.
+fn press_with_effect(
     seconds: f32,
     effect: protocol_ids::Effect,
     duration: i32,
-    catch_up: bool,
-) -> Vec<u64> {
+) -> (World, client_session::CapturedPackets, u64) {
     let (mut world, mut captured) = click_aim::turning_fixture(false);
     place_row(&mut world, seconds);
-    let aim = [180.0, 5.0];
     for _ in 0..4 {
-        click_aim::frame(&mut world, 50, aim, MouseButton::Left, &[]);
+        click_aim::frame(&mut world, 50, AIM, MouseButton::Left, &[]);
     }
     captured.drain();
     let before = world.resource::<MovementTicker>().completed_tick();
@@ -158,13 +158,24 @@ fn break_ticks(
     click_aim::frame(
         &mut world,
         10,
-        aim,
+        AIM,
         MouseButton::Left,
         &[ButtonState::Pressed],
     );
+    (world, captured, before)
+}
+
+/// Returns the ticks carrying a predicted break relative to the last tick before the press.
+fn break_ticks(
+    seconds: f32,
+    effect: protocol_ids::Effect,
+    duration: i32,
+    catch_up: bool,
+) -> Vec<u64> {
+    let (mut world, mut captured, before) = press_with_effect(seconds, effect, duration);
     let frames: &[u64] = if catch_up { &[100, 50] } else { &[50, 50, 50] };
     for &millis in frames {
-        click_aim::frame(&mut world, millis, aim, MouseButton::Left, &[]);
+        click_aim::frame(&mut world, millis, AIM, MouseButton::Left, &[]);
     }
     captured
         .drain()
@@ -204,4 +215,43 @@ fn mining_boosts_expire_after_the_destroy_step() {
             assert_eq!(break_ticks(0.08, effect, 1, catch_up), [2]);
         }
     }
+}
+
+/// Interaction admission can resume after the movement frame's effect history has cleared.
+#[test]
+fn queued_mining_keeps_fatigue_across_frames() {
+    let (mut world, mut captured, before) =
+        press_with_effect(0.01, protocol_ids::Effect::MiningFatigue, 1);
+    world
+        .resource_mut::<Time<Real>>()
+        .advance_by(Duration::from_millis(50));
+    world
+        .run_system_cached(crate::movement::advance_local_physics)
+        .unwrap();
+    assert_eq!(
+        world.resource::<MovementTicker>().completed_tick(),
+        before + 1
+    );
+    // Admit that tick in a new frame with no further movement.
+    click_aim::frame(&mut world, 1, AIM, MouseButton::Left, &[]);
+    assert_eq!(
+        world
+            .resource::<LocalMovementEffectTimeline>()
+            .recent_tick_count(),
+        0
+    );
+    let starts: Vec<_> = captured
+        .drain()
+        .iter()
+        .flat_map(protocol::test_support::packets::input_block_actions)
+        .map(|(kind, ..)| kind)
+        .collect();
+    assert_eq!(starts, [StartDestroy.wire_value()]);
+    click_aim::frame(&mut world, 50, AIM, MouseButton::Left, &[]);
+    let breaks: Vec<_> = captured
+        .drain()
+        .iter()
+        .flat_map(protocol::test_support::packets::predicted_block_breaks)
+        .collect();
+    assert_eq!(breaks, [click_aim::ROW[2]]);
 }
