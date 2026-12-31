@@ -549,11 +549,7 @@ impl PhysicsCollisionRegistries {
                         bed_rotation: None,
                     },
                 );
-                let boxes = custom_block_boxes(&effective);
-                self.sequential
-                    .register_with_friction(next, boxes, custom_block_friction(&effective))
-                    .ok()?;
-                self.sequential.set_flow_facts(next, CUSTOM_BLOCK_FLOW);
+                register_custom_physics(&mut self.sequential, next, &effective).ok()?;
                 apply_selection(
                     &mut self.sequential,
                     next,
@@ -587,13 +583,7 @@ impl PhysicsCollisionRegistries {
                     continue;
                 }
                 let effective = block.physics_for_state(index as u32);
-                let boxes = custom_block_boxes(&effective);
-                if self
-                    .hashed
-                    .register_with_friction(state.hash, boxes, custom_block_friction(&effective))
-                    .is_ok()
-                {
-                    self.hashed.set_flow_facts(state.hash, CUSTOM_BLOCK_FLOW);
+                if register_custom_physics(&mut self.hashed, state.hash, &effective).is_ok() {
                     Arc::make_mut(&mut self.hashed_interaction_blocks)
                         .custom
                         .insert(
@@ -817,6 +807,35 @@ fn custom_block_friction(block: &protocol::CustomBlockPhysics) -> f64 {
         .map_or(sim::DEFAULT_SURFACE_FRICTION, |value| {
             f64::from(1.0 - value)
         })
+}
+
+/// Register the same movement facts for hashed and sequential runtime IDs.
+fn register_custom_physics(
+    registry: &mut sim::CollisionRegistry,
+    id: u32,
+    block: &protocol::CustomBlockPhysics,
+) -> Result<(), sim::RegistryError> {
+    let flags = block
+        .climbable
+        .filter(|c| c.can_climb)
+        .map(|c| sim::BlockPhysicsFlags::climbable(c.can_hold_position_while_sneaking))
+        .unwrap_or_default();
+    registry.register_physics(
+        id,
+        custom_block_boxes(block),
+        custom_block_friction(block),
+        1.0,
+        1.0,
+        0.0,
+        flags,
+        sim::SurfaceResponse::None,
+    )?;
+    registry.set_custom_flow(
+        id,
+        CUSTOM_BLOCK_FLOW,
+        block.liquid_masks.unwrap_or_default(),
+    );
+    Ok(())
 }
 
 /// Yields every authored primitive, or the full-cube default, when collision is enabled.

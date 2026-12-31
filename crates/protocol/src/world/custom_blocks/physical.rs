@@ -2,6 +2,14 @@
 
 use super::*;
 
+/// `minecraft:climbable`: whether an actor climbs the block as a ladder, and whether sneaking
+/// holds it in place there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CustomClimbable {
+    pub can_climb: bool,
+    pub can_hold_position_while_sneaking: bool,
+}
+
 impl CustomPhysicalComponents {
     /// Whether this override can change collision, targeting or movement, independently of mining.
     pub fn affects_physics(&self) -> bool {
@@ -12,12 +20,16 @@ impl CustomPhysicalComponents {
             selection,
             transformation,
             friction,
+            climbable,
+            liquid_masks,
         } = self;
         random_offset.is_some()
             || collision.is_some()
             || selection.is_some()
             || transformation.is_some()
             || friction.is_some()
+            || climbable.is_some()
+            || liquid_masks.is_some()
     }
 }
 
@@ -77,9 +89,12 @@ pub(super) fn physical_components(
                 .map(|component| selection_component(Some(component))),
             transformation: transformation_component(components),
             friction,
+            climbable: components.and_then(climbable_component),
+            liquid_masks: components.and_then(liquid_masks),
         },
         collision_skips
             + friction_skips
+            + climbable_skips(components)
             + usize::from(
                 components
                     .and_then(|set| set.field("minecraft:random_offset"))
@@ -92,6 +107,50 @@ pub(super) fn physical_components(
             ),
         mining_skips,
     )
+}
+
+/// Network face bits follow down, up, north, south, west, east. An explicit empty list
+/// clears inherited rules. A waterlogged layer still comes from the server's block storage.
+pub(super) fn liquid_masks(components: Nbt<'_>) -> Option<[u8; 2]> {
+    let Nbt::List(rules) = components
+        .field("minecraft:liquid_detection")?
+        .field("detectionRules")?
+    else {
+        return None;
+    };
+    let mut masks = [0; 2];
+    for rule in rules.iter() {
+        let index = match rule.field("liquidType").and_then(Nbt::as_str) {
+            Some("water") | None => 0,
+            Some("lava") => 1,
+            _ => continue,
+        };
+        if let Some(Nbt::Byte(mask)) = rule.field("stopsLiquidFromDirection") {
+            masks[index] |= mask as u8 & 0x3f;
+        }
+    }
+    Some(masks)
+}
+
+/// Counts a `minecraft:climbable` that is not a compound.
+pub(super) fn climbable_skips(components: Option<Nbt<'_>>) -> usize {
+    let Some(components) = components else {
+        return 0;
+    };
+    usize::from(
+        components.field("minecraft:climbable").is_some()
+            && climbable_component(components).is_none(),
+    )
+}
+
+/// Reads the network flags of `minecraft:climbable`; an absent flag is false.
+pub(super) fn climbable_component(components: Nbt<'_>) -> Option<CustomClimbable> {
+    let component = components.field("minecraft:climbable")?;
+    let flag = |key| matches!(component.field(key), Some(Nbt::Byte(value)) if value != 0);
+    matches!(component, Nbt::Compound(_)).then(|| CustomClimbable {
+        can_climb: flag("canClimb"),
+        can_hold_position_while_sneaking: flag("canHoldPositionWhileSneaking"),
+    })
 }
 
 /// Reads the network `value`, which defaults to zero when absent or mistyped; a value that
