@@ -611,9 +611,13 @@ jobs:
           status=0
           target/debug/devtool instruction-budgets "${args[@]}" || status=$?
           # A budget failure can still leave a complete build record.
-          if [[ -s "$RUNNER_TEMP/cargo-units.jsonl" && -s "$CINNABAR_PERF_CARGO_MESSAGES" ]] &&
-            cat "$CINNABAR_PERF_CARGO_MESSAGES" >> "$RUNNER_TEMP/cargo-units.jsonl"; then
-            echo "cargo-messages=$RUNNER_TEMP/cargo-units.jsonl" >> "$GITHUB_OUTPUT"
+          messages="$RUNNER_TEMP/complete-cargo-units.jsonl"
+          if ! {
+            python3 .github/actions/build-cache/cache.py combine-cargo-messages \
+              "$RUNNER_TEMP/cargo-units.jsonl" "$CINNABAR_PERF_CARGO_MESSAGES" > "$messages" &&
+              printf 'cargo-messages=%s\n' "$messages" >> "$GITHUB_OUTPUT"
+          }; then
+            echo "::warning::Keeping every Cargo unit because the complete performance build record is unavailable"
           fi
           exit "$status"
       - name: Upload counts and Callgrind profiles

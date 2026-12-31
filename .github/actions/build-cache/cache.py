@@ -327,6 +327,31 @@ def live_units(messages):
     return hashes or None
 
 
+def combine_cargo_messages(debug_path, perf_path):
+    """Join two successful Cargo streams that each name reusable units."""
+    combined = []
+    try:
+        for path in (debug_path, perf_path):
+            lines = Path(path).read_text().splitlines()
+            records = [json.loads(line) for line in lines]
+            if not records or not all(isinstance(record, dict) for record in records):
+                return None
+            reasons = [record.get("reason") for record in records]
+            if (reasons[-1] != "build-finished" or "build-finished" in reasons[:-1]
+                    or records[-1].get("success") is not True):
+                return None
+            artifacts = "\n".join(
+                line for line, reason in zip(lines, reasons)
+                if reason in {"compiler-artifact", "build-script-executed"}
+            )
+            if live_units(artifacts) is None:
+                return None
+            combined.extend(lines)
+    except (OSError, ValueError, TypeError):
+        return None
+    return "\n".join(combined) + "\n"
+
+
 def read_live_units(env):
     """Load the job's live unit hashes; without messages every unit is kept, as before."""
     name = env.get("CACHE_CARGO_MESSAGES", "")
@@ -735,6 +760,11 @@ def main():
         restore_inputs(root)
     elif action == "verify-inputs":
         verify_inputs(root)
+    elif action == "combine-cargo-messages":
+        messages = combine_cargo_messages(*sys.argv[2:])
+        if messages is None:
+            sys.exit(1)
+        sys.stdout.write(messages)
     elif action == "drop-linked-outputs":
         drop_linked_outputs(env["CACHE_PATHS"].splitlines(), read_live_units(env), pinned_revisions(root))
     elif action == "make-room":
