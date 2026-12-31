@@ -9,8 +9,10 @@ use std::{collections::BTreeMap, ops::Bound, sync::Arc};
 use super::measure::{self, Addresses, Key, Memo, PlaceKey};
 use super::reuse::ROOT;
 use super::{Axis, LayoutEnv, ResolvedControl, axis_index};
-use crate::anim::{Animator, ControlAnims, NodeAnim, Track};
+use crate::anim::{Animator, ControlAnims, Motion, NodeAnim, Track};
+use crate::emit::StateGate;
 use crate::expr::Length;
+use crate::state::ViewState;
 
 /// One control's sampled lengths; an absent one leaves its authored rule in force.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -26,24 +28,24 @@ pub(super) type Programs = BTreeMap<Box<[usize]>, Program>;
 /// A control whose size or offset animation layout may apply.
 pub(super) struct Program {
     track: Track,
-    /// Whether the last layout to place it showed it; a hidden one stops and later starts over.
+    /// Whether the last layout showed it before applying interaction gates.
     shown: bool,
     /// Layout reads its lengths, so `track` keeps the endpoints it has.
     driven: bool,
     /// The next layout must take its lengths.
     pending: bool,
-    /// The last layout showed it only in some states: the next must leave it to paint.
-    gated: bool,
+    /// Interaction states that can show this control without a fresh layout.
+    gates: Vec<StateGate>,
 }
 
 impl Program {
-    fn new(own: &Arc<ControlAnims>) -> Self {
+    fn new(own: &Arc<ControlAnims>, gates: &[StateGate]) -> Self {
         Self {
             track: Track::new(own),
             shown: true,
             driven: false,
             pending: false,
-            gated: false,
+            gates: gates.to_vec(),
         }
     }
 
@@ -54,16 +56,19 @@ impl Program {
         now: f64,
         clocks: Option<&BTreeMap<String, f64>>,
         env: &LayoutEnv,
+        view: &ViewState,
         skipped: &mut u64,
     ) {
-        if self.shown {
+        let paint = self.return_to_paint();
+        let shown = self.shown && !paint && self.gates.iter().all(|gate| gate.shown(view));
+        if shown {
             // Paint keeps a removal alive only through what it draws.
-            animator.hides(self.track.key(), clocks);
+            animator.hides(&self.track.authored().key, clocks);
         }
         let changed = self
             .track
-            .sample(animator, now, clocks, env.textures, self.shown, skipped);
-        self.pending = changed || self.gated || (!self.driven && self.track.written());
+            .sample(animator, now, clocks, env.textures, shown, skipped);
+        self.pending = changed || paint || (!self.driven && self.track.written());
     }
 
     pub(super) fn pending(&self) -> bool {
@@ -76,8 +81,8 @@ impl Program {
     }
 
     /// Whether layout must return the control to its authored lengths and forget the program.
-    pub(super) fn gated(&self) -> bool {
-        self.gated
+    pub(super) fn return_to_paint(&self) -> bool {
+        paint_only(self.track.authored(), &self.gates)
     }
 
     /// The lengths the next layout must read, once.
@@ -90,27 +95,40 @@ impl Program {
     }
 }
 
-/// Notes the control at the end of `trail` as a layout just placed it, `gated` when it draws only
-/// in some hover, press or focus states. Hover, press and focus change no gated layout, so paint
-/// animates those. Endpoints come only from a layout that read its authored lengths.
+/// Paint can scale a state child from its authored box unless an axis starts collapsed.
+/// In that case layout must grow the box, its descendants and their clips together.
+fn paint_only(own: &ControlAnims, gates: &[StateGate]) -> bool {
+    let collapsed = own.rect[2] <= 0.0 || own.rect[3] <= 0.0;
+    !gates.is_empty() && (!collapsed || own.size_motion != Motion::Placeable)
+}
+
+/// Notes the control at the end of `trail` and the states that show it. Endpoints come
+/// only from a layout that read its authored lengths.
 pub(super) fn record(
     programs: &mut Programs,
     trail: &[usize],
     anim: Option<&NodeAnim>,
     shown: bool,
-    gated: bool,
+    gates: &[StateGate],
 ) {
-    let shown = shown && !gated;
     let Some((anim, own)) = anim.and_then(|anim| Some((anim, anim.own.as_ref()?))) else {
         return;
+    };
+    let gates = if gates.iter().any(|gate| gate.mask != u8::MAX) {
+        gates
+    } else {
+        &[]
     };
     if own.laid_out() {
         if let Some(program) = programs.get_mut(trail) {
             program.shown = shown;
-            program.gated = gated;
+            gates.clone_into(&mut program.gates);
         }
-    } else if let Some(own) = anim.placeable().filter(|_| shown) {
-        programs.insert(trail.into(), Program::new(own));
+    } else if let Some(own) = anim
+        .placeable()
+        .filter(|own| shown && !paint_only(own, gates))
+    {
+        programs.insert(trail.into(), Program::new(own, gates));
     } else {
         programs.remove(trail);
     }

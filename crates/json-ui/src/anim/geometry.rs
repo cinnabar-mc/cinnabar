@@ -196,8 +196,9 @@ impl Track {
         }
     }
 
-    pub(crate) fn key(&self) -> &str {
-        &self.animation.key
+    /// The control as first placed, before its sampled lengths replaced the authored ones.
+    pub(crate) fn authored(&self) -> &ControlAnims {
+        &self.animation
     }
 
     /// What layout must read for the control.

@@ -378,11 +378,13 @@ impl CachedScreen {
         now: f64,
         clocks: Option<&BTreeMap<String, f64>>,
     ) -> Option<&FormRender> {
-        let reference = &self.laid.as_ref()?.reference;
+        let Laid {
+            reference, view, ..
+        } = self.laid.as_ref()?;
         let skipped = self.non_finite;
         let changed =
             self.measures
-                .sample_animations(animator, now, clocks, env, &mut self.non_finite);
+                .sample_animations(animator, now, clocks, env, view, &mut self.non_finite);
         if skipped == 0 && self.non_finite > 0 {
             tracing::warn!(
                 target: "json_ui",

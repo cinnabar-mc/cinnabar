@@ -279,6 +279,99 @@ fn bound(mut document: Value) -> ResolvedControl {
 
 const SIZE: [f64; 2] = [200.0, 100.0];
 
+/// A container button can already be clicked while its active face opens from zero.
+#[test]
+fn a_gated_button_grows_its_visible_face_from_zero() {
+    let face = |name: &str| {
+        json!({"type":"panel","clips_children":true,
+            "size":{"anim_type":"size","from":["0%","0%"],"to":["100%","100%"],"duration":1},
+            "controls":[{name:{"type":"image","size":["100%","100%"],"color":[0,1,0]}}]})
+    };
+    let tree = bound(json!({"root":{"type":"panel","size":SIZE,"controls":[
+        {"upgrade":{"type":"button","size":[80,20],"default_control":"idle",
+            "hover_control":"over","controls":[{"idle":face("normal")},{"over":face("highlight")}]}}
+    ]}}));
+    let env = LayoutEnv {
+        text: &Metrics,
+        textures: &Metrics,
+    };
+    let mut view = ViewState::default();
+    let mut cache = MeasureCache::default();
+    let mut animator = Animator::new();
+    let mut frame = crate::render_bound_gated(tree, SIZE, &env, &view, &mut cache);
+    for (now, hovered, width) in [
+        (0.0, false, 0.0),
+        (0.5, false, 40.0),
+        (1.0, false, 80.0),
+        (2.0, true, 0.0),
+        (2.5, true, 40.0),
+        (3.0, true, 80.0),
+        (4.0, false, 0.0),
+        (5.0, false, 80.0),
+        (6.0, false, 80.0),
+    ] {
+        let hit = crate::hit_test(&frame.hits, [100.0, 50.0]).unwrap();
+        assert_eq!(hit.name, "upgrade");
+        assert_eq!([hit.rect.w, hit.rect.h], [80.0, 20.0]);
+        view.hovered = hovered.then(|| hit.key.clone());
+        let changed = cache.sample_animations(&mut animator, now, None, &env, &view, &mut 0);
+        if now == 6.0 {
+            assert!(!changed, "the settled face needs no more layouts");
+        }
+        if changed {
+            frame = crate::render_bound_gated(frame.bound, SIZE, &env, &view, &mut cache);
+        }
+        let mut shown = frame.nodes.iter().filter(|node| node.shown(&view));
+        let face = shown.next().unwrap();
+        assert_eq!(face.name, if hovered { "highlight" } else { "normal" });
+        assert!(shown.next().is_none());
+        let painted = face.animate(&mut animator, now, None, None);
+        assert_eq!(painted.dest.w, width, "at {now}");
+        assert_eq!(painted.clip.w, width, "at {now}");
+        assert_eq!(painted.dest.h, width / 4.0, "at {now}");
+        assert!(!painted.hidden);
+        animator.end_frame();
+    }
+}
+
+/// A selection update can enable a previously locked button. Its default face now
+/// depends on hover, but still needs the height it grew to while locked.
+#[test]
+fn enabling_a_button_keeps_its_open_face_visible() {
+    let menu = |enabled| {
+        bound(
+            json!({"root":{"type":"button","enabled":enabled,"size":[80,20],
+            "default_control":"idle","controls":[{"idle":{"type":"image","color":[0,1,0],
+                "size":{"anim_type":"size","from":["100%",0],"to":["100%","100%"],"duration":1}
+            }}]}}),
+        )
+    };
+    let env = LayoutEnv {
+        text: &Metrics,
+        textures: &Metrics,
+    };
+    let view = ViewState::default();
+    let mut cache = MeasureCache::default();
+    let mut animator = Animator::new();
+    let render =
+        |tree, cache: &mut MeasureCache| crate::render_bound_gated(tree, SIZE, &env, &view, cache);
+    let mut frame = render(menu(false), &mut cache);
+    for (now, height) in [(0.0, 0.0), (1.0, 20.0), (2.0, 20.0)] {
+        if now == 2.0 {
+            cache.update_tree(&mut frame.bound, menu(true));
+            frame = render(frame.bound, &mut cache);
+            assert!(crate::hit_test(&frame.hits, [100.0, 50.0]).is_some());
+        }
+        if cache.sample_animations(&mut animator, now, None, &env, &view, &mut 0) {
+            frame = render(frame.bound, &mut cache);
+        }
+        let face = frame.nodes.iter().find(|node| node.shown(&view)).unwrap();
+        let painted = face.animate(&mut animator, now, None, None);
+        assert_eq!(painted.dest.h, height, "at {now}");
+        animator.end_frame();
+    }
+}
+
 fn labels(count: usize) -> Vec<Value> {
     (0..count)
         .map(|index| json!({format!("row{index}"):{"type":"label","text":format!("row {index}")}}))

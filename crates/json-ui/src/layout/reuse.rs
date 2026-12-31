@@ -532,7 +532,7 @@ impl Walk<'_, '_, '_> {
             &self.trail,
             node.anim.as_deref(),
             shows.is_some(),
-            false,
+            &[],
         );
         let mut cancel = None;
         let inner = shows.map(|scope| scope.inner(node.control, &node.key, node.rect));
@@ -611,13 +611,12 @@ impl Walk<'_, '_, '_> {
             }));
         }
         let shows = scope.filter(|_| node.visible);
-        let varies = gating.gates.iter().any(|gate| gate.mask != u8::MAX);
         geometry::record(
             &mut self.placements.programs,
             &self.trail,
             node.anim.as_deref(),
-            shows.is_some(),
-            varies,
+            draws,
+            &gating.gates,
         );
         geometry::hide_unplaced(
             &mut self.placements.programs,
