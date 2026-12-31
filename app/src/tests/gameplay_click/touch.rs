@@ -56,7 +56,7 @@ fn touch_app(mut presentation: UiPresentationRuntime) -> (App, Entity) {
     (app, window)
 }
 
-/// A pack's HUD button selects its slot and turns the camera when dragged only without
+/// A pack's HUD button selects its slot on release and turns the camera when dragged only without
 /// `prevent_touch_input`, and a finger that starts in an area the pack keeps off the world neither
 /// looks, attacks nor picks.
 #[test]
@@ -87,6 +87,22 @@ fn pack_hud_buttons_select_slots_and_areas_stay_off_the_world() {
         ..Default::default()
     });
     let (mut app, window) = touch_app(presentation);
+    app.init_resource::<bevy::input::mouse::AccumulatedMouseScroll>()
+        .add_systems(
+            bevy::prelude::PostUpdate,
+            client_interaction::hotbar::queue_hotbar_selection,
+        );
+    app.world_mut()
+        .resource_mut::<PlayerRuntime>()
+        .inventory
+        .set_local_selected_slot(0);
+    let selection = |app: &App| {
+        let player = app.world().resource::<PlayerRuntime>();
+        (
+            player.selected_hotbar_slot(),
+            player.inventory.pending_hotbar_selection(),
+        )
+    };
     let pressed = |app: &App, action| {
         app.world()
             .resource::<SemanticInputSnapshot>()
@@ -94,21 +110,55 @@ fn pack_hud_buttons_select_slots_and_areas_stay_off_the_world() {
             .pressed
     };
     let look = |app: &App| app.world().resource::<SemanticInputSnapshot>().look_delta();
-    for (button, slot, turns) in [
-        (Vec2::new(640., 360.), Action::Hotbar7, false),
-        (Vec2::new(640., 715.), Action::Hotbar8, true),
+    for (button, slot, index, turns) in [
+        (Vec2::new(640., 360.), Action::Hotbar7, 6, false),
+        (Vec2::new(640., 715.), Action::Hotbar8, 7, true),
     ] {
+        let original = selection(&app);
         touch(&mut app, window, TouchPhase::Started, button);
+        assert_eq!(selection(&app), original, "{slot:?} on press");
+        assert!(!pressed(&app, slot));
+        app.update();
+        assert_eq!(selection(&app), original, "{slot:?} while held");
+        touch(&mut app, window, TouchPhase::Canceled, button);
+        assert_eq!(selection(&app), original, "{slot:?} on cancellation");
+
+        touch(&mut app, window, TouchPhase::Started, button);
+        app.update();
+        touch(&mut app, window, TouchPhase::Ended, button);
         assert!(pressed(&app, slot), "{slot:?}");
+        assert_eq!(selection(&app), (Some(index), Some(index)));
+        app.update();
+        assert!(!pressed(&app, slot));
+
+        touch(&mut app, window, TouchPhase::Started, button);
         let away = Vec2::new(400., 300.);
         // The first step passes the drag threshold and the second continues the drag.
         for position in [button - Vec2::new(60., 0.), away] {
             touch(&mut app, window, TouchPhase::Moved, position);
+            assert!(!pressed(&app, slot));
             assert_eq!(look(&app) != [0.; 2], turns, "{slot:?}");
         }
         touch(&mut app, window, TouchPhase::Ended, away);
+        assert!(!pressed(&app, slot));
         assert_eq!(look(&app), [0.; 2], "{slot:?}");
     }
+
+    // A short tap still lands when the next press reuses its finger id in the same frame.
+    let button = Vec2::new(640., 360.);
+    for phase in [TouchPhase::Started, TouchPhase::Ended, TouchPhase::Started] {
+        app.world_mut().write_message(TouchInput {
+            window,
+            id: 1,
+            phase,
+            position: button,
+            force: None,
+        });
+    }
+    app.update();
+    assert_eq!(selection(&app), (Some(6), Some(6)));
+    touch(&mut app, window, TouchPhase::Canceled, button);
+    assert!(!pressed(&app, Action::Hotbar7));
 
     for (phase, position) in [
         (TouchPhase::Started, Vec2::new(5., 5.)),

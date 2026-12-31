@@ -30,6 +30,9 @@ use world_gestures::{WorldTarget, WorldTouches};
 /// Provisional until measured against the native touch look curve.
 const LOOK_GAIN: [f32; 2] = [4.0, 2.0];
 
+/// A completed HUD tap can share its finger id with a fresh press in the same frame.
+const HUD_TAP_CONTACT_BIT: u64 = 1 << 60;
+
 /// One frame of touch events applied to the captured fingers.
 #[derive(Debug, Default, PartialEq)]
 struct TouchFrame {
@@ -97,6 +100,14 @@ fn apply_touch_events(
                 }) {
                     return Err(hit_id);
                 }
+                // The HUD owns the tap. Only the drag reaches gameplay while held.
+                if let Some(mut hit) =
+                    region.filter(|hit| matches!(hit.hit_id, touch::HOTBAR_1..=touch::HOTBAR_NEXT))
+                {
+                    hit.hit_id = touch::BUTTON_LOOK;
+                    state.begin(id, position, 0, Some(hit));
+                    continue;
+                }
                 if state.begin(id, position, 0, region)
                     && let Some(region) = region
                     && !bypasses_router(region.hit_id)
@@ -126,7 +137,7 @@ fn apply_touch_events(
                         }
                         continue;
                     }
-                    if sample.hit_id == Some(touch::HUD_AREA) {
+                    if matches!(sample.hit_id, Some(touch::HUD_AREA | touch::BUTTON_LOOK)) {
                         continue;
                     }
                     // A reused id may lift twice in one frame; a frame carries each id once.
@@ -310,25 +321,40 @@ pub(crate) fn drive_gameplay_touch_targets(
         .time
         .as_ref()
         .map_or(Duration::ZERO, |time| time.elapsed());
+    let frame = apply_touch_events(&mut state, events.iter().copied(), |position| {
+        // Hiding takes effect before the next paint retires the controls' regions.
+        presentation
+            .gameplay_touch_region(position, size)
+            .filter(|region| !presentation.touch_control_hidden(region.hit_id))
+    });
     client_shell::ui_resources::update(&mut presentation, |presentation| {
         if mod_buttons_covered {
             return presentation.cancel_hud_touch();
         }
-        events.iter().fold(false, |changed, &(id, phase, at)| {
-            presentation.touch_hud(id, hud_phase(phase), at, size, now.as_secs_f64()) | changed
-        })
+        let mut changed = false;
+        for (id, phase, position) in events {
+            let (redraw, hotbar) =
+                presentation.touch_hud(id, hud_phase(phase), position, size, now.as_secs_f64());
+            changed |= redraw;
+            if let Some(hit_id) = hotbar.filter(|id| frame.is_ok() && !targets.pressed(*id)) {
+                targets.press(hit_id);
+                targets.pulse(TouchContact {
+                    contact_id: HUD_TAP_CONTACT_BIT | u64::from(hit_id),
+                    activity_sequence: 0,
+                    position,
+                    delta: [0.; 2],
+                    hit_id: Some(hit_id),
+                });
+            }
+        }
+        changed
     });
     let TouchFrame {
         mut lifted,
         pressed,
         mod_taps,
         cancelled,
-    } = match apply_touch_events(&mut state, events, |position| {
-        // Hiding takes effect before the next paint retires the controls' regions.
-        presentation
-            .gameplay_touch_region(position, size)
-            .filter(|region| !presentation.touch_control_hidden(region.hit_id))
-    }) {
+    } = match frame {
         Ok(frame) => frame,
         Err(hit_id) => {
             match hit_id {
@@ -601,39 +627,6 @@ mod tests {
             })
             .unwrap();
         assert!(router.finalize().unwrap().movement[1] > 0.0);
-    }
-
-    /// A Use tap that starts and lifts within one frame still reports its press, which opens a
-    /// held book.
-    #[test]
-    fn a_tap_within_one_frame_reports_its_press() {
-        let mut state = TouchControlState::default();
-        let use_button = |_| {
-            Some(TouchControlRegion {
-                hit_id: touch::USE,
-                bounds: TouchBounds {
-                    min: [0.0; 2],
-                    max: [1.0; 2],
-                },
-                can_look: true,
-            })
-        };
-        let frame = apply_touch_events(
-            &mut state,
-            [
-                (4, TouchPhase::Started, [0.5; 2]),
-                (4, TouchPhase::Ended, [0.5; 2]),
-            ],
-            use_button,
-        )
-        .unwrap();
-        assert_eq!(frame.pressed, [touch::USE]);
-        assert_eq!(frame.lifted.len(), 1);
-        let mut targets = SemanticTouchTargets::default();
-        targets.press(touch::USE);
-        assert!(targets.pressed(touch::USE) && !targets.pressed(touch::ATTACK));
-        targets.release_all();
-        assert!(!targets.pressed(touch::USE));
     }
 
     /// Screen-opening touches stop processing before a later contact can drive gameplay.

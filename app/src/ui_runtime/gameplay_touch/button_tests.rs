@@ -15,6 +15,29 @@ fn button(hit_id: u16) -> Option<TouchControlRegion> {
     })
 }
 
+/// A Use tap that starts and lifts within one frame still reports its press, which opens a
+/// held book.
+#[test]
+fn a_tap_within_one_frame_reports_its_press() {
+    let mut state = TouchControlState::default();
+    let frame = apply_touch_events(
+        &mut state,
+        [
+            (4, TouchPhase::Started, [0.5; 2]),
+            (4, TouchPhase::Ended, [0.5; 2]),
+        ],
+        |_| button(touch::USE),
+    )
+    .unwrap();
+    assert_eq!(frame.pressed, [touch::USE]);
+    assert_eq!(frame.lifted.len(), 1);
+    let mut targets = SemanticTouchTargets::default();
+    targets.press(touch::USE);
+    assert!(targets.pressed(touch::USE) && !targets.pressed(touch::ATTACK));
+    targets.release_all();
+    assert!(!targets.pressed(touch::USE));
+}
+
 /// One finger tapping Attack and then Use within a frame clicks both, though the platform
 /// gives both touches the same id.
 #[test]

@@ -235,7 +235,8 @@ impl UiPresentationRuntime {
     }
 
     /// Passes one finger's step at a normalized `position` to the HUD's own controls, which show
-    /// the press, flip toggles and play their sounds. Whether the HUD now draws differently.
+    /// the press, flip toggles and play their sounds. Returns whether the HUD needs repainting
+    /// and the hotbar control whose touch interaction completed.
     pub fn touch_hud(
         &mut self,
         finger: u64,
@@ -243,24 +244,24 @@ impl UiPresentationRuntime {
         position: [f32; 2],
         window: [f32; 2],
         now: f64,
-    ) -> bool {
+    ) -> (bool, Option<u16>) {
         let state = &self.screens.touch;
         let Some(frame) = &state.hud else {
-            return self.cancel_hud_touch();
+            return (self.cancel_hud_touch(), None);
         };
         // The layout editor and the open dropdown take every new press.
         if phase == HudTouchPhase::Down && (state.editor.is_some() || state.utilities_open) {
-            return false;
+            return (false, None);
         }
         let Ok(point) = UiPoint::new(position[0] * window[0], position[1] * window[1]) else {
-            return false;
+            return (false, None);
         };
         if phase == HudTouchPhase::Down
             && state
                 .overlay_region(point, position, window)
                 .is_some_and(|control| state.on_screen_button(&control, position))
         {
-            return false;
+            return (false, None);
         }
         let contact = HudContact {
             finger,
@@ -279,7 +280,21 @@ impl UiPresentationRuntime {
                 crate::sound_requests::ui_sound(name, *volume, *pitch);
             }
         }
-        touched.changed
+        let hotbar = touched.events.iter().find_map(|event| {
+            let ScreenEvent::Button(button) = event else {
+                return None;
+            };
+            if !button.interacted {
+                return None;
+            }
+            let hit =
+                frame.hits.iter().rev().find(|hit| {
+                    hit.key == button.key && hit.pressed.as_ref() == Some(&button.id)
+                })?;
+            let action = HudAction::of(hit)?;
+            (action != HudAction::OpenInventory).then(|| hud_action_id(action))
+        });
+        (touched.changed, hotbar)
     }
 
     /// Lets go of a held HUD press without completing it, as when gameplay loses its touches.

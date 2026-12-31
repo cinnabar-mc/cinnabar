@@ -540,11 +540,11 @@ closes_when = "Every pack cursor matches retail."
 
 [[gap]]
 id = "ui-hud-pack-touches"
-kind = "defect"
+kind = "unverified"
 gate = "P5.2-HUD"
-paths = ["crates/ui-screens/src/hud/touch.rs", "app/src/ui_runtime/gameplay_touch.rs"]
-summary = "HUD buttons select a slot on press, a confirmed difference from Bedrock 26.30, which selects it on release; without retail comparison, they also pan the camera when dragged unless marked `prevent_touch_input`, start no pack animations and take no mouse presses."
-closes_when = "HUD buttons select on release, and touches and clicks on a pack's HUD match retail."
+paths = ["crates/ui-screens/src/hud/touch.rs", "crates/client-ui/src/ui_runtime/presentation/forms/touch_controls.rs", "app/src/ui_runtime/gameplay_touch.rs"]
+summary = "HUD buttons select on release, pan the camera on drag unless marked `prevent_touch_input`, start no pack animations and take no mouse presses, with these behaviors and equipment packet timing still unverified against retail."
+closes_when = "HUD touches, equipment packet timing, animations and clicks match retail."
 
 [[gap]]
 id = "ui-toast-audio"

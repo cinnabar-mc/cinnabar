@@ -87,24 +87,38 @@ fn overlay_center(presentation: &UiPresentationRuntime, id: u16) -> [f32; 2] {
     })
 }
 
-/// Only a button without `prevent_touch_input` turns the camera when dragged.
+/// Slot and cycle buttons act on release. Only a button without `prevent_touch_input` can pan.
 #[test]
 fn pack_buttons_reach_the_hotbar_controls() {
-    let presentation = presentation(&serde_json::json!([
+    let mut presentation = presentation(&serde_json::json!([
         {"seven@hud.pack_button":{"$select":"button.slot_7", "offset":[-60,0]}},
         {"next@hud.pack_button":{"$select":"button.hotbar_inventory_right"}},
         {"eight@hud.pack_button":{"$select":"button.slot_8", "offset":[60,0],
-            "prevent_touch_input":false}}
+            "prevent_touch_input":false}},
+        {"cells":{"type":"collection_panel", "size":[20,20], "offset":[0,60],
+            "collection_name":"hotbar_items", "controls":[
+                {"slot@hud.pack_button":{"$select":"button.hotbar_select", "collection_index":4,
+                    "bindings":[{"binding_type":"collection_details",
+                        "binding_collection_name":"hotbar_items"}]}}
+            ]}}
     ]));
     for (name, id, can_look) in [
         ("seven", touch::HOTBAR_7, false),
         ("next", touch::HOTBAR_NEXT, false),
         ("eight", touch::HOTBAR_8, true),
+        ("slot", touch::HOTBAR_5, false),
     ] {
-        let region = presentation
-            .gameplay_touch_region(hud_center(&presentation, name, WINDOW), WINDOW)
-            .unwrap();
+        let at = hud_center(&presentation, name, WINDOW);
+        let region = presentation.gameplay_touch_region(at, WINDOW).unwrap();
         assert_eq!((region.hit_id, region.can_look), (id, can_look), "{name}");
+        assert_eq!(
+            presentation.touch_hud(1, HudTouchPhase::Down, at, WINDOW, 0.),
+            (true, None)
+        );
+        assert_eq!(
+            presentation.touch_hud(1, HudTouchPhase::Up, at, WINDOW, 0.),
+            (true, Some(id))
+        );
     }
 }
 
@@ -119,17 +133,26 @@ fn on_screen_buttons_win_over_the_hud_controls_under_them() {
             "to_button_id":"button.menu_select", "mapping_type":"pressed"}]}});
     for cover in [button, toggle] {
         let mut presentation = presentation(&serde_json::json!([cover]));
-        for id in [touch::JUMP, touch::SNEAK] {
+        for id in [touch::JUMP, touch::SNEAK, touch::ATTACK] {
+            if id == touch::ATTACK {
+                presentation.set_touch_control_mode(TouchControlMode::Crosshair);
+                build(&mut presentation, WINDOW);
+            }
             let at = overlay_center(&presentation, id);
             let region = presentation.gameplay_touch_region(at, WINDOW).unwrap();
             assert_eq!(region.hit_id, id, "{cover}");
             for phase in [HudTouchPhase::Down, HudTouchPhase::Up] {
-                assert!(!presentation.touch_hud(1, phase, at, WINDOW, 0.), "{cover}");
+                assert_eq!(
+                    presentation.touch_hud(1, phase, at, WINDOW, 0.),
+                    (false, None),
+                    "{cover}"
+                );
             }
         }
         let open = [0.5, 0.4];
-        assert!(
+        assert_eq!(
             presentation.touch_hud(1, HudTouchPhase::Down, open, WINDOW, 0.),
+            (true, None),
             "{cover}"
         );
     }
@@ -157,7 +180,10 @@ fn the_dpad_keeps_only_its_arrows_from_the_hud() {
 
     let pad = region(&presentation, down);
     assert_eq!(pad.hit_id, touch::DPAD);
-    assert!(!presentation.touch_hud(1, HudTouchPhase::Down, down, TABLET, 0.));
+    assert_eq!(
+        presentation.touch_hud(1, HudTouchPhase::Down, down, TABLET, 0.),
+        (false, None)
+    );
     let mut fingers = semantic_input::TouchControlState::default();
     assert!(fingers.begin(1, down, 1, Some(pad)));
     assert_eq!(fingers.sample()[0].delta, [0., -1.]);
@@ -167,7 +193,10 @@ fn the_dpad_keeps_only_its_arrows_from_the_hud() {
         assert!((0..2).all(|axis| min[axis] < slot[axis] && slot[axis] < max[axis]));
     }
     assert_eq!(region(&presentation, one).hit_id, touch::HOTBAR_1);
-    assert!(presentation.touch_hud(2, HudTouchPhase::Down, one, TABLET, 0.));
+    assert_eq!(
+        presentation.touch_hud(2, HudTouchPhase::Down, one, TABLET, 0.),
+        (true, None)
+    );
 
     // An empty corner with no HUD control under it stays part of the pad.
     let bottom_left = [
@@ -208,12 +237,21 @@ fn a_pack_button_draws_its_pressed_control_under_a_finger() {
     let mut presentation = button_presentation();
     let at = hud_center(&presentation, "seven", WINDOW);
     assert_eq!(pressed(&presentation), 0);
-    assert!(presentation.touch_hud(1, HudTouchPhase::Down, at, WINDOW, 0.));
+    assert_eq!(
+        presentation.touch_hud(1, HudTouchPhase::Down, at, WINDOW, 0.),
+        (true, None)
+    );
     // A finger resting on the button leaves the HUD's frame repeating.
-    assert!(!presentation.touch_hud(1, HudTouchPhase::Move, at, WINDOW, 0.));
+    assert_eq!(
+        presentation.touch_hud(1, HudTouchPhase::Move, at, WINDOW, 0.),
+        (false, None)
+    );
     build(&mut presentation, WINDOW);
     assert_eq!(pressed(&presentation), 1);
-    assert!(presentation.touch_hud(1, HudTouchPhase::Up, at, WINDOW, 0.));
+    assert_eq!(
+        presentation.touch_hud(1, HudTouchPhase::Up, at, WINDOW, 0.),
+        (true, Some(touch::HOTBAR_7))
+    );
     build(&mut presentation, WINDOW);
     assert_eq!(pressed(&presentation), 0);
 
@@ -229,5 +267,8 @@ fn the_open_dropdown_keeps_presses_off_the_hud() {
     let mut presentation = button_presentation();
     let at = hud_center(&presentation, "seven", WINDOW);
     presentation.toggle_touch_utilities();
-    assert!(!presentation.touch_hud(1, HudTouchPhase::Down, at, WINDOW, 0.));
+    assert_eq!(
+        presentation.touch_hud(1, HudTouchPhase::Down, at, WINDOW, 0.),
+        (false, None)
+    );
 }
