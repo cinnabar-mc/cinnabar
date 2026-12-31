@@ -524,7 +524,6 @@ pub fn resolve_and_send(
     }
     let (saved_runtime, saved_swings) = (runtime.clone(), swings.clone());
     let outcome = runtime.resolve(crosshair, press, swings);
-    let actor_attack = outcome.packets.iter().any(protocol::is_actor_attack);
     let admitted = match crosshair {
         Crosshair::Actor(hit)
             if outcome
@@ -538,7 +537,9 @@ pub fn resolve_and_send(
     };
     match send(outcome.packets) {
         Ok(()) => {
-            if actor_attack && let Some(delay) = &mut runtime.action_delay {
+            if admitted.is_some()
+                && let Some(delay) = &mut runtime.action_delay
+            {
                 delay.blocks_placement = false;
             }
             if let Some(hit) = admitted

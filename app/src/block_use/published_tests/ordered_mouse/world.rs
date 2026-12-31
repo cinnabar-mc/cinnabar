@@ -92,12 +92,46 @@ fn held_count(world: &World) -> u16 {
 }
 
 /// The target leaves the ray after the hit, exposing a solid face for the next press.
-fn place_after_hit(block: &str, ordered: bool) {
+fn place_after_hit(block: &str, ordered: bool, piercing: bool) {
     let (mut app, mut captured) = app_fixture(16);
+    if piercing {
+        let world = app.world_mut();
+        let identifier = "fixture:piercing";
+        item_use_tests::hold_air_item(world, identifier, 1, [].into());
+        world
+            .resource_mut::<session_world::ClientWorld>()
+            .stream_mut()
+            .unwrap()
+            .set_item_attack_timings(std::sync::Arc::new(
+                [(
+                    identifier.into(),
+                    protocol::ItemAttackTiming {
+                        piercing_weapon: true,
+                        ..Default::default()
+                    },
+                )]
+                .into_iter()
+                .collect(),
+            ));
+    }
     set_hotbar_stack(app.world_mut(), 1, Some(block));
     tap(app.world_mut(), MouseButton::Left);
     frame(&mut app);
-    assert_eq!(actor_order(&mut captured), [(ActorUseAction::Attack, 0)]);
+    if piercing {
+        use protocol::test_support::transactions::ItemUseAction;
+
+        let attacks = captured
+            .drain()
+            .iter()
+            .filter_map(item_use)
+            .map(|tx| (tx.action, tx.slot))
+            .collect::<Vec<_>>();
+        assert_eq!(attacks, [(ItemUseAction::UseAsAttack, 0)]);
+        let melee = app.world().resource::<MeleeRuntime>();
+        assert_eq!(melee.admitted_attack().unwrap().hit.runtime_id, 99);
+    } else {
+        assert_eq!(actor_order(&mut captured), [(ActorUseAction::Attack, 0)]);
+    }
 
     update(app.world_mut(), [4, 2, 6], block_id("minecraft:stone"));
     remove_actor(app.world_mut());
@@ -138,12 +172,18 @@ fn place_after_hit(block: &str, ordered: bool) {
 
 #[test]
 fn placement_after_hit_uses_the_new_slot_on_the_first_mouse_press() {
-    place_after_hit("minecraft:stone", true);
+    place_after_hit("minecraft:stone", true, false);
 }
 
 #[test]
 fn placement_after_hit_keeps_the_unordered_cobweb_press() {
-    place_after_hit("minecraft:web", false);
+    place_after_hit("minecraft:web", false, false);
+}
+
+#[test]
+fn placement_after_piercing_hit_uses_the_first_press_after_switching_slots() {
+    place_after_hit("minecraft:stone", true, true);
+    place_after_hit("minecraft:web", false, true);
 }
 
 #[test]
