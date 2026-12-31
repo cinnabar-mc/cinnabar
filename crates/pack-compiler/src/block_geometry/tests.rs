@@ -1,6 +1,18 @@
 use serde_json::{Value, json};
 
-use super::{Cube, FaceQuad, Geometry, parse_cube};
+use super::{Cube, FaceQuad, Geometry, parse_bones, parse_cube};
+
+#[test]
+fn culling_keeps_the_authored_index_after_a_rejected_cube() {
+    let bones = json!([{"name": "block", "cubes": [
+        {"origin": [0, 0, 0]},
+        {"origin": [-4, 0, -4], "size": [8, 8, 8]}
+    ]}]);
+    let geometry = parse_bones(&bones, [16.0; 2]);
+    assert_eq!(geometry.skipped_cubes, 1);
+    assert_eq!(geometry.cubes.len(), 1);
+    assert_eq!(geometry.cubes[0].index, 1);
+}
 
 const WEST: f32 = 0.0;
 const EAST: f32 = 16.0;
