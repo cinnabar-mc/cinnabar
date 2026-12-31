@@ -330,6 +330,14 @@ summary = "Sword and shears speeds, effective durability and the full mining cal
 closes_when = "Live mining of each tool family matches."
 
 [[gap]]
+id = "gameplay-destroy-catch-up-collision"
+kind = "defect"
+gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
+paths = ["app/src/melee/held_break.rs", "crates/gameplay/src/movement/frame.rs", "crates/gameplay/src/survival_mining.rs"]
+summary = "When a held break finishes after the first tick of a catch-up frame, movement for the break tick can still collide with the block."
+closes_when = "Mining the floor in a two-tick frame produces the same break and movement on each tick as two single-tick frames."
+
+[[gap]]
 id = "gameplay-destroy-effect-expiry"
 kind = "unverified"
 gate = "P5.5-INTERACTION-COMBAT-INVENTORY"

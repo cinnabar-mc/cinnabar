@@ -235,6 +235,9 @@ fn mining_boosts_expire_after_the_destroy_step() {
         for catch_up in [false, true] {
             assert_eq!(break_ticks(0.04, effect, 1, catch_up), [1]);
             assert_eq!(break_ticks(0.08, effect, 1, catch_up), [2]);
+            // This block needs both ticks boosted to finish on the second tick.
+            assert_eq!(break_ticks(0.09, effect, 1, catch_up), [3]);
+            assert_eq!(break_ticks(0.09, effect, 2, catch_up), [2]);
         }
     }
 }
