@@ -23,6 +23,7 @@ mod merge;
 mod pack;
 mod parser;
 mod read_cache;
+mod settings;
 pub mod subpacks;
 #[cfg(all(feature = "handoff", any(test, feature = "test-support")))]
 pub mod test_support;
@@ -43,6 +44,7 @@ pub use manifest::{PackSummary, summarize_manifest};
 pub use merge::{MAX_MERGED_ENTRIES, MAX_WINNING_BYTES, MAX_WINNING_FILES};
 pub use pack::{PackRejection, ValidatedPack, ValidatedPackStack};
 pub use parser::validate_archive_bytes;
+pub use settings::{PackSetting, SettingControl, SettingEdit};
 pub use view::{LayeredPackView, PackLayer};
 
 /// Encoded texture sources use the pack file allowance. Decoders bound pixel storage separately.

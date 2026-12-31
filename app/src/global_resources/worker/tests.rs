@@ -758,6 +758,7 @@ fn an_acknowledgement_preserves_newer_staging_and_queued_list_indices() {
     let mut library = GlobalPackLibrary::open(&root, engine_version()).unwrap();
     let imported = library.import(&path).unwrap().imported.remove(0);
     let acknowledged = vec![resource_pack::ActivePack {
+        settings: Default::default(),
         id: imported.id,
         revision: imported.revision,
         subpack: String::new(),
@@ -1007,4 +1008,55 @@ fn addon_import_explains_where_to_apply_world_packs() {
         snapshot.message
     );
     assert!(library.available().is_empty());
+}
+
+#[test]
+fn pack_settings_without_an_icon_reach_the_applied_stack_in_one_edit_session() {
+    use resource_pack::{SettingControl, SettingEdit};
+    let root = tempfile::tempdir().unwrap();
+    let folder = root.path().join("motion");
+    std::fs::create_dir(&folder).unwrap();
+    std::fs::write(folder.join("manifest.json"), r#"{
+        "format_version":3,
+        "header":{"uuid":"11111111-1111-4111-8111-111111111111","name":"Motion","version":"1.0.0"},
+        "modules":[{"type":"resources","version":"1.0.0","uuid":"22222222-2222-4222-8222-222222222222"}],
+        "settings":[{"type":"slider","name":"speed","text":"Speed","min":1,"max":5,"step":1,"default":2},
+                    {"type":"toggle","name":"sway","text":"Sway","default":false}]
+    }"#).unwrap();
+    let mut library = GlobalPackLibrary::open(root.path(), engine_version()).unwrap();
+    let id = library.import(&folder).unwrap().imported[0].id;
+    library.activate(id).unwrap();
+    library.apply().unwrap();
+    let events = collect_events(
+        root.path().to_owned(),
+        vec![
+            Command::Commit(library.active().to_vec()),
+            Command::Action {
+                action: Action::Edit(0, 0, SettingEdit::Step(1)),
+                revision: 0,
+            },
+            Command::Action {
+                action: Action::Edit(0, 1, SettingEdit::Toggle),
+                revision: 0,
+            },
+            Command::Action {
+                action: Action::Apply,
+                revision: 0,
+            },
+        ],
+    );
+    assert!(events.iter().any(|event| matches!(event, Event::Snapshot(snapshot) if snapshot.can_apply() && snapshot.settings_for(0).len() == 2)));
+    let stack = events
+        .iter()
+        .find_map(|event| match event {
+            Event::Apply(stack, _, ApplyOrigin::User) => Some(stack),
+            _ => None,
+        })
+        .unwrap();
+    let rows = stack.packs()[0].settings();
+    assert!(matches!(
+        rows[0].control,
+        SettingControl::Slider { value: 3.0, .. }
+    ));
+    assert_eq!(rows[1].control, SettingControl::Toggle { value: true });
 }

@@ -54,7 +54,7 @@ pub(super) fn update_slider(
     touch_held: bool,
     native_settings: bool,
 ) {
-    update_shader_slider(
+    update_pack_slider(
         menu,
         presentation,
         pointer,
@@ -150,8 +150,36 @@ pub(super) fn gui_scale_drag(
     Some(action)
 }
 
-/// Captures shader slider steps and keeps their pack-defined choice range during a drag.
-fn update_shader_slider(
+/// Resolves a captured slider on the screen that owns it.
+fn pack_drag(
+    menu: &MenuRuntime,
+    presentation: &UiPresentationRuntime,
+    captured: MenuAction,
+    point: UiPoint,
+) -> Option<MenuAction> {
+    use resource_pack::SettingEdit;
+    match captured {
+        MenuAction::ShaderOptions(Action::Element {
+            screen,
+            index,
+            input: Input::Select(_),
+        }) if menu
+            .shader_options_view()
+            .is_some_and(|view| view.screen == screen) =>
+        {
+            presentation.shader_option_slider_drag_action(screen, index, point)
+        }
+        MenuAction::GlobalResources(launcher::global_resources::Action::Edit(
+            pack,
+            row,
+            SettingEdit::Step(_) | SettingEdit::Slide(_),
+        )) => presentation.pack_slider_drag_action(pack, row, point),
+        _ => None,
+    }
+}
+
+/// Captures shader and resource pack sliders until release, even outside their tracks.
+fn update_pack_slider(
     menu: &mut MenuRuntime,
     presentation: &UiPresentationRuntime,
     pointer: Option<UiPoint>,
@@ -159,75 +187,57 @@ fn update_shader_slider(
     just_pressed: bool,
 ) {
     if menu.screen() != launcher::menu::MenuScreen::Settings || menu.nav.dialog.is_some() {
-        menu.preferences.settings_input.shader_slider_drag = None;
+        menu.preferences.settings_input.pack_slider_drag = None;
         return;
     }
-    if just_pressed {
-        menu.preferences.settings_input.shader_slider_drag = match menu.nav.hovered {
-            Some(MenuAction::ShaderOptions(Action::Element {
-                screen,
-                index,
-                input: Input::Select(step),
-            })) => Some((screen, index, step)),
-            _ => None,
-        };
-    }
-    if let Some((screen, index, previous)) = menu.preferences.settings_input.shader_slider_drag {
-        let action = menu
-            .shader_options_view()
-            .filter(|view| view.screen == screen)
-            .and(pointer)
-            .and_then(|point| presentation.shader_option_slider_drag_action(screen, index, point));
-        if let Some(action) = action {
-            let MenuAction::ShaderOptions(Action::Element {
-                input: Input::Select(step),
-                ..
-            }) = action
-            else {
-                return;
-            };
-            if just_pressed || step != previous {
-                menu.activate_from_input(action);
-            }
-            menu.preferences.settings_input.shader_slider_drag = Some((screen, index, step));
-            menu.nav.hovered = Some(action);
-            menu.nav.pressed = Some(action);
-        } else {
-            menu.preferences.settings_input.shader_slider_drag = None;
+    let captured = if just_pressed {
+        menu.nav.hovered
+    } else {
+        menu.preferences.settings_input.pack_slider_drag
+    };
+    let action = captured
+        .zip(pointer)
+        .and_then(|(previous, point)| pack_drag(menu, presentation, previous, point));
+    if let Some(action) = action {
+        if just_pressed || captured != Some(action) {
+            menu.activate_from_input(action);
         }
+        menu.nav.hovered = Some(action);
+        menu.nav.pressed = Some(action);
     }
+    menu.preferences.settings_input.pack_slider_drag = action;
     if !held {
-        menu.preferences.settings_input.shader_slider_drag = None;
+        menu.preferences.settings_input.pack_slider_drag = None;
     }
 }
 
-/// Keeps a shader slider's captured touch on its own track, including beyond the track edges.
-pub(super) fn shader_touch_drag(
+/// Keeps a pack slider's captured touch on its own track, including beyond the track edges.
+pub(super) fn pack_touch_drag(
     menu: &mut MenuRuntime,
     presentation: &UiPresentationRuntime,
     captured: &mut MenuAction,
     point: UiPoint,
     released: bool,
 ) -> bool {
-    let MenuAction::ShaderOptions(Action::Element {
-        screen,
-        index,
-        input: Input::Select(_),
-    }) = *captured
-    else {
-        return false;
+    let Some(action) = pack_drag(menu, presentation, *captured, point) else {
+        // A screen change cancels the captured slider without turning its release into a tap.
+        return matches!(
+            captured,
+            MenuAction::ShaderOptions(Action::Element {
+                input: Input::Select(_),
+                ..
+            }) | MenuAction::GlobalResources(launcher::global_resources::Action::Edit(
+                _,
+                _,
+                resource_pack::SettingEdit::Slide(_)
+            ))
+        );
     };
-    if menu
-        .shader_options_view()
-        .is_some_and(|view| view.screen == screen)
-        && let Some(action) = presentation.shader_option_slider_drag_action(screen, index, point)
-    {
-        if released || *captured != action {
-            menu.activate_from_input(action);
-        }
-        *captured = action;
-        menu.nav.pressed = Some(action);
+    if released || *captured != action {
+        menu.activate_from_input(action);
     }
+    *captured = action;
+    menu.nav.pressed = Some(action);
     true
 }
 

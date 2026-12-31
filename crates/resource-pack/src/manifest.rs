@@ -137,6 +137,7 @@ pub fn summarize_manifest(bytes: &[u8]) -> Result<PackSummary, AdmissionError> {
 }
 
 pub(crate) struct Manifest {
+    pub(crate) settings: std::sync::Arc<[crate::PackSetting]>,
     pub(crate) subpacks: Vec<Subpack>,
 }
 
@@ -197,6 +198,13 @@ pub(crate) fn read_manifest_with_policy(
         return Err(AdmissionError::InvalidModules);
     }
     Ok(Manifest {
+        settings: root["settings"]
+            .as_array()
+            .filter(|_| layout == Layout::Current)
+            .into_iter()
+            .flatten()
+            .filter_map(crate::PackSetting::parse)
+            .collect(),
         subpacks: declared_subpacks(&root),
     })
 }

@@ -73,6 +73,7 @@ pub struct ValidatedPack {
     /// Normalized version for comparisons, separate from the advertised text.
     pub(crate) cache_version: Box<str>,
     pub(crate) sub_pack_name: Box<str>,
+    pub(crate) settings: Arc<[crate::PackSetting]>,
     pub(crate) archive_bytes: usize,
     pub(crate) declared_bytes: u64,
     pub(crate) zip: PackZip,
@@ -100,6 +101,16 @@ impl std::fmt::Debug for ValidatedPack {
 }
 
 impl ValidatedPack {
+    /// The ordered controls with the values this layer contributes.
+    pub fn settings(&self) -> &Arc<[crate::PackSetting]> {
+        &self.settings
+    }
+
+    /// Reads this pack's icon without consulting overlays.
+    pub fn pack_icon(&self) -> Result<Option<Box<[u8]>>, AdmissionError> {
+        self.read_file_with_limit("pack_icon.png", crate::MAX_PACK_ICON_BYTES as u64)
+    }
+
     #[must_use]
     pub const fn pack_id(&self) -> Uuid {
         self.pack_id
@@ -163,6 +174,11 @@ impl ValidatedPack {
             && self.same_index(other)
     }
 
+    /// Settings can change while the archive and each file read stay identical.
+    fn same_layer(&self, other: &Self) -> bool {
+        self.settings == other.settings && self.same_index(other)
+    }
+
     /// Compares pack identity, logical index and file keys without reading archive bytes.
     /// Together with the archive digest, this preserves reads, inflation and decryption.
     fn same_index(&self, other: &Self) -> bool {
@@ -219,7 +235,10 @@ impl ValidatedPack {
         let archive = self.archive_bytes().as_ref().clone();
         validate_archive_parts(self.pack_id, version, sub_pack_name, archive, None, None)
             .ok()
-            .map(|(pack, _)| pack)
+            .map(|(mut pack, _)| {
+                pack.settings = self.settings.clone();
+                pack
+            })
     }
 
     pub(crate) fn entry(&self, path: &str) -> Option<&EntryIndex> {
@@ -503,7 +522,7 @@ impl ValidatedPackStack {
         Self {
             packs: layers
                 .map(|(held, own)| {
-                    let same = held.same_index(own)
+                    let same = held.same_layer(own)
                         && held.content_hash.get(&held.archive_bytes())
                             == own.content_hash.get(&own.archive_bytes());
                     if same { held } else { own }.clone()
@@ -557,7 +576,7 @@ impl ValidatedPackStack {
                 .packs
                 .iter()
                 .zip(other.packs.iter())
-                .all(|(ours, theirs)| ours.same_index(theirs))
+                .all(|(ours, theirs)| ours.same_layer(theirs))
             && self.fingerprint() == other.fingerprint()
     }
 

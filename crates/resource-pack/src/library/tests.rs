@@ -8,6 +8,8 @@ use zip::{ZipWriter, write::SimpleFileOptions};
 
 static NEXT: AtomicUsize = AtomicUsize::new(0);
 
+mod settings;
+
 #[test]
 fn numeric_array_versions_survive_import_and_restart() {
     for version in [[65535, 0, 0], [0, 65535, 0], [0, 0, 65535]] {
@@ -37,7 +39,9 @@ fn numeric_array_versions_survive_import_and_restart() {
         );
         assert_eq!(
             restarted
-                .pack_icon(&restarted.available()[0])
+                .pack_preview(&restarted.available()[0])
+                .unwrap()
+                .pack_icon()
                 .unwrap()
                 .unwrap()
                 .as_ref(),
@@ -906,7 +910,9 @@ fn pack_icons_are_read_from_their_own_archive_without_activation() {
     assert!(library.active().is_empty());
     assert_eq!(
         library
-            .pack_icon(&library.available()[0])
+            .pack_preview(&library.available()[0])
+            .unwrap()
+            .pack_icon()
             .unwrap()
             .unwrap()
             .as_ref(),
@@ -914,7 +920,9 @@ fn pack_icons_are_read_from_their_own_archive_without_activation() {
     );
     assert_eq!(
         library
-            .pack_icon(&library.available()[1])
+            .pack_preview(&library.available()[1])
+            .unwrap()
+            .pack_icon()
             .unwrap()
             .unwrap()
             .as_ref(),

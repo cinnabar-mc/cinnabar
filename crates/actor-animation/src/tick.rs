@@ -95,6 +95,7 @@ pub struct ActorTickContext {
     pub camera_position: [f32; 3],
     /// The level's day time in ticks, or `None` before the server states one.
     pub world_time: Option<i64>,
+    pub pack_settings: Option<Arc<PackSettings>>,
     /// Weak so idle actors cannot pin historical chunks.
     pub block_tags: Option<std::sync::Weak<dyn ActorBlockTags>>,
     /// Worn stacks in helmet, chestplate, leggings, boots, body order.

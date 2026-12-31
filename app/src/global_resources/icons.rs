@@ -8,12 +8,11 @@ use std::{
     path::Path,
 };
 
-/// Refreshes bounded, validated icons independently of the active pack stack.
+/// Reads controls and optional icons together so existing installs see their manifest settings.
 pub(super) fn refresh(library: &GlobalPackLibrary, snapshot: &mut Snapshot, root: &Path) {
     snapshot.icons.clear();
-    if std::fs::create_dir_all(root).is_err() {
-        return;
-    }
+    snapshot.definitions.clear();
+    let icons = std::fs::create_dir_all(root).is_ok();
     let packs = library.available().iter().chain(
         library
             .active()
@@ -21,7 +20,19 @@ pub(super) fn refresh(library: &GlobalPackLibrary, snapshot: &mut Snapshot, root
             .filter_map(|active| library.metadata(active)),
     );
     for pack in packs {
-        let Some(bytes) = library.pack_icon(pack).ok().flatten() else {
+        let Ok(preview) = library.pack_preview(pack) else {
+            continue;
+        };
+        if !preview.settings().is_empty() {
+            snapshot.definitions.insert(
+                (pack.id.to_string(), pack.revision),
+                preview.settings().clone(),
+            );
+        }
+        if !icons {
+            continue;
+        }
+        let Ok(Some(bytes)) = preview.pack_icon() else {
             continue;
         };
         let Some(png) = thumbnail(&bytes) else {

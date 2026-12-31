@@ -14,6 +14,7 @@ pub enum Action {
     Settings(usize),
     CloseSettings,
     Subpack(usize),
+    Edit(usize, usize, resource_pack::SettingEdit),
     ToggleAvailable,
     ToggleActive,
     Import,
@@ -26,6 +27,9 @@ pub struct Snapshot {
     /// Generation of the indexed pack lists, independent of presentation updates.
     pub revision: u64,
     pub memory_tier: u32,
+    /// Controls from each installed archive, keyed by pack identity and revision like icons.
+    pub definitions:
+        std::collections::BTreeMap<(String, u64), std::sync::Arc<[resource_pack::PackSetting]>>,
     pub icons: std::collections::BTreeMap<(String, u64), String>,
     pub available: Vec<InstalledPack>,
     pub active: Vec<InstalledPack>,
@@ -42,6 +46,14 @@ pub struct Snapshot {
 }
 
 impl Snapshot {
+    /// Looks up the definitions for the revision shown at this active position.
+    pub fn settings_for(&self, index: usize) -> &[resource_pack::PackSetting] {
+        self.active
+            .get(index)
+            .and_then(|pack| self.definitions.get(&(pack.id.to_string(), pack.revision)))
+            .map_or(&[], |rows| rows.as_ref())
+    }
+
     /// Whether the Apply changes action is enabled for the staged selection.
     pub fn can_apply(&self) -> bool {
         !self.busy && self.has_pending_changes()
@@ -60,6 +72,7 @@ impl Default for Snapshot {
         Self {
             revision: 0,
             memory_tier: 0,
+            definitions: Default::default(),
             icons: Default::default(),
             available: Vec::new(),
             active: Vec::new(),

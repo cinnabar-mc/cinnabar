@@ -96,6 +96,7 @@ fn pack() -> resource_pack::InstalledPack {
 
 fn selection(pack: &resource_pack::InstalledPack) -> resource_pack::ActivePack {
     resource_pack::ActivePack {
+        settings: Default::default(),
         id: pack.id,
         revision: pack.revision,
         subpack: "low".into(),
@@ -563,4 +564,55 @@ fn custom_pack_hotbar_toggle_renders_and_flips_persisted_option() {
             .any(|(action, _)| *action == MenuAction::SettingsOption(id.index() as u16, 1)),
         "expected toggle action to enable when disabled"
     );
+}
+
+#[test]
+fn pack_settings_show_resolved_values_in_order_with_no_action_for_labels() {
+    use resource_pack::PackSetting;
+    let pack = pack();
+    let mut selected = selection(&pack);
+    selected.settings.insert("speed".into(), 3.5.into());
+    let definitions = [
+        ("MOVEMENT", "", SettingControl::Label),
+        (
+            "Speed",
+            "speed",
+            SettingControl::Slider {
+                min: 1.0,
+                max: 5.0,
+                step: 0.5,
+                value: 2.0,
+            },
+        ),
+        ("Sway", "sway", SettingControl::Toggle { value: true }),
+    ]
+    .map(|(text, name, control)| PackSetting {
+        text: text.into(),
+        name: name.into(),
+        control,
+    });
+    let (hits, nodes) = render(
+        &view(Snapshot {
+            active: vec![pack.clone()],
+            selection: vec![selected],
+            definitions: [((pack.id.to_string(), pack.revision), Arc::from(definitions))].into(),
+            details_expanded: Some((true, 0)),
+            ..Snapshot::default()
+        }),
+        800.0,
+    );
+    let text = labels(&nodes).join(" ");
+    assert!(
+        text.find("MOVEMENT").unwrap() < text.find("Speed  3.5").unwrap(),
+        "{text}"
+    );
+    assert!(text.find("Speed  3.5").unwrap() < text.find("Sway").unwrap());
+    let edits = hits
+        .iter()
+        .filter_map(|(action, _)| match action {
+            MenuAction::GlobalResources(Action::Edit(0, row, _)) => Some(*row),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(edits, [1, 2]);
 }

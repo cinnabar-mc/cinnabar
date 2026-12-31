@@ -737,6 +737,7 @@ struct ActorView {
     camera_position: [f32; 3],
     /// The level's day time in ticks, sampled into each animation tick.
     world_time: Option<i64>,
+    pack_settings: Option<std::sync::Arc<actor_animation::PackSettings>>,
     /// Rigs outside this view hold their pose instead of animating.
     animation_view: Option<actor_animation::ActorAnimationView>,
     combat_visuals: render_api::CombatVisuals, // The player's selected attack rules.

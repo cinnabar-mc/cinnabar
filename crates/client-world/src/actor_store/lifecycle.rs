@@ -186,6 +186,7 @@ impl ActorStore {
                 camera_rotation: [0.0; 2],
                 camera_position: [0.0; 3],
                 world_time: None,
+                pack_settings: None,
                 animation_view: None,
                 combat_visuals: render_api::DEFAULT_COMBAT_VISUALS,
             },

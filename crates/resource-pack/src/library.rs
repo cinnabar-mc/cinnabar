@@ -1,10 +1,11 @@
 //! Installed global packs and an editable, highest-priority-first selection.
 
 use crate::{
-    AdmissionError, MAX_PACKS, PreparedImport, ValidatedPackStack, manifest::Version,
-    parser::validate_loose_files, subpacks as tiers,
+    AdmissionError, MAX_PACKS, PackSetting, PreparedImport, SettingControl, SettingEdit,
+    ValidatedPackStack, manifest::Version, parser::validate_loose_files, subpacks as tiers,
 };
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::{
     fs,
     io::Read,
@@ -63,6 +64,8 @@ impl InstalledPack {
 /// A selected pack; list index zero has the highest priority.
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 pub struct ActivePack {
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub settings: std::collections::BTreeMap<String, serde_json::Value>,
     pub id: Uuid,
     #[serde(default)]
     pub subpack: String,
@@ -305,14 +308,20 @@ impl GlobalPackLibrary {
         }
     }
 
-    /// Reads one installed pack's own icon without activating it or consulting overlays.
-    pub fn pack_icon(&self, metadata: &InstalledPack) -> Result<Option<Box<[u8]>>, LibraryError> {
+    /// Reads an installed pack's controls and icon without activating its overlays.
+    pub fn pack_preview(
+        &self,
+        metadata: &InstalledPack,
+    ) -> Result<crate::ValidatedPack, LibraryError> {
         let bytes = read_bounded(
             &self.root.join(metadata.filename()),
             PreparedImport::MAX_SOURCE_BYTES,
         )?;
-        let pack = validate_loose_files(metadata.id, Version(metadata.version), bytes)?;
-        Ok(pack.read_file_with_limit("pack_icon.png", crate::MAX_PACK_ICON_BYTES as u64)?)
+        Ok(validate_loose_files(
+            metadata.id,
+            Version(metadata.version),
+            bytes,
+        )?)
     }
 
     /// Adds a pack at the top of the staged stack, without duplicating it.
@@ -338,6 +347,7 @@ impl GlobalPackLibrary {
         self.active.insert(
             0,
             ActivePack {
+                settings: Default::default(),
                 id,
                 subpack: tiers::select(&pack.subpacks, self.memory_tier).to_owned(),
                 revision: pack.revision,
@@ -361,6 +371,37 @@ impl GlobalPackLibrary {
         let pack = self.active.remove(old);
         self.active.insert(index.min(self.active.len()), pack);
         Ok(())
+    }
+
+    /// Stages an edit alongside the pack's variant until the stack is applied.
+    pub fn edit_setting(&mut self, index: usize, setting: &PackSetting, edit: SettingEdit) {
+        let Some(active) = self.active.get_mut(index) else {
+            return;
+        };
+        let next = match (setting.resolved(active), edit) {
+            (SettingControl::Toggle { value }, SettingEdit::Toggle) => Value::Bool(!value),
+            (
+                SettingControl::Slider {
+                    min,
+                    max,
+                    step,
+                    value,
+                },
+                edit,
+            ) => {
+                let next = match edit {
+                    SettingEdit::Slide(stop) => min + step * stop as f32,
+                    SettingEdit::Toggle | SettingEdit::Step(0) => return,
+                    SettingEdit::Step(direction) => value + step * direction.signum() as f32,
+                };
+                Value::from(next.clamp(min, max))
+            }
+            _ => return,
+        };
+        active.settings.insert(setting.name.clone(), next);
+        if setting.resolved(active) == setting.control {
+            active.settings.remove(&setting.name);
+        }
     }
 
     /// Selects a declared subpack; an empty folder selects the root resources.
@@ -452,7 +493,7 @@ impl GlobalPackLibrary {
                     Err(error) => return Err(error),
                 }
             };
-            let (pack, _) = crate::parser::validate_archive_parts_cached(
+            let (mut pack, _) = crate::parser::validate_archive_parts_cached(
                 active.id,
                 &active.subpack,
                 bytes,
@@ -461,6 +502,11 @@ impl GlobalPackLibrary {
                 caches.after(entries, declared),
                 crate::manifest::IdentityPolicy::Manifest(Version(metadata.version)),
             )?;
+            if !active.settings.is_empty() {
+                for setting in Arc::make_mut(&mut pack.settings) {
+                    setting.control = setting.resolved(active);
+                }
+            }
             entries += pack.entry_count();
             declared += pack.declared_bytes;
             packs.push(pack);

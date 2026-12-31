@@ -309,7 +309,7 @@ fn slider_drag(
         *captured = action;
         true
     } else {
-        settings_pointer::shader_touch_drag(menu, presentation, captured, point, released)
+        settings_pointer::pack_touch_drag(menu, presentation, captured, point, released)
     }
 }
 
@@ -326,6 +326,11 @@ fn is_captured_slider(
     };
     match action {
         MenuAction::SettingsScale(_) => gui_scale_track.is_some(),
+        MenuAction::GlobalResources(launcher::global_resources::Action::Edit(pack, row, _)) => {
+            presentation
+                .pack_slider_drag_action(pack, row, point)
+                .is_some()
+        }
         MenuAction::ShaderOptions(Action::Element {
             screen,
             index,

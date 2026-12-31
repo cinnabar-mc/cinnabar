@@ -199,7 +199,7 @@ id = "actors-idle-queries"
 kind = "defect"
 gate = "P4.3-RIGS"
 paths = ["crates/assets/src/entity/query_manifest.rs", "crates/actor-animation/src/query.rs"]
-summary = "Entity queries the manifest marks Unimplemented answer 0, including graphics mode, pack settings and bone orientation."
+summary = "Entity queries the manifest marks Unimplemented answer 0, including graphics mode, pack dropdown selection and bone orientation."
 closes_when = "No query a pack may read is marked Unimplemented."
 
 [[gap]]
@@ -207,7 +207,7 @@ id = "actors-query-comparison"
 kind = "unverified"
 gate = "P4.3-RIGS"
 paths = ["crates/assets/src/entity/query_manifest.rs"]
-summary = "The flag, slot, clock, health, owner and item-use queries have no retail comparison."
+summary = "The flag, slot, clock, health, owner, pack setting and item-use queries lack a side-by-side retail comparison."
 closes_when = "Each answers as retail."
 
 [[gap]]

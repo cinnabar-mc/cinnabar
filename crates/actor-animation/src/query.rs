@@ -564,6 +564,20 @@ fn number(
         Q::All => truth(level::first_equals(arguments, true)),
         Q::Any => truth(level::first_equals(arguments, false)),
         Q::InRange => truth(level::in_range(arguments)),
+        Q::GetPackSetting | Q::IsPackSettingEnabled => {
+            let [MolangValue::String(key)] = arguments else {
+                return 0.0;
+            };
+            let value = context
+                .pack_settings
+                .as_ref()
+                .and_then(|settings| settings.get(key.as_ref()));
+            match (name, value) {
+                (Q::GetPackSetting, Some(PackSettingValue::Slider(value))) => *value,
+                (Q::IsPackSettingEnabled, Some(PackSettingValue::Toggle(on))) => truth(*on),
+                _ => 0.0,
+            }
+        }
         Q::Day => level::day(context.world_time),
         Q::TimeOfDay => level::time_of_day(context.world_time),
         Q::MoonPhase => level::moon_phase(context.world_time),
