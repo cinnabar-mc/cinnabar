@@ -424,3 +424,61 @@ fn replacing_a_pack_cancels_its_pending_action_menu() {
     assert_eq!(frame.hits.len(), 2);
     assert_eq!(form.passes, [1, 1]);
 }
+
+/// Cold pack templates share the worker path. First paint takes pre-shaped labels
+/// while keeping focus geometry under the live view.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn cold_pack_forms_prepare_labels_without_publishing_early_hits() {
+    for model in [
+        model(),
+        FormModel::Custom(Default::default()),
+        FormModel::Modal(Default::default()),
+    ] {
+        let (namespace, root) = json_ui::form_template(&model).split_once('.').unwrap();
+        let mut catalog = Catalog::default();
+        catalog.overlay_text("ui/pack_form.json", &json!({
+            "namespace":namespace,
+            (root):{"type":"panel","size":[120,80],"controls":[
+                {"option":{"type":"button","size":[80,20],"controls":[
+                    {"label":{"type":"label","size":[70,15],"text":"Select a kit","localize":false}}
+                ]}}
+            ]}
+        }).to_string());
+        let view = ViewState::default();
+        let mut form = engine(catalog.clone());
+        let prepared = paint(&mut form, 0., |form, frame| {
+            assert!(form.preparing_server_form(&model, &view, frame, || {
+                super::super::layout_task::LayoutResources {
+                    font: fixture_font(),
+                    layouts: TextLayoutCache::new(16, 1 << 20),
+                    translate: Arc::new(|_| None),
+                }
+            }));
+            assert!(frame.nodes.is_empty() && form.cache.is_none());
+            test_time::eventually("pack form first layout", || form.poll_form_layout());
+            assert_eq!(form.passes, [1, 1]);
+            let result = form.render(&model, &view, frame)?;
+            assert_eq!(form.passes, [1, 1]);
+            assert_eq!(frame.layouts.built_layout_count(), 0);
+            Ok(result)
+        });
+        let direct = paint(&mut engine(catalog), 0., |form, frame| {
+            form.render(&model, &view, frame)
+        });
+        assert_same_frame(&prepared, &direct);
+        assert_eq!(prepared.0.hits.len(), 1);
+        let glyphs = |nodes: &[UiNode]| {
+            nodes
+                .iter()
+                .find_map(|node| match node.visual() {
+                    UiVisual::Text { layout, .. } => {
+                        Some((layout.key().clone(), layout.glyphs().to_vec()))
+                    }
+                    _ => None,
+                })
+                .unwrap()
+        };
+        assert_eq!(glyphs(&prepared.1), glyphs(&direct.1));
+    }
+}

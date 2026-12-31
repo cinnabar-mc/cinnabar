@@ -114,6 +114,7 @@ pub enum ImageUpdate {
 /// Borrowed texture sources a paint reads.
 #[derive(Clone, Copy)]
 struct Art<'a> {
+    prepared_labels: Option<&'a TextLayoutCache>,
     assets: &'a RuntimeUiAssets,
     set: &'a TextureSet,
     animator: &'a std::sync::Mutex<json_ui::Animator>,
@@ -202,6 +203,7 @@ impl FormEngine {
 
     fn art(&self) -> Art<'_> {
         Art {
+            prepared_labels: None,
             assets: &self.assets,
             set: &self.textures,
             animator: &self.animator,
@@ -391,6 +393,7 @@ impl FormEngine {
         draw: impl FnOnce(&LayoutEnv, [f64; 2]) -> Option<R>,
     ) -> Result<Option<EngineFrame>, PaintError> {
         let sources = Art {
+            prepared_labels: None,
             assets: &self.assets,
             set: textures,
             animator: &self.animator,
@@ -499,6 +502,7 @@ const EDGE_ROUNDING: f32 = 0.01;
 /// Turns draw nodes into retained UI nodes, opening a clip group per clip change to keep
 /// order; custom renderers draw through it.
 pub struct Canvas<'a> {
+    prepared_labels: Option<&'a TextLayoutCache>,
     edit: Option<host_edit::Target<'a>>,
     /// The layout the edited text painted with, which its next key press steps along.
     edit_layout: Option<Arc<ui::TextLayout>>,

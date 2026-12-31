@@ -1,5 +1,7 @@
 //! Retains individual static leaves when a screen cannot replay its whole paint.
 
+use std::sync::{Arc, Weak};
+
 use assets::FontCatalogIdentity;
 use json_ui::{Draw, DrawNode};
 use ui::{SafeArea, UiNode};
@@ -28,14 +30,9 @@ struct Frame {
 #[derive(Default)]
 pub(super) struct Controls {
     frame: Option<Frame>,
-    leaves: std::collections::HashMap<String, Entry>,
+    layout: Option<Weak<[DrawNode]>>,
+    leaves: Vec<Option<Box<Leaf>>>,
     pub(super) rebuilt: usize,
-}
-
-#[derive(Default)]
-struct Entry {
-    used: bool,
-    leaf: Option<Box<Leaf>>,
 }
 
 struct Leaf {
@@ -93,6 +90,7 @@ impl Controls {
         frame: &PaintFrame<'_>,
         art: ScreenArt<'_>,
         textures: TextureRevision,
+        nodes: &Arc<[DrawNode]>,
     ) {
         let next = Frame {
             metrics: frame.metrics,
@@ -107,18 +105,48 @@ impl Controls {
             content: frame.content,
             textures,
         };
+        self.rebuilt = 0;
         if self.frame.as_ref() != Some(&next) {
             self.leaves.clear();
             self.frame = Some(next);
+        } else if self
+            .layout
+            .as_ref()
+            .is_some_and(|last| std::ptr::addr_eq(last.as_ptr(), Arc::as_ptr(nodes)))
+        {
+            // The weak handle reserves this immutable allocation. Each slice of a
+            // nine-patch has its own position even when the layout keys coincide.
+            return;
         }
-        self.rebuilt = 0;
-        self.leaves
-            .retain(|_, entry| std::mem::take(&mut entry.used));
+        self.layout = Some(Arc::downgrade(nodes));
+        if self.leaves.is_empty() {
+            self.leaves.resize_with(nodes.len(), || None);
+        } else if self.leaves.len() != nodes.len() {
+            // Try the unchanged prefix and shifted suffix without hashing control
+            // names. A missing or moved candidate is always safe to repaint.
+            let mut old = std::mem::take(&mut self.leaves);
+            let shift = old.len() as isize - nodes.len() as isize;
+            self.leaves = nodes
+                .iter()
+                .enumerate()
+                .map(|(index, node)| {
+                    [Some(index), index.checked_add_signed(shift)]
+                        .into_iter()
+                        .flatten()
+                        .find_map(|at| old.get_mut(at)?.take_if(|leaf| leaf.node == *node))
+                })
+                .collect();
+        } else {
+            for (entry, node) in self.leaves.iter_mut().zip(nodes.iter()) {
+                if entry.as_ref().is_some_and(|leaf| leaf.node != *node) {
+                    *entry = None;
+                }
+            }
+        }
     }
 
-    /// A fading label keeps its glyphs while its sampled color changes. Motion, filters
-    /// and custom renderers still need their live geometry or per-paint side effects.
-    pub(super) fn slot(&mut self, node: &DrawNode) -> Option<Slot<'_>> {
+    /// The layout was checked at the start of this paint. Custom draws still run live.
+    pub(super) fn slot(&mut self, index: usize, node: &DrawNode) -> Option<Slot<'_>> {
         if matches!(node.draw, Draw::Custom { .. })
             || node.anim.as_ref().is_some_and(|anim| {
                 !matches!(node.draw, Draw::Text { .. })
@@ -130,14 +158,8 @@ impl Controls {
         {
             return None;
         }
-        let key = node.key.as_str();
-        if !self.leaves.contains_key(key) {
-            self.leaves.insert(key.to_owned(), Default::default());
-        }
-        let entry = self.leaves.get_mut(key)?;
-        entry.used = true;
         Some(Slot {
-            entry: &mut entry.leaf,
+            entry: self.leaves.get_mut(index)?,
             rebuilt: &mut self.rebuilt,
         })
     }
@@ -159,7 +181,7 @@ impl Slot<'_> {
         let Some(leaf) = self
             .entry
             .as_ref()
-            .filter(|leaf| node.anim.is_none() && leaf.node == *node && leaf.label.is_some())
+            .filter(|leaf| node.anim.is_none() && leaf.label.is_some())
         else {
             return Ok(false);
         };
@@ -177,7 +199,6 @@ impl Slot<'_> {
         paint: impl FnOnce(&mut Canvas<'a>) -> Result<(), PaintError>,
     ) -> Result<(), PaintError> {
         if let Some(leaf) = self.entry.as_ref()
-            && leaf.node == *node
             && leaf
                 .label
                 .as_ref()

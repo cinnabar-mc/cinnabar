@@ -645,8 +645,15 @@ fn settled_retained_paint_tracks_opacity_changes() {
     let mut fixture = Fixture::new();
     fixture.frame(0.0, true, true);
     let opaque = fixture.frame(2.0, true, true);
+    let storage = &mut fixture.retained.last.as_mut().unwrap().nodes;
+    storage.reserve(32);
+    let capacity = storage.capacity();
     fixture.opacity_scale = Some(0.4);
     let faded = fixture.frame(2.0, true, true);
+    assert_eq!(
+        fixture.retained.last.as_ref().unwrap().nodes.capacity(),
+        capacity
+    );
     assert_ne!(faded, opaque);
     assert_eq!(faded, fixture.frame(2.0, true, false));
     fixture.opacity_scale = None;
@@ -898,4 +905,41 @@ fn fading_labels_reuse_layout_and_keep_current_text_and_color() {
         assert_eq!(fixture.retained.rebuilt_controls(), rebuilt);
         assert_eq!(actual, fixture.frame(now, false, false));
     }
+}
+
+/// One image produces nine draws with the same control key. A repaint must keep
+/// each piece's own UVs and bounds without re-resolving them in turn.
+#[test]
+fn a_repaint_reuses_each_slice_of_a_pack_panel() {
+    let mut fixture = Fixture::showing(
+        ImageWork::inline(),
+        json!({"namespace":"fixture","root":{"type":"panel","size":[100,80],"controls":[
+            {"background":{"type":"image","texture":"textures/fixture","size":[40,24]}}
+        ]}}),
+    );
+    let mut png = Vec::new();
+    image::RgbaImage::from_pixel(16, 16, image::Rgba([255; 4]))
+        .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+        .unwrap();
+    fixture.engine.set_server_atlas(
+        ServerAtlas::new(
+            &[
+                ("textures/fixture.png".into(), png),
+                (
+                    "textures/fixture.json".into(),
+                    br#"{"nineslice_size":4,"base_size":[16,16]}"#.to_vec(),
+                ),
+            ],
+            None,
+            1,
+        )
+        .with_image_work(ImageWork::inline()),
+        1,
+    );
+    let first = fixture.frame(0., false, true);
+    assert_eq!(fixture.screen.nodes().len(), 9);
+    assert_eq!(fixture.retained.rebuilt_controls(), 9);
+    assert_eq!(fixture.frame(0.1, false, true), first);
+    assert_eq!(fixture.retained.rebuilt_controls(), 0);
+    assert_eq!(fixture.frame(0.1, false, false), first);
 }

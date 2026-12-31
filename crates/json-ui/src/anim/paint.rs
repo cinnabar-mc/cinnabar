@@ -263,8 +263,10 @@ impl DrawNode {
                     .alpha
                     .iter()
                     .all(|control| !animator.playing(&control.key));
-        animator.set_quiet(unseen);
         if let Some(own) = &anim.own {
+            // The alpha samples above already wake the draw when it reappears.
+            // Keep an invisible sprite's cells ticking without replaying for UV changes.
+            animator.set_quiet(unseen || (out.opacity <= 0.0 && !own.graph.moves()));
             let written = animator.sample_loaded(own, now, clocks, textures);
             if let Draw::Sprite { texture, uv, .. } = &self.draw {
                 // Artwork that finished after layout starts here; its rect is right next frame.
@@ -313,6 +315,7 @@ impl DrawNode {
                 out.uv = Some(uv);
             }
         }
+        animator.set_quiet(unseen);
         for mover in anim.movers.iter().rev() {
             let written = animator.sample_loaded(mover, now, clocks, textures);
             out.dest = moved(mover, &written, out.dest);

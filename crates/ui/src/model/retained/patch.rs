@@ -22,8 +22,7 @@ pub(super) fn keep(runs: &mut Vec<(Range<usize>, usize)>, start: usize, old: &Ra
 pub(super) fn apply(old: &UiNode, new: &UiNode, bounds: UiRect, vertices: &mut [UiVertex]) -> bool {
     if vertices.is_empty()
         || new.world_projection.is_some()
-        || new.transform.is_some()
-        || old.transform.is_some()
+        || new.transform != old.transform
         || new.filter_group != old.filter_group
     {
         return false;
@@ -104,9 +103,20 @@ pub(super) fn apply(old: &UiNode, new: &UiNode, bounds: UiRect, vertices: &mut [
                 color,
             },
         ) if a == b && sa == sb => (*color, Some(*uv)),
+        (
+            UiVisual::InvertedSprite {
+                texture_page: a, ..
+            },
+            UiVisual::InvertedSprite {
+                texture_page: b,
+                uv,
+            },
+        ) if a == b => ([255; 4], Some(uv.map(f32::from))),
         _ => return false,
     };
-    if is_empty(bounds) || vertices.len() != 4 {
+    // A matching transform preserves a label's positions above. Sprite corners
+    // below are recomputed in untransformed coordinates.
+    if new.transform.is_some() || is_empty(bounds) || vertices.len() != 4 {
         return false;
     }
     if let Some([u0, v0, u1, v1]) = uv {

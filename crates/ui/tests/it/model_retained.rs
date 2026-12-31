@@ -1033,3 +1033,43 @@ fn heart_cells_hotbar_motion_and_counter_fades_match_full_emission() {
         assert_equal(&draw, &nodes);
     }
 }
+
+#[test]
+fn resizing_an_unclipped_panel_keeps_children_and_patches_animated_leaves() {
+    let label = text(&font(), "AB");
+    let make = |width, alpha, u| {
+        vec![
+            UiNode::new(id(1), None, rect(3.0, 2.0, width, 70.0)),
+            UiNode::new(id(2), Some(id(1)), rect(0., 0., 10., 8.)).with_visual(sprite(0, [255; 4])),
+            UiNode::new(id(3), Some(id(1)), rect(5., 1., 30., 18.))
+                .with_transform(UiTransform {
+                    linear: [1., 0.25, 0., 1.],
+                    translation: [0.75, 0.],
+                })
+                .with_visual(UiVisual::Text {
+                    layout: Arc::clone(&label),
+                    color: [255, 255, 255, alpha],
+                    shadow: TextShadow::Offset64(64),
+                }),
+            UiNode::new(id(4), Some(id(1)), rect(9., 0., 14., 5.)).with_visual(
+                UiVisual::InvertedSprite {
+                    texture_page: 0,
+                    uv: [u, 0, u + 1, 1],
+                },
+            ),
+        ]
+    };
+    let mut draw = retained(&make(70., 255, 1));
+    // Exercise direct vertex patches first, then a parent resize on the same draw.
+    let leaves = make(70., 160, 2);
+    let update = redraw(&mut draw, &leaves).unwrap();
+    assert_eq!(update.emitted, 2);
+    assert!(!update.rebuilt);
+    assert_equal(&draw, &leaves);
+    for nodes in [make(55., 115, 3), make(80., 64, 0)] {
+        let update = redraw(&mut draw, &nodes).unwrap();
+        assert_eq!(update.emitted, 3);
+        assert!(!update.rebuilt);
+        assert_equal(&draw, &nodes);
+    }
+}

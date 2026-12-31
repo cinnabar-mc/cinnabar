@@ -343,3 +343,35 @@ fn fitting_measured_lines_share_shaping_and_preserve_paint_identity() {
     assert_same_output(&clipped, &TextLayoutCache::new(0, 0).layout(paint).unwrap());
     assert_eq!(cache.built_layout_count(), 2);
 }
+
+#[test]
+fn worker_layouts_keep_live_ids_and_check_text_geometry_and_font() {
+    let font = font();
+    let other = font_with_identity([7; 32]);
+    let mut worker = TextLayoutCache::new(8, 1 << 20);
+    let mut live = TextLayoutCache::new(2, 1 << 20);
+    let mut cold = TextLayoutCache::new(2, 1 << 20);
+    let label = request("kit", &font);
+    worker.layout(label).unwrap();
+    let narrow = TextLayoutRequest {
+        width_64: 64,
+        ..label
+    };
+    for (index, next) in [
+        request("prior", &font),
+        label,
+        label,
+        narrow,
+        request("kit", &other),
+        label,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let actual = live.layout_prepared(next, Some(&worker)).unwrap();
+        assert_eq!(actual, cold.layout(next).unwrap());
+        assert_eq!(live.built_layout_count(), [1, 1, 1, 2, 3, 3][index]);
+        assert_eq!(live.visual_overflow_count(), cold.visual_overflow_count());
+        assert_eq!(live.retained_bytes(), cold.retained_bytes());
+    }
+}

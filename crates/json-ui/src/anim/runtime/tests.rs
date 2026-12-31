@@ -752,3 +752,105 @@ fn hud_tint_replays_until_the_painted_channel_changes() {
     assert_eq!(first.sprite_color().unwrap()[0], 0);
     assert_eq!(current.sprite_color().unwrap()[0], 1);
 }
+
+#[test]
+fn stationary_hud_motion_keeps_ticking_without_invalidating_each_sample() {
+    for kind in ["size", "offset"] {
+        let mut still = node(kind, 12.0, 12.0);
+        still.end_event = Some("done".into());
+        let anim = control(vec![still], vec![0]);
+        let mut animator = Animator::new();
+        animator.set_hud_step_millis(13);
+        animator.record_hud_screen();
+        animator.sample_layout(&anim, 0.0, None, &Ready);
+        let record = animator.finish_record();
+        animator.end_frame();
+        for now in [0.013, 0.250, 0.999] {
+            assert!(animator.replay(&record, now));
+            animator.end_frame();
+        }
+        assert!(!animator.replay(&record, 1.0));
+        assert_eq!(animator.take_events(), [AnimEvent::End("done".into())]);
+    }
+
+    // A pixel match at one parent size does not make different expressions constant.
+    let mut resize = node("size", 12.0, 12.0);
+    resize.from_expr = serde_json::json!([12, 0]);
+    resize.to_expr = serde_json::json!(["50%", 0]);
+    let anim = control(vec![resize], vec![0]);
+    let mut animator = Animator::new();
+    animator.record_hud_screen();
+    animator.sample_layout(&anim, 0.0, None, &Ready);
+    let record = animator.finish_record();
+    animator.end_frame();
+    assert!(!animator.replay(&record, 0.013));
+}
+
+#[test]
+fn an_invisible_strip_replays_until_its_parent_fades_in_at_the_current_cell() {
+    use crate::{
+        emit::{Draw, DrawNode},
+        layout::Rect,
+    };
+    let mut strip = node("flip_book", 0.0, 0.0);
+    strip.looping = true;
+    strip.frame_count = 8;
+    strip.fps = 20.0;
+    let mut sprite = control(vec![strip], vec![0]);
+    Arc::make_mut(&mut sprite).has_sprite = true;
+    let mut wait = node("wait", 0.0, 0.0);
+    wait.duration = 0.2;
+    wait.next = Some(1);
+    let mut parent = control(vec![wait, node("alpha", 0.0, 1.0)], vec![0]);
+    Arc::make_mut(&mut parent).key = "/parent".into();
+    Arc::make_mut(&mut parent).rest_alpha = 0.0;
+    let rect = Rect::new(0., 0., 8., 8.);
+    let draw = DrawNode {
+        name: "strip".into(),
+        key: "/root".into(),
+        dest: rect.into(),
+        clip: rect.into(),
+        draw: Draw::Sprite {
+            texture: "strip".into(),
+            uv: crate::emit::UvRect::full(),
+            slice: None,
+            repeat: None,
+            color: [255; 4],
+            filter: Default::default(),
+        },
+        layer: 0,
+        alpha: 1.0,
+        paint_region: None,
+        gates: vec![],
+        anim: Some(Arc::new(NodeAnim {
+            own: Some(sprite.clone()),
+            alpha: vec![parent],
+            alpha_static: 1.,
+            ..Default::default()
+        })),
+    };
+    let mut held = Animator::new();
+    let mut fresh = Animator::new();
+    held.record_hud_screen();
+    assert_eq!(draw.animate(&mut held, 0.0, None, Some(&Ready)).opacity, 0.);
+    let record = held.finish_record();
+    held.end_frame();
+    for now in [0., 0.055, 0.11, 0.165, 0.22] {
+        fresh.record_hud_screen();
+        let expected = draw.animate(&mut fresh, now, None, Some(&Ready));
+        fresh.finish_record();
+        if now > 0. && now < 0.2 {
+            assert!(held.replay(&record, now));
+            held.end_frame();
+        } else if now > 0.2 {
+            assert!(!held.replay(&record, now));
+            held.record_hud_screen();
+            let actual = draw.animate(&mut held, now, None, Some(&Ready));
+            assert!(actual.opacity > 0.);
+            assert_eq!(actual.opacity, expected.opacity);
+            assert_eq!(actual.uv, expected.uv);
+            assert_eq!(held.sample(&sprite, now, None).flip.unwrap().frame, 4.0);
+        }
+        fresh.end_frame();
+    }
+}

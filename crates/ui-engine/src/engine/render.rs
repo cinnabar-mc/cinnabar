@@ -209,6 +209,7 @@ fn require_textures(
     render: &FormRender,
     required: Option<&mut dependencies::RequiredKeys>,
 ) {
+    let _span = tracing::trace_span!("ui.require_textures").entered();
     let base = textures
         .dependencies
         .lock()
@@ -268,12 +269,11 @@ fn paint(
     base: Option<usize>,
     replayed: Option<EngineFrame>,
 ) -> Result<Option<EngineFrame>, PaintError> {
-    // A paint that fails part-way leaves nothing to reuse.
-    if replayed.is_none()
-        && let Some(retained) = retained.as_deref_mut()
-    {
-        retained.invalidate();
-    }
+    let mut kept_nodes = retained
+        .as_deref_mut()
+        .filter(|_| replayed.is_none())
+        .map(RetainedPaint::invalidate)
+        .unwrap_or_default();
     let recording = replayed.is_none() && retained.is_some();
     let inputs =
         (recording && (base.is_some() || reusable(&art))).then(|| PaintInputs::of(&*frame, &art));
@@ -287,11 +287,12 @@ fn paint(
         .map(|retained| {
             retained
                 .controls
-                .begin(frame, art, textures.set.revision(&atlas));
+                .begin(frame, art, textures.set.revision(&atlas), &render.nodes);
             &mut retained.controls
         });
     let layouts = &mut *frame.layouts;
     let mut canvas = Canvas {
+        prepared_labels: textures.prepared_labels,
         textures: Textures {
             assets: textures.assets,
             set: textures.set,
@@ -395,6 +396,7 @@ fn paint(
             retained.remember_transient(animation, events_fired);
             return Ok(Some(painted));
         };
+        kept_nodes.extend_from_slice(&frame.nodes[start..base_end]);
         retained.remember(Painted {
             inputs,
             layout: Arc::downgrade(&render.nodes),
@@ -403,7 +405,7 @@ fn paint(
             animation,
             base,
             clip: base_clip,
-            nodes: frame.nodes[start..base_end].to_vec(),
+            nodes: kept_nodes,
             next: base_next,
             frame: painted.clone(),
         });
@@ -431,7 +433,7 @@ fn paint_nodes(
             let slot = controls
                 .as_deref_mut()
                 .filter(|_| index < overlay_start)
-                .and_then(|controls| controls.slot(node));
+                .and_then(|controls| controls.slot(offset + index, node));
             if let Some((observer, hide)) = art
                 .select_paint
                 .as_ref()

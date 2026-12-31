@@ -817,7 +817,7 @@ impl UiPresentationRuntime {
                         };
                         #[cfg(not(target_arch = "wasm32"))]
                         if self.projections.form.prepare_menu
-                            && renderer.preparing_action_menu(form, &state.view, &frame, || {
+                            && renderer.preparing_server_form(form, &state.view, &frame, || {
                                 layout_resources(runtime, &self.text.font)
                             })
                         {
@@ -908,7 +908,7 @@ impl UiPresentationRuntime {
     }
 }
 
-/// A detached translator and measurement cache for inventory and action menu layouts.
+/// A detached translator and measurement cache for inventory and server form layouts.
 fn layout_resources(
     runtime: &UiRuntime,
     font: &Arc<assets::RuntimeFontCatalog>,

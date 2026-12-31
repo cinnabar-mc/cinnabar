@@ -94,6 +94,23 @@ impl<T: Send + 'static> LayoutTask<T> {
         revision: u64,
         work: impl FnOnce(&LayoutEnv, [f64; 2]) -> T + Send + 'static,
     ) -> Option<Self> {
+        Self::spawn_measured(
+            resources,
+            metrics,
+            content,
+            revision,
+            move |env, root, _| work(env, root),
+        )
+    }
+
+    /// Gives a form worker access to its own text cache for first-paint requests.
+    pub(super) fn spawn_measured(
+        resources: LayoutResources,
+        metrics: TextMetrics,
+        content: [f32; 2],
+        revision: u64,
+        work: impl FnOnce(&LayoutEnv, [f64; 2], &Measure<'_, '_>) -> T + Send + 'static,
+    ) -> Option<Self> {
         let (events, receiver) = mpsc::channel();
         std::thread::Builder::new()
             .name("ui-layout".into())
@@ -119,7 +136,7 @@ impl<T: Send + 'static> LayoutTask<T> {
                     textures: &textures,
                 };
                 let root = content.map(|size| f64::from(size / px));
-                let result = work(&env, root);
+                let result = work(&env, root, &measure);
                 let _ = events.send(Event::Done(result));
             })
             .ok()?;

@@ -93,6 +93,8 @@ impl UiPresentationRuntime {
         self.hud.hud_elements.hide_all();
         #[cfg(feature = "tracy")]
         let _build_span = tracing::info_span!("ui.build").entered();
+        #[cfg(feature = "tracy")]
+        let artwork = tracing::info_span!("ui.session_artwork").entered();
         dynamic_textures::observe_session(self, runtime.session_id());
         self.publish_shield_icons();
         session_icons::observe(self, runtime.session_icons());
@@ -113,6 +115,8 @@ impl UiPresentationRuntime {
         // Install artwork before any screen resolves its pixel UVs.
         self.poll_menu_artwork();
         self.poll_server_ui_images();
+        #[cfg(feature = "tracy")]
+        drop(artwork);
         self.configure_oreui_settings();
         if let Some(view) = &self.menu.menu_view {
             self.menu.menu_scrolls.configure_motion(
@@ -209,6 +213,8 @@ impl UiPresentationRuntime {
                         // An overlay opening over gameplay gets first use of the frame.
                         // Keep servicing work already submitted to the inventory worker.
                         if gameplay_input || self.engine_inventory_preparation_pending() {
+                            #[cfg(feature = "tracy")]
+                            let _span = tracing::info_span!("ui.inventory_prewarm").entered();
                             self.prewarm_engine_inventory(
                                 player_runtime,
                                 runtime,
@@ -222,6 +228,8 @@ impl UiPresentationRuntime {
                         if crosshair && !crosshair_visible {
                             continue;
                         }
+                        #[cfg(feature = "tracy")]
+                        let _span = tracing::info_span!("ui.hud", crosshair = crosshair).entered();
                         let hud_start = nodes.len();
                         self.append_engine_hud(
                             player_runtime,
@@ -300,6 +308,8 @@ impl UiPresentationRuntime {
                         )?;
                     }
                     Scene::Container => {
+                        #[cfg(feature = "tracy")]
+                        let _span = tracing::info_span!("ui.container").entered();
                         let container_start = nodes.len();
                         self.append_container_scene(
                             player_runtime,
@@ -387,6 +397,8 @@ impl UiPresentationRuntime {
                         )?;
                     }
                     Scene::ServerForm | Scene::ServerSettingsForm => {
+                        #[cfg(feature = "tracy")]
+                        let _span = tracing::info_span!("ui.server_form").entered();
                         self.append_server_form(
                             runtime,
                             runtime
@@ -763,6 +775,8 @@ fn redraw_changed(
     if last.frame != frame {
         return Ok(None);
     }
+    #[cfg(feature = "tracy")]
+    let _span = tracing::info_span!("ui.redraw", nodes = nodes.len()).entered();
     let Some(update) = last.draw.update(
         &mut last.nodes,
         nodes,
@@ -780,6 +794,13 @@ fn redraw_changed(
         render_viewport.dpi_scale.get(),
         render_viewport.physical_size,
     );
+    #[cfg(feature = "tracy")]
+    let _adapter = tracing::info_span!(
+        "ui.adapt",
+        rebuilt = update.rebuilt,
+        emitted = update.emitted
+    )
+    .entered();
     let input = if update.rebuilt {
         Redrawn::Rebuilt(
             render_adapter::adapt_rebuilt(

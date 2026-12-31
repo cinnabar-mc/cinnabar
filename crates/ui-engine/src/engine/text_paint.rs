@@ -397,6 +397,46 @@ pub struct Measure<'a, 'b> {
 }
 
 impl Measure<'_, '_> {
+    /// Shapes first-paint labels in the worker's bounded measurement cache. Animated
+    /// destinations and live edits can miss safely when paint requests a different key.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn prepare_labels(
+        &self,
+        nodes: &[json_ui::DrawNode],
+        view: &json_ui::ViewState,
+    ) -> TextLayoutCache {
+        let mut layouts = self.layouts.borrow_mut();
+        for node in nodes {
+            let json_ui::Draw::Text {
+                text,
+                localize,
+                options,
+                scale,
+                align,
+                ..
+            } = &node.draw
+            else {
+                continue;
+            };
+            if options.caret || text.is_empty() || !node.shown(view) {
+                continue;
+            }
+            let text = drawn_text(text, *localize, options, self.translate);
+            let face = label_font(self.font, &text, options);
+            let rect = node.dest;
+            let dest = label_positioned(
+                [rect.x, rect.y, rect.w, rect.h],
+                face,
+                self.metrics.gui_scale,
+                self.px,
+            );
+            let request = label_metrics(self.metrics, self.font, face, *scale)
+                .painted_request(&text, dest, options, *align, self.px);
+            let _ = layouts.layout(request);
+        }
+        std::mem::replace(&mut **layouts, TextLayoutCache::new(0, 0))
+    }
+
     /// Measures with the selected face while keeping the default bitmap's label metrics
     /// separate from an attached named font and the shared chat metrics.
     fn font_label(
@@ -566,7 +606,7 @@ impl Canvas<'_> {
         }
         let metrics = label_metrics(self.metrics, self.font, selected, style.scale);
         let request = metrics.painted_request(text, dest, style.options, style.align, self.px);
-        let Ok(layout) = self.layouts.layout(request) else {
+        let Ok(layout) = self.layouts.layout_prepared(request, self.prepared_labels) else {
             return Ok(());
         };
         let [width, height] = layout.size_64().map(|size| size as f32 / 64.0);

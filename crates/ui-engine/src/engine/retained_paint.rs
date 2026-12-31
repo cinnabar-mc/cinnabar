@@ -118,7 +118,7 @@ impl RetainedPaint {
     pub fn forget(&mut self) {
         self.controls = Default::default();
         self.required.clear();
-        self.invalidate();
+        drop(self.invalidate());
     }
 
     /// Number of eligible leaves painted from scratch in the last partial paint.
@@ -126,10 +126,14 @@ impl RetainedPaint {
         self.controls.rebuilt
     }
 
-    /// A failed or incomplete paint cannot replay. Its independently keyed texture requests can.
-    pub(super) fn invalidate(&mut self) {
-        self.last = None;
+    /// Retires the old recording before painting, keeping its empty node storage for
+    /// the replacement. A failed or incomplete paint leaves nothing to replay.
+    pub(super) fn invalidate(&mut self) -> Vec<UiNode> {
         self.transient = None;
+        self.last.take().map_or_else(Vec::new, |mut old| {
+            old.nodes.clear();
+            old.nodes
+        })
     }
 
     pub(super) fn remember_transient(&mut self, animation: AnimationRecord, events: u64) {

@@ -17,6 +17,7 @@ use ui::FONT_DESIGN_PIXEL_TEXELS;
 
 /// Live bindings and the matching layout for one form template.
 pub struct FormCache {
+    prepared_labels: Option<Box<ui::TextLayoutCache>>,
     pub(super) binding: Box<json_ui::BindState>,
     model: FormModel,
     components: json_ui::Components,
@@ -87,6 +88,7 @@ impl FormCache {
             .bind_incremental(model, catalog, context, components, &mut binding, bound)
             .map(|bound| FormTree::Bound(Box::new(bound)));
         Self {
+            prepared_labels: None,
             components: components.clone(),
             model: model.clone(),
             catalog: Arc::clone(catalog),
@@ -186,7 +188,7 @@ impl FormTree {
     }
 }
 
-/// One action menu owns the templates until its layout completes or the screen closes.
+/// One server form owns the templates until its layout completes or the screen closes.
 pub(super) enum PendingLayout {
     Working(super::layout_task::LayoutTask<Box<(FormTemplates, FormCache, usize)>>),
     Failed,
@@ -213,9 +215,20 @@ impl FormEngine {
         frame: &PaintFrame<'_>,
         resources: impl FnOnce() -> super::layout_task::LayoutResources,
     ) -> bool {
-        if !matches!(model, FormModel::Action(_)) {
-            return false;
-        }
+        matches!(model, FormModel::Action(_))
+            && self.preparing_server_form(model, view, frame, resources)
+    }
+
+    /// Prepares the opening layout of a pack form. An already displayed form keeps
+    /// applying edits and focus changes synchronously.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn preparing_server_form(
+        &mut self,
+        model: &FormModel,
+        view: &ViewState,
+        frame: &PaintFrame<'_>,
+        resources: impl FnOnce() -> super::layout_task::LayoutResources,
+    ) -> bool {
         if let Some(layout) = &self.form_layout {
             return matches!(layout, PendingLayout::Working(_));
         }
@@ -231,12 +244,12 @@ impl FormEngine {
         let text = frame.language;
         let font = frame.font.identity();
         let px = frame.metrics.scale.get() * FONT_DESIGN_PIXEL_TEXELS as f32;
-        self.form_layout = super::layout_task::LayoutTask::spawn(
+        self.form_layout = super::layout_task::LayoutTask::spawn_measured(
             resources(),
             frame.metrics,
             frame.content,
             self.textures.metadata_revision(),
-            move |env, root| {
+            move |env, root, measure| {
                 let mut cache =
                     FormCache::bind(&mut templates, previous, &model, &view, &catalog, &context);
                 let mut passes = 0;
@@ -246,7 +259,13 @@ impl FormEngine {
                     font,
                     texture_metadata: env.textures.metadata_revision(),
                 };
-                let _ = cache.layout(measured, env, root, &view, &mut passes);
+                if let Some(FormTree::Static(laid)) =
+                    cache.layout(measured, env, root, &view, &mut passes)
+                {
+                    cache.prepared_labels = Some(Box::new(
+                        measure.prepare_labels(&laid.render().nodes, &view),
+                    ));
+                }
                 Box::new((templates, cache, passes))
             },
         )
@@ -396,7 +415,12 @@ impl FormEngine {
         let now = frame.now;
         let text = frame.language;
         let font = frame.font.identity();
+        let prepared = self
+            .cache
+            .as_mut()
+            .and_then(|cache| cache.prepared_labels.take());
         let art = Art {
+            prepared_labels: prepared.as_deref(),
             assets: &self.assets,
             set: &self.textures,
             animator: &self.animator,

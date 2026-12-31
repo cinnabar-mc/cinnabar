@@ -79,8 +79,37 @@ impl Component {
         {
             written.color = self.written.color;
         }
-        if written != self.written || layout != self.layout {
+        if written != self.written
+            || self.layout_progress_changed(layout.size, self.layout.size, self.anims.size_motion)
+            || self.layout_progress_changed(
+                layout.offset,
+                self.layout.offset,
+                self.anims.offset_motion,
+            )
+        {
             self.turns = self.turns.wrapping_add(1);
+        }
+    }
+
+    /// Equal pixel writes can hide a change in percentage terms. Only a layout
+    /// channel interpolating different expressions needs to wake for progress alone.
+    fn layout_progress_changed(
+        &self,
+        before: Option<LayoutSample>,
+        after: Option<LayoutSample>,
+        motion: Motion,
+    ) -> bool {
+        if before == after || matches!(motion, Motion::Still | Motion::Paint) {
+            return false;
+        }
+        match (before, after) {
+            (Some(LayoutSample::At { node: a, .. }), Some(LayoutSample::At { node: b, .. }))
+                if a == b =>
+            {
+                let node = &self.anims.graph.nodes[a];
+                node.from_expr != node.to_expr || node.from != node.to
+            }
+            _ => true,
         }
     }
 

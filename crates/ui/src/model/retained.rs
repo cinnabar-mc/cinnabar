@@ -299,7 +299,12 @@ impl RetainedDraw {
             let position = self.positions[index];
             if new.bounds != old.bounds {
                 moved = true;
-                dirty[position..self.placed[position].end].fill(true);
+                // Children inherit the origin and clip, not their parent's size.
+                if new.clip_children || new.bounds.min() != old.bounds.min() {
+                    dirty[position..self.placed[position].end].fill(true);
+                } else {
+                    dirty[position] = true;
+                }
             } else {
                 dirty[position] = true;
             }
