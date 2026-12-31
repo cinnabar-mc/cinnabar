@@ -64,10 +64,11 @@ pub(super) struct PaintInputs {
 }
 
 impl PaintInputs {
-    /// What a paint into `frame` under `art`, beginning now, reads.
-    pub(super) fn of(frame: &PaintFrame<'_>, art: &ScreenArt<'_>) -> Self {
+    /// Snapshot a settled paint's inputs, using its original output cursor.
+    /// Moving paints need no copy of the clock map or view state.
+    pub(super) fn of(frame: &PaintFrame<'_>, art: &ScreenArt<'_>, start: (usize, u32)) -> Self {
         Self {
-            start: (frame.nodes.len(), *frame.next),
+            start,
             metrics: frame.metrics,
             solid_page: frame.solid_page,
             safe_area: frame.safe_area,
@@ -202,7 +203,7 @@ impl RetainedPaint {
         let last = self.last.as_ref()?;
         if last.animation.waits_for_render()
             || last.base != base
-            || !last.layout.ptr_eq(&Arc::downgrade(&render.nodes))
+            || !std::ptr::eq(last.layout.as_ptr(), Arc::as_ptr(&render.nodes))
             || !last.inputs.matches(frame, &art)
         {
             return None;

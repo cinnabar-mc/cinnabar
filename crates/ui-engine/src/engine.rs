@@ -811,6 +811,13 @@ impl Canvas<'_> {
         {
             return Ok(());
         }
+        if node.anim.is_none()
+            && matches!(node.draw, Draw::Sprite { .. } | Draw::Solid { .. })
+            && let Some(slot) = &slot
+            && slot.replay_sprite(self, clip)?
+        {
+            return Ok(());
+        }
         let alpha = |color: [u8; 4]| {
             let a = (f32::from(color[3]) * opacity.clamp(0.0, 1.0)).round() as u8;
             [color[0], color[1], color[2], a]

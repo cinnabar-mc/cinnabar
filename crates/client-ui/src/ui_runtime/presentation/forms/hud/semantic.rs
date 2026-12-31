@@ -12,7 +12,7 @@ use super::{ITEM_NAME_MILLIS, MAX_CHAT_LINES, popups_allowed};
 use crate::ui_runtime::{Translator, UiRuntime, presentation::frame_clock::FrameClock};
 
 mod components;
-use components::{boss_model, sidebar_model, world_text_input, world_text_lines};
+use components::{boss_model, refresh_sidebar, world_text_input, world_text_lines};
 
 /// Creative hides durability on the HUD but keeps it in containers. Only chemistry sticks
 /// opt in to the HUD bar, and they have no durability maximum here.
@@ -126,9 +126,8 @@ impl SemanticHud {
         changes.text |= old_survival != self.model.survival_ui;
         changes.chat = self.refresh_chat(runtime, clock, settings, reset || language_changed);
         if reset || self.sidebar_key != Some(sidebar_key) {
-            self.model.sidebar = sidebar.map(sidebar_model);
+            changes.sidebar = refresh_sidebar(&mut self.model.sidebar, sidebar) || reset;
             self.sidebar_key = Some(sidebar_key);
-            changes.sidebar = true;
         }
         if reset
             || !runtime

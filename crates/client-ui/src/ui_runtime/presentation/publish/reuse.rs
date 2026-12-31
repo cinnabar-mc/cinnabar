@@ -48,7 +48,6 @@ impl Default for FrameReuse {
 
 /// The captured publication values a build reads besides its revisioned inputs.
 pub(in crate::ui_runtime::presentation) struct CapturedInputs {
-    skin: Option<Arc<[u8]>>,
     /// The pose is `None` while neither the preview nor the hands show, as nothing draws it.
     preview: (bool, Option<player_preview::PlayerPreviewPose>, bool, bool),
     item_icons: (Option<IconRef>, Option<IconRef>),
@@ -61,7 +60,6 @@ impl CapturedInputs {
         let preview = &prepared.preview;
         let pose = (preview.shown || preview.hands).then_some(preview.pose);
         Self {
-            skin: preview.skin.clone(),
             preview: (preview.ready, pose, preview.shown, preview.hands),
             item_icons: prepared.item_icons,
             physical_size: prepared.physical_size,
@@ -70,7 +68,12 @@ impl CapturedInputs {
     }
 
     /// What differs first besides the preview's pose, or `None` when at most the pose does.
-    fn change_besides_pose(&self, other: &Self) -> Option<UiRebuildCause> {
+    fn change_besides_pose(
+        &self,
+        other: &Self,
+        skin: &Option<Arc<[u8]>>,
+        next_skin: &Option<Arc<[u8]>>,
+    ) -> Option<UiRebuildCause> {
         let ((ready, _, shown, hands), (other_ready, _, other_shown, other_hands)) =
             (self.preview, other.preview);
         if self.physical_size != other.physical_size || self.dpi_scale != other.dpi_scale {
@@ -78,7 +81,7 @@ impl CapturedInputs {
         } else if self.item_icons != other.item_icons {
             Some(UiRebuildCause::ItemIcons)
         } else if (ready, shown, hands) != (other_ready, other_shown, other_hands)
-            || match (&self.skin, &other.skin) {
+            || match (skin, next_skin) {
                 (Some(a), Some(b)) => !Arc::ptr_eq(a, b) && a != b,
                 (None, None) => false,
                 _ => true,
@@ -116,6 +119,7 @@ pub(super) enum Reuse {
 /// The last successfully built frame's captured inputs and the clock it read.
 pub(in crate::ui_runtime::presentation) struct BuiltFrame {
     inputs: CapturedInputs,
+    skin: Option<Arc<[u8]>>,
     clock: FrameClock,
     /// The player model it drew, when it drew one.
     player_model: Option<DrawnModel>,
@@ -152,7 +156,12 @@ impl UiPresentationRuntime {
 
     /// How the last built frame serves `inputs` at `now_millis`, given unchanged revisioned
     /// inputs. Collects completed asynchronous work first, as a build would.
-    pub(super) fn reuse_for(&mut self, inputs: &CapturedInputs, now_millis: u64) -> Reuse {
+    pub(super) fn reuse_for(
+        &mut self,
+        inputs: &CapturedInputs,
+        prepared: &PendingUiPublication,
+    ) -> Reuse {
+        let now_millis = prepared.now_millis;
         let build = |cause: UiRebuildCause| Reuse::Build(cause.into());
         let first = build(UiRebuildCause::FirstFrame);
         let reuse = self
@@ -167,7 +176,11 @@ impl UiPresentationRuntime {
                         UiRebuildCause::AnimReplay
                     });
                 }
-                if let Some(cause) = built.inputs.change_besides_pose(inputs) {
+                if let Some(cause) =
+                    built
+                        .inputs
+                        .change_besides_pose(inputs, &built.skin, &prepared.preview.skin)
+                {
                     return build(cause);
                 }
                 // Skin bytes and all other fields have already been compared above.
@@ -237,9 +250,10 @@ impl UiPresentationRuntime {
     }
 
     /// Records the frame just built from `inputs` for later repeats.
-    pub(super) fn remember_built(&mut self, inputs: CapturedInputs) {
+    pub(super) fn remember_built(&mut self, inputs: CapturedInputs, skin: Option<Arc<[u8]>>) {
         self.publication.built_frame = Some(BuiltFrame {
             inputs,
+            skin,
             clock: self.time.clock.clone(),
             player_model: self.player_model_drawn().then(|| DrawnModel {
                 revision: self.preview.player_model_revision,

@@ -149,6 +149,47 @@ fn held_screen_reuses_passes_and_bindings_until_the_page_groups_change() {
 }
 
 #[test]
+fn repeated_invert_keeps_its_resolved_clip_and_index_range() {
+    let mut world = retained_world();
+    let stats = world.resource::<UiRenderStatsResource>().clone();
+    let mut input = world
+        .resource::<UiRenderSceneResource>()
+        .input
+        .as_deref()
+        .unwrap()
+        .clone();
+    input.revision += 1;
+    Arc::make_mut(&mut input.batches)[0].blend_mode = UI_BLEND_INVERT;
+    world
+        .resource_mut::<UiRenderSceneResource>()
+        .publish(input, &stats)
+        .unwrap();
+    world.run_system_once(prepare_ui_resources).unwrap();
+    world.run_system_once(prepare_ui_bind_group).unwrap();
+    let gpu = world.resource::<UiGpu>();
+    let plan = batches::ScreenPlan::get(gpu).unwrap();
+    let expected = [(
+        0,
+        UiDrawState {
+            bucket: plan.batches[0].2.bucket,
+            scissor: gpu.batches[0].scissor,
+            palette_base: 0,
+        },
+        0..gpu.batches[0].index_count,
+    )];
+    assert_eq!(plan.inverts, expected);
+    let writes = gpu.geometry_writes;
+    world.run_system_once(prepare_ui_resources).unwrap();
+    world.run_system_once(prepare_ui_bind_group).unwrap();
+    let gpu = world.resource::<UiGpu>();
+    assert_eq!(gpu.geometry_writes, writes);
+    assert_eq!(
+        gpu.screen.get().unwrap().as_ref().unwrap().inverts,
+        expected
+    );
+}
+
+#[test]
 fn retained_groups_rebuild_after_model_storage_is_invalidated() {
     let mut world = retained_world();
     let group = |world: &World| {
@@ -390,6 +431,10 @@ fn retained_glint_coverage_lives_with_the_accepted_publication() {
 #[test]
 fn checked_patch_updates_only_the_merged_ranges_on_its_exact_base() {
     let mut world = retained_world();
+    world.run_system_once(prepare_ui_bind_group).unwrap();
+    let gpu = world.resource::<UiGpu>();
+    assert!(batches::ScreenPlan::get(gpu).unwrap().complete);
+    let binding = gpu.textures.page_binding(0).unwrap().id();
     let stats = world.resource::<UiRenderStatsResource>().clone();
     let old = world
         .resource::<UiRenderSceneResource>()
@@ -398,9 +443,11 @@ fn checked_patch_updates_only_the_merged_ranges_on_its_exact_base() {
         .unwrap();
     let mut buffers = render_model::UiVertexBuffers::default();
     let vertices = buffers
-        .patch(&old.vertices, &[59_999..60_000, 2..3, 3..4], |i| {
+        .patch(&old.vertices, &[59_999..60_000, 1..3, 3..8], |i| {
             let mut vertex = old.vertices[i];
-            vertex.color[0] = 13;
+            if matches!(i, 2 | 3 | 59_999) {
+                vertex.color[0] = 13;
+            }
             Ok::<_, ()>(vertex)
         })
         .unwrap();
@@ -414,7 +461,7 @@ fn checked_patch_updates_only_the_merged_ranges_on_its_exact_base() {
         .publish_with(next, &stats, Some(&buffers))
         .unwrap();
     let scene = world.resource::<UiRenderSceneResource>();
-    assert_eq!(scene.dirty_vertices(&old).unwrap(), &[2..4, 59_999..60_000]);
+    assert_eq!(scene.dirty_vertices(&old).unwrap(), &[1..8, 59_999..60_000]);
     assert!(scene.dirty_vertices(&Arc::new((*old).clone())).is_none());
     let next = scene.input.clone().unwrap();
     world.run_system_once(prepare_ui_resources).unwrap();
@@ -424,6 +471,17 @@ fn checked_patch_updates_only_the_merged_ranges_on_its_exact_base() {
         gpu.textures.fonts.previous_vertices[2].source,
         next.vertices[2]
     );
+    for _ in 0..3 {
+        world.run_system_once(prepare_ui_resources).unwrap();
+        world.run_system_once(prepare_ui_bind_group).unwrap();
+        let gpu = world.resource::<UiGpu>();
+        assert!(
+            gpu.screen.get().is_some(),
+            "cached batch plan was discarded"
+        );
+        assert_eq!(gpu.textures.page_binding(0).unwrap().id(), binding);
+        assert_eq!(gpu.geometry_writes, [3, 1]);
+    }
     assert_eq!(stats.snapshot().uploaded_vertices, 3);
     assert_eq!(stats.snapshot().uploaded_indices, 0);
     let mut scene = world.resource_mut::<UiRenderSceneResource>();

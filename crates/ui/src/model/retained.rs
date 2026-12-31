@@ -282,9 +282,10 @@ impl RetainedDraw {
         let dirty = &mut scratch.dirty;
         dirty.resize(self.placed.len(), false);
         dirty.fill(false);
+        scratch.emitted.clear();
         let mut moved = false;
         for (index, (new, old)) in nodes.iter().zip(last.iter()).enumerate().skip(first) {
-            if !obfuscated(new) && same_emission(new, old) {
+            if index != first && !obfuscated(new) && same_emission(new, old) {
                 continue;
             }
             if !same_shape(new, old) {
@@ -297,47 +298,49 @@ impl RetainedDraw {
                 return None;
             }
             let position = self.positions[index];
-            if new.bounds != old.bounds {
-                moved = true;
-                // Children inherit the origin and clip, not their parent's size.
-                if new.clip_children || new.bounds.min() != old.bounds.min() {
-                    dirty[position..self.placed[position].end].fill(true);
-                } else {
-                    dirty[position] = true;
-                }
+            let resized = new.bounds != old.bounds;
+            moved |= resized;
+            // Children inherit the origin and clip, not their parent's size.
+            let end = if resized && (new.clip_children || new.bounds.min() != old.bounds.min()) {
+                self.placed[position].end
             } else {
-                dirty[position] = true;
+                position + 1
+            };
+            for (offset, marked) in dirty[position..end].iter_mut().enumerate() {
+                if !*marked {
+                    *marked = true;
+                    scratch.emitted.push(position + offset);
+                }
             }
         }
-        if moved && self.relayout(nodes, dirty).is_err() {
+        // Input order may differ from draw order. Place parents before children,
+        // then keep just the nodes that still need emission after direct patches.
+        scratch.emitted.sort_unstable();
+        if moved && self.relayout(nodes, &scratch.emitted).is_err() {
             return None;
         }
         let mut update = DrawUpdate::default();
-        scratch.emitted.clear();
-        for (position, place) in self.placed.iter().enumerate() {
-            if !dirty[position] {
-                continue;
-            }
+        scratch.emitted.retain(|&position| {
+            let place = &self.placed[position];
             let old = &mut last[place.node];
             let new = &nodes[place.node];
             // An ancestor's movement can change the inherited clip or glyph placement.
-            if !place.parent.is_some_and(|parent| dirty[parent])
+            let patched = !place.parent.is_some_and(|parent| dirty[parent])
                 && place.end == position + 1
                 && patch::apply(
                     old,
                     new,
                     place.bounds,
                     &mut self.list.vertices[place.vertices.clone()],
-                )
-            {
+                );
+            if patched {
                 update.vertices.push(place.vertices.clone());
-            } else {
-                scratch.emitted.push(position);
             }
             if old != new {
                 old.clone_from(new);
             }
-        }
+            !patched
+        });
         update.emitted = update.vertices.len();
         self.emit_dirty(nodes, effects, scratch, update)
     }
@@ -581,12 +584,9 @@ impl RetainedDraw {
     }
 
     /// Places the dirty subtrees again from their parents' bounds and clips.
-    fn relayout(&mut self, nodes: &[UiNode], dirty: &[bool]) -> Result<(), UiError> {
+    fn relayout(&mut self, nodes: &[UiNode], positions: &[usize]) -> Result<(), UiError> {
         let scale = self.frame.scale.get();
-        for (position, &is_dirty) in dirty.iter().enumerate() {
-            if !is_dirty {
-                continue;
-            }
+        for &position in positions {
             let place = &self.placed[position];
             let node = &nodes[place.node];
             let (origin, inherited) = match place.parent {

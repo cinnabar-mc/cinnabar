@@ -812,10 +812,19 @@ fn redraw_changed(
             .map_err(UiPresentationError::Adapter)?,
         )
     } else {
-        let mut posed = previous.clone();
-        posed.models = Arc::clone(&model_poses);
+        let posed;
+        let models_changed = previous.models != model_poses;
+        let base = if models_changed {
+            posed = UiRenderInput {
+                models: Arc::clone(&model_poses),
+                ..previous.clone()
+            };
+            &posed
+        } else {
+            previous
+        };
         let patched = render_adapter::patch_ui_vertices(
-            &posed,
+            base,
             last.draw.draw_list(),
             &update.vertices,
             render_viewport.dpi_scale,
@@ -824,9 +833,9 @@ fn redraw_changed(
         .map_err(UiPresentationError::Adapter)?;
         if (!Arc::ptr_eq(&previous.textures, textures)
             && previous.textures.as_ref() != textures.as_ref())
-            || previous.models != model_poses
+            || models_changed
         {
-            let mut input = patched.unwrap_or_else(|| previous.clone());
+            let mut input = patched.unwrap_or_else(|| base.clone());
             input.textures = Arc::clone(textures);
             input.models = model_poses;
             input

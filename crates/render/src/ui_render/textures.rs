@@ -568,14 +568,13 @@ pub(super) fn prepare_ui_bind_group(
     if gpu.accepted_revision.is_none() || &gpu.device != render_device.wgpu_device() {
         return;
     }
-    let changed = gpu.item_glint.prepare(
-        &render_device,
-        &render_queue,
-        item_glint
-            .as_ref()
-            .and_then(|resource| resource.0.as_deref()),
-        profile.as_deref(),
-    );
+    let page = item_glint
+        .as_ref()
+        .and_then(|resource| resource.0.as_deref());
+    let changed = !gpu.item_glint.matches(page)
+        && gpu
+            .item_glint
+            .prepare(&render_device, &render_queue, page, profile.as_deref());
     if !changed && !gpu.textures.bindings_dirty {
         return;
     }

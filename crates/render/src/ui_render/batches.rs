@@ -13,6 +13,8 @@ pub(super) struct ScreenPlan {
     pub passes: UiPassPlan,
     pub complete: bool,
     pub animation: Vec<UiDamage>,
+    /// Depth-free inverts still draw over the scene when the alpha raster is held.
+    pub inverts: Vec<(usize, UiDrawState, Range<u32>)>,
 }
 
 impl ScreenPlan {
@@ -37,6 +39,29 @@ impl ScreenPlan {
                     .map(|(index, batch, location)| (index, *batch, location))
                     .partition(|(_, batch, _)| super::backdrop::is_backdrop(batch));
                 let passes = super::segments::plan_ui_passes(&batches, true);
+                let inverts = passes
+                    .segments
+                    .iter()
+                    .filter_map(|segment| {
+                        let (index, batch, location) = batches[segment.inverted?];
+                        if batch.isolated_depth_scope.is_some() || batch.index_count == 0 {
+                            return None;
+                        }
+                        let state = UiDrawState {
+                            bucket: location.bucket,
+                            scissor: crate::render_bounds::scissor(
+                                batch.scissor,
+                                gpu.viewport_size,
+                            )?,
+                            palette_base: 0,
+                        };
+                        Some((
+                            index,
+                            state,
+                            batch.first_index..batch.first_index + batch.index_count,
+                        ))
+                    })
+                    .collect();
                 let animation = passes
                     .segments
                     .iter()
@@ -60,6 +85,7 @@ impl ScreenPlan {
                     passes,
                     complete: super::overlay::screen_pages_complete(gpu),
                     animation,
+                    inverts,
                 })
             })
             .as_ref()

@@ -43,6 +43,11 @@ impl GpuItemGlint {
         }
     }
 
+    /// The resident identity came from a validated immutable page on this device.
+    pub(super) fn matches(&self, page: Option<&UiTexturePage>) -> bool {
+        self.identity == page.map(|page| (page.dimensions(), page.identity()))
+    }
+
     /// Uploads changed pixels once and reports whether cached UI bindings must be replaced.
     pub(super) fn prepare(
         &mut self,
@@ -51,13 +56,6 @@ impl GpuItemGlint {
         page: Option<&UiTexturePage>,
         profile: Option<&UiProfile>,
     ) -> bool {
-        // The held identity belongs to a page that already passed the checks below, which read
-        // only the immutable page and this device's fixed limits.
-        if let Some(page) = page
-            && self.identity == Some((page.dimensions(), page.identity()))
-        {
-            return false;
-        }
         let page = page.filter(|page| {
             page.format() == UiTextureFormat::Rgba8
                 && page.font_atlas_side().is_none()

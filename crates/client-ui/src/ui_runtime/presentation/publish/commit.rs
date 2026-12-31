@@ -58,7 +58,7 @@ pub fn render_prepared_ui(
     } else if presentation.publication.frame_reuse == FrameReuse::Off {
         Reuse::Build(UiRebuildCause::ReuseCheck.into())
     } else {
-        presentation.reuse_for(&inputs, prepared.now_millis)
+        presentation.reuse_for(&inputs, &prepared)
     };
     let glyph_seed = presentation.pending_glyph_seed(prepared.now_millis);
     let reposed = if reuse == Reuse::Repose {
@@ -118,6 +118,8 @@ pub fn render_prepared_ui(
         })
         .flatten();
     let inputs_changed = !changed.is_empty() || presentation.publication.built_frame.is_none();
+    // Repeats and pose-only frames already matched the retained skin by identity or bytes.
+    let skin = prepared.preview.skin.clone();
     match build_prepared_ui(
         player_runtime,
         runtime,
@@ -130,7 +132,7 @@ pub fn render_prepared_ui(
             if check {
                 presentation.check_repeat(repeated.as_ref(), &input);
             }
-            presentation.remember_built(inputs);
+            presentation.remember_built(inputs, skin);
             presentation.publication.frames_built += 1;
             presentation.publication.last_publication = Some(UiPublication::Built(causes));
             Ok(Some(input))

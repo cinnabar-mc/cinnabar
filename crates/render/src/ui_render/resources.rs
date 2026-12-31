@@ -155,13 +155,27 @@ pub(crate) fn prepare_ui_resources(
         })
         .and_then(|old| scene.dirty_vertices(old));
     let glints = |v: &UiRenderVertex| v.style_flags & render_model::UI_STYLE_GLINT != 0;
-    let same_glint = dirty.zip(previous.as_ref()).is_some_and(|(ranges, old)| {
-        ranges
-            .iter()
-            .cloned()
-            .flatten()
-            .all(|i| glints(&input.vertices[i]) == glints(&old.vertices[i]))
-    });
+    // A single changed digit can re-emit a whole label. Restrict triangle
+    // damage, atlas remapping and staging to the actual changed runs.
+    let mut edits = Vec::<std::ops::Range<usize>>::new();
+    let mut same_glint = dirty.is_some();
+    if let Some((ranges, old)) = dirty.zip(previous.as_ref()) {
+        for i in ranges.iter().cloned().flatten() {
+            let (a, b) = (&old.vertices[i], &input.vertices[i]);
+            if a.color == b.color && bytemuck::bytes_of(a) == bytemuck::bytes_of(b) {
+                continue;
+            }
+            same_glint &= glints(a) == glints(b);
+            if let Some(last) = edits.last_mut()
+                && last.end == i
+            {
+                last.end += 1;
+            } else {
+                edits.push(i..i + 1);
+            }
+        }
+    }
+    let dirty = dirty.map(|_| edits.as_slice());
     let animated =
         if gpu.accepted_revision == Some(input.revision) || retained_geometry || same_glint {
             gpu.animated
@@ -320,6 +334,8 @@ pub(crate) fn prepare_ui_resources(
         return;
     }
 
+    let recount = dirty.is_none();
+    let patched = patched.is_some().then_some(edits);
     let upload = match prepare_geometry(&mut gpu, input, &uploads, profile.as_deref(), patched) {
         Ok(upload) => upload,
         Err(reason) => {
@@ -345,15 +361,20 @@ pub(crate) fn prepare_ui_resources(
     gpu.viewport_size = input.viewport_size;
 
     if patch.as_ref().is_none_or(|patch| patch.glint) || animated != gpu.animated {
+        gpu.screen.take();
         gpu.animation_damage = super::damage::animated_batches(input).into();
     } else if animated && !input.models.is_empty() {
+        gpu.screen.take();
         super::damage::update_model_animation_damage(
             input,
             Arc::make_mut(&mut gpu.animation_damage),
         );
     }
-    gpu.screen.take();
-    gpu.batches = Arc::clone(&input.batches);
+    // Checked patches share batches and resident pages. Binding replacements
+    // invalidate the resolved plan separately during bind-group preparation.
+    if !Arc::ptr_eq(&gpu.batches, &input.batches) {
+        gpu.batches = Arc::clone(&input.batches);
+    }
     gpu.animated = animated;
     gpu.index_count = input.indices.len();
     gpu.accepted_revision = Some(input.revision);
@@ -363,9 +384,8 @@ pub(crate) fn prepare_ui_resources(
     }
     gpu.uploads.patch = patch;
     gpu.last_admitted_publication = Arc::downgrade(input);
-    let draw_calls = dirty
-        .is_none()
-        .then(|| draw_count(&input.batches, input.textures.resident_plan().locations()));
+    let draw_calls =
+        recount.then(|| draw_count(&input.batches, input.textures.resident_plan().locations()));
     stats.update(|stats| {
         stats.accepted_revision = Some(input.revision);
         stats.uploaded_vertices = upload.vertices.iter().map(|span| span.len() as u32).sum();
@@ -393,7 +413,7 @@ fn prepare_geometry(
     input: &UiRenderInput,
     uploads: &crate::upload_staging::FrameUploads<'_>,
     profile: Option<&profile::UiProfile>,
-    patched: Option<&[std::ops::Range<usize>]>,
+    patched: Option<Vec<std::ops::Range<usize>>>,
 ) -> Result<uploads::UploadPlan, UiRenderRejectReason> {
     let fresh_vertices = gpu.vertex_capacity < input.vertices.len();
     let fresh_indices = gpu.index_capacity < input.indices.len();
@@ -447,10 +467,11 @@ fn prepare_geometry(
         gpu.index_capacity = capacity;
         gpu.index_arena_id = gpu.index_arena_id.saturating_add(1);
     }
+    let full = patched.is_none();
     let (upload, vertices) = if let Some(ranges) = patched {
         (
             uploads::UploadPlan {
-                vertices: ranges.to_vec(),
+                vertices: ranges,
                 indices: Vec::new(),
             },
             &gpu.textures.fonts.previous_vertices,
@@ -520,7 +541,7 @@ fn prepare_geometry(
             gpu.geometry_writes[_index] += spans.len();
         }
     }
-    if patched.is_none() {
+    if full {
         gpu.uploads.commit(input);
         gpu.textures.fonts.commit_vertices();
     }

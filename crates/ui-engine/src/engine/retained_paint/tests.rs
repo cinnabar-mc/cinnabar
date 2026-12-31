@@ -77,6 +77,7 @@ struct Fixture {
     layouts: TextLayoutCache,
     solid_page: u16,
     opacity_scale: Option<f32>,
+    observed: Option<[f32; 4]>,
 }
 
 impl Fixture {
@@ -131,6 +132,7 @@ impl Fixture {
             layouts: TextLayoutCache::new(4, 1 << 20),
             solid_page: 0,
             opacity_scale: None,
+            observed: None,
         }
     }
 
@@ -182,6 +184,7 @@ impl Fixture {
             layouts,
             solid_page,
             opacity_scale,
+            observed,
         } = self;
         let mut frame = PaintFrame {
             layouts,
@@ -199,7 +202,12 @@ impl Fixture {
         };
         let context = Context::desktop();
         let at = |root| (root, px, [0; 3]);
+        let bounds = [crate::engine::PaintBounds::default()];
         let art = ScreenArt {
+            select_paint: Some(crate::engine::PaintSelection {
+                bounds: &bounds,
+                select: &|_, _| Some((0, false)),
+            }),
             text_format,
             opacity_scale: *opacity_scale,
             ..ScreenArt::default()
@@ -234,6 +242,7 @@ impl Fixture {
                 .unwrap();
         }
         engine.animator().end_frame();
+        *observed = bounds[0].get();
         (nodes, next)
     }
 }
@@ -862,7 +871,9 @@ fn changing_a_hud_timer_only_rebuilds_its_own_leaf() {
             fixture.retained.rebuilt_controls(),
             if step == 0 { 3 } else { 1 }
         );
+        let bounds = fixture.observed.expect("scoreboard ink");
         assert_eq!(actual, fixture.frame(0.0, false, false));
+        assert_eq!(Some(bounds), fixture.observed);
     }
 }
 

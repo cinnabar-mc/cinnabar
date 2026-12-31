@@ -40,6 +40,8 @@ struct Leaf {
     node: DrawNode,
     label: Option<(String, FontCatalogIdentity)>,
     painted: UiNode,
+    /// Clipped ink from an isolated observer, including text shadows.
+    observed: Option<([f32; 4], Option<[f32; 4]>)>,
 }
 
 impl Leaf {
@@ -51,7 +53,11 @@ impl Leaf {
         tint: Option<[u8; 4]>,
     ) -> Result<(), PaintError> {
         let parent = canvas.group(clip)?;
-        if canvas.paint_bounds.is_some() {
+        if let Some((_, bounds)) = self.observed.filter(|(prior, _)| *prior == clip) {
+            if let Some(bounds) = bounds {
+                canvas.extend_paint_bounds(bounds);
+            }
+        } else if canvas.paint_bounds.is_some() {
             let rect = self.painted.bounds();
             let origin = [rect.min().x() + clip[0], rect.min().y() + clip[1]];
             if let ui::UiVisual::Text { layout, shadow, .. } = self.painted.visual() {
@@ -194,6 +200,20 @@ impl Slot<'_> {
         Ok(true)
     }
 
+    /// The layout and texture generation already match. After animation visibility
+    /// checks, a static sprite can reuse even its snapped nine-slice placement.
+    pub(super) fn replay_sprite(
+        &self,
+        canvas: &mut Canvas<'_>,
+        clip: [f32; 4],
+    ) -> Result<bool, PaintError> {
+        let Some(leaf) = self.entry.as_ref().filter(|leaf| leaf.label.is_none()) else {
+            return Ok(false);
+        };
+        leaf.replay(canvas, clip, None)?;
+        Ok(true)
+    }
+
     /// A sprite can reuse its atlas lookup while its source region and geometry stay authored.
     pub(super) fn sprite_tint(node: &DrawNode, drawn: &json_ui::Animated) -> Option<[u8; 4]> {
         match &node.draw {
@@ -232,6 +252,7 @@ impl Slot<'_> {
         }
         *self.rebuilt += 1;
         let first = canvas.nodes.len();
+        let isolated = canvas.paint_bounds == Some(None);
         paint(canvas)?;
         let emitted = &canvas.nodes[first..];
         let leaf = match emitted {
@@ -250,6 +271,7 @@ impl Slot<'_> {
             node: node.clone(),
             label: label.map(|(text, face)| (text.to_owned(), face)),
             painted: leaf.clone(),
+            observed: isolated.then_some((clip, canvas.paint_bounds.flatten())),
         }));
         Ok(())
     }

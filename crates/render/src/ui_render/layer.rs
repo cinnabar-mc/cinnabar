@@ -263,6 +263,28 @@ pub(super) fn draw_batches<'w>(
     }
     pass.set_vertex_buffer(0, vertices.slice(..));
     pass.set_index_buffer(indices.slice(..), wgpu::IndexFormat::Uint32);
+    // A held HUD still inverts its crosshair over the new scene. Its native
+    // clip and complete index range are already resolved in the screen plan.
+    if let [(index, batch, location)] = batches
+        && batch.blend_mode == UI_BLEND_INVERT
+        && viewport.is_none()
+        && damage.is_none()
+        && skip.is_none()
+        && extent == gpu.viewport_size
+        && output_extent.is_none_or(|output| output == extent)
+        && let Some(Some(plan)) = gpu.screen.get()
+        && let Ok(at) = plan.inverts.binary_search_by_key(index, |entry| entry.0)
+        && plan.inverts[at].1.bucket == location.bucket
+        && gpu.batches.get(*index) == Some(*batch)
+    {
+        let (_, state, range) = &plan.inverts[at];
+        state.bind(&mut None, pass, gpu);
+        if let Some((profile, stage)) = profile {
+            profile.record_draw(stage, range.end - range.start);
+        }
+        pass.draw_indexed(range.clone(), 0, 0..1);
+        return true;
+    }
     let draws = merged_draws(
         batches,
         |batch| batch_commands(batch, extent, output_extent, skip, damage, viewport),

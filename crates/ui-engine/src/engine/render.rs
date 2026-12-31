@@ -275,8 +275,7 @@ fn paint(
         .map(RetainedPaint::invalidate)
         .unwrap_or_default();
     let recording = replayed.is_none() && retained.is_some();
-    let inputs =
-        (recording && (base.is_some() || reusable(&art))).then(|| PaintInputs::of(&*frame, &art));
+    let start_id = *frame.next;
     let clip = retained.as_deref().and_then(RetainedPaint::clip);
     let start = frame.nodes.len();
     let px = frame.metrics.scale.get() * FONT_DESIGN_PIXEL_TEXELS as f32;
@@ -392,13 +391,13 @@ fn paint(
             .lock()
             .unwrap_or_else(|poison| poison.into_inner())
             .events_fired();
-        let Some(inputs) = inputs else {
+        if base.is_none() && !reusable(&art) {
             retained.remember_transient(animation, events_fired);
             return Ok(Some(painted));
-        };
+        }
         kept_nodes.extend_from_slice(&frame.nodes[start..base_end]);
         retained.remember(Painted {
-            inputs,
+            inputs: PaintInputs::of(frame, &art, (start, start_id)),
             layout: Arc::downgrade(&render.nodes),
             textures: textures.set.revision(&atlas),
             events_fired,

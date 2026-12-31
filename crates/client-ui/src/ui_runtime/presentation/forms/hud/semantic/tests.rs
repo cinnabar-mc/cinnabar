@@ -854,6 +854,11 @@ fn sidebar_owner_names_and_boss_changes_rebuild_only_their_components() {
         cache.model.sidebar.as_ref().unwrap().rows[0],
         ("Player".into(), "8".into())
     );
+    // An unrelated owner revision leaves the presented row and its bindings intact.
+    fixture
+        .names
+        .replace([(17, Arc::from("Player")), (18, Arc::from("Other"))]);
+    assert_eq!(fixture.check(&mut cache), HudChanges::default());
     fixture.hide_sidebar = true;
     assert_eq!(
         fixture.check(&mut cache),
