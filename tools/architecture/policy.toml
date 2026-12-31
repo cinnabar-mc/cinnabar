@@ -1292,7 +1292,7 @@ exports = [
 [[crates]]
 name = "launcher-host"
 path = "crates/launcher-host"
-allowed_dependencies = ["cosmetics", "bridge", "crash-report", "launcher", "mod-api", "protocol", "render-api", "resource-pack", "server-experience", "test-time", "ui", "update-manifest", "update-installer"]
+allowed_dependencies = ["assets", "cosmetics", "bridge", "crash-report", "launcher", "mod-api", "protocol", "render-api", "resource-pack", "server-experience", "test-time", "ui", "update-manifest", "update-installer"]
 forbidden_transitive_dependencies = ["app", "cinnabar", "client-ui", "render", "mod-host", "wasmtime*"]
 test_support_features = ["test-support"]
 

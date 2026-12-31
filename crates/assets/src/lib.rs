@@ -68,6 +68,7 @@ pub mod starter_skins;
 pub mod stem;
 pub mod texture;
 pub mod ui;
+pub mod vanilla_music;
 pub mod vanilla_pack;
 mod vanilla_refs;
 pub mod vocabulary;

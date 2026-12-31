@@ -1,7 +1,10 @@
 //! Android's local-install probe: `PackageManager` reads for the decision in
 //! [`launcher::ownership::android`].
 
-use std::sync::{Once, OnceLock};
+use std::{
+    path::PathBuf,
+    sync::{Once, OnceLock},
+};
 
 use jni::{
     JNIEnv, JavaVM,
@@ -83,6 +86,13 @@ pub(super) fn probe() -> LocalProbe {
     probe.local()
 }
 
+/// Path of the installed APK for `package`, or `None` when absent or unreadable.
+pub(crate) fn package_source_dir(package: &str) -> Option<PathBuf> {
+    with_packages(|packages| packages.source_dir(package).ok().flatten())
+        .ok()
+        .flatten()
+}
+
 /// Runs `read` over this app's `PackageManager`.
 fn with_packages<T>(read: impl FnOnce(&mut Jni<'_, '_>) -> T) -> jni::errors::Result<T> {
     with_context(|env, context| {
@@ -150,6 +160,19 @@ fn clearing<'local, T>(
 struct Jni<'a, 'local> {
     env: &'a mut JNIEnv<'local>,
     manager: JObject<'local>,
+}
+
+impl Jni<'_, '_> {
+    /// `ApplicationInfo.sourceDir` of `package`, or `None` when it is absent or unreadable.
+    fn source_dir(&mut self, package: &str) -> Result<Option<PathBuf>, ReadFailed> {
+        self.read(|env, manager| {
+            let info = package_info(env, manager, package, 0)?;
+            let source = env
+                .get_field(&info, "sourceDir", "Ljava/lang/String;")?
+                .l()?;
+            Ok(optional_string(env, source)?.map(PathBuf::from))
+        })
+    }
 }
 
 impl<'local> Jni<'_, 'local> {

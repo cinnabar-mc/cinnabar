@@ -13,8 +13,10 @@ use super::Sources;
 /// One run's inputs, output directory and limits.
 pub struct Options {
     pub sources: Sources,
-    /// Holds the unpacked sample pack and the Java font cache.
+    /// Holds the unpacked sample pack, the Java font cache and the extracted music pack.
     pub workspace: PathBuf,
+    /// A local installed game's `vanilla_music` pack, when one was found.
+    pub music_pack: Option<PathBuf>,
     pub out: PathBuf,
     /// Carriers to build, plus the carriers they read; empty builds every carrier.
     pub only: Vec<String>,

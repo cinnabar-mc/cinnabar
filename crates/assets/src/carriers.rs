@@ -70,6 +70,9 @@ pub enum Input {
     /// The pinned behavior-pack source used by world block visuals, biomes, and authored
     /// entity and item facts.
     BehaviorPack,
+    /// An optional local installed game's `vanilla_music` pack, read for omitted music and
+    /// nether ambience; absent leaves the bank as the sample pack alone.
+    MusicPack,
     /// The source manifest the compiler embeds.
     Manifest(&'static str),
     File(&'static str),
@@ -445,7 +448,7 @@ pub const ACTOR: Carrier = Carrier {
     )
 };
 pub const AUDIO_BANK: Carrier = Carrier {
-    inputs: &[Input::Pack],
+    inputs: &[Input::Pack, Input::MusicPack],
     ..carrier(
         "audio-bank",
         "Compiling sound bank",

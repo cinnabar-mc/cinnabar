@@ -52,7 +52,8 @@ impl Pending {
 pub(super) fn assets_needed(layout: &InstallLayout) -> bool {
     layout.is_installed()
         && (!prepare::selection(layout).is_ok_and(|selection| selection.is_current())
-            || !prepare::vanilla_textures_kept(layout))
+            || !prepare::vanilla_textures_kept(layout)
+            || launcher_host::vanilla_music::needs_preparation(layout))
 }
 
 /// Desktop setup never downloads a server, even when the host can run local worlds.

@@ -37,6 +37,7 @@ fn context(options: &Options) -> Result<Context, Box<dyn Error>> {
         options.workspace.clone(),
         options.out.clone(),
         options.clouds_override.clone(),
+        options.music_pack.clone(),
     )
 }
 
@@ -444,6 +445,7 @@ fn command(carrier: &Carrier, context: &Context) -> Result<Command, Box<dyn Erro
         },
         Recipe::AudioBank => Command::AudioBank {
             pack,
+            music_pack: context.music_pack.clone(),
             out,
             report: report(),
         },

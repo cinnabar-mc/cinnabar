@@ -33,6 +33,7 @@ pub(super) struct Context {
     pub pack: PackPaths,
     pub out: PathBuf,
     pub clouds_override: Option<PathBuf>,
+    pub music_pack: Option<PathBuf>,
 }
 
 impl Context {
@@ -41,15 +42,26 @@ impl Context {
         workspace: PathBuf,
         out: PathBuf,
         clouds_override: Option<PathBuf>,
+        music_pack: Option<PathBuf>,
     ) -> Result<Self, Box<dyn Error>> {
         let source = VanillaSource::read(&sources.resolve(VANILLA_MANIFEST))?;
         let pack = source.local_paths(&workspace)?;
+        if let Some(music_pack) = &music_pack
+            && !assets::vanilla_music::is_pack_dir(music_pack)
+        {
+            return Err(format!(
+                "music pack at {} is not a vanilla_music resource pack",
+                music_pack.display()
+            )
+            .into());
+        }
         Ok(Self {
             sources,
             workspace,
             pack,
             out,
             clouds_override,
+            music_pack,
         })
     }
 
@@ -127,7 +139,7 @@ pub(crate) fn kit_files(sources: &Sources) -> Result<Vec<String>, Box<dyn Error>
                 Input::JavaFont => {
                     files.insert(java_font::MANIFEST.to_owned());
                 }
-                Input::Pack | Input::BehaviorPack => {}
+                Input::Pack | Input::BehaviorPack | Input::MusicPack => {}
             }
             // OreUI artwork resolves beside its manifest.
             if let (Recipe::OreUiIcons, Input::Manifest(path)) = (carrier.recipe, input) {
@@ -340,6 +352,20 @@ fn fingerprint(
                     b"behavior-pack"
                 });
                 field(&assets::canonical_source_manifest_sha256(&manifest));
+            }
+            Input::MusicPack => {
+                field(b"music-pack");
+                match &context.music_pack {
+                    Some(pack) => {
+                        let files = assets::vanilla_music::sound_files(pack)?;
+                        field(files.len().to_string().as_bytes());
+                        for file in files {
+                            field(file.stem.as_bytes());
+                            field(digests.sha256(&file.path)?.as_bytes());
+                        }
+                    }
+                    None => field(b"none"),
+                }
             }
             Input::Manifest(path) | Input::File(path) => {
                 field(path.as_bytes());
