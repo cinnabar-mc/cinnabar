@@ -137,6 +137,7 @@ impl RuntimeStage {
             | Self::ActorPreparation
             | Self::UiPublication
             | Self::UiPreparation
+            | Self::ModFrame
             | Self::Particles
             | Self::Audio
             | Self::BlockEntities
@@ -157,6 +158,7 @@ impl RuntimeStage {
             | Self::ActorEquipment
             | Self::ActorLayers
             | Self::ActorEffects => (Main, NestedUnder(Self::ActorPreparation)),
+            Self::ActorAttachments => (Main, NestedUnder(Self::ActorEffects)),
             Self::ActorPoseSampling => (Main, NestedUnder(Self::ActorBodySampling)),
             Self::UiFrameBuild | Self::UiNametags => (Main, NestedUnder(Self::UiPublication)),
             Self::ActorGeometrySetup | Self::ActorArtworkSetup | Self::ActorEquipmentSetup => {
