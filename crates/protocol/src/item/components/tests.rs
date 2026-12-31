@@ -999,6 +999,21 @@ fn use_modifiers_retain_the_always_start_policy() {
         assert_eq!(parse_components(&root).unwrap().use_start_always, always);
     }
 }
+
+#[test]
+fn legacy_armor_protection_requires_a_wearable_declaration() {
+    let bytes = compound(
+        "",
+        &[compound(
+            "components",
+            &[compound("minecraft:armor", &[int("protection", 6)])],
+        )],
+    );
+    let facts = parse_components(&bytes).unwrap();
+    assert!(!facts.wearable_declared);
+    assert_eq!(facts.wearable_protection, None);
+}
+
 #[test]
 fn legacy_armor_and_other_registry_fields_survive_network_decoding() {
     for (protection, expected) in [(None, Some(6)), (Some(0), Some(0)), (Some(-1), None)] {

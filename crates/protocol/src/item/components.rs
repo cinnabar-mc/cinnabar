@@ -412,8 +412,11 @@ pub(super) fn parse_components(bytes: &[u8]) -> Option<ItemComponents> {
         ),
         wearable_declared: component("minecraft:wearable").is_some(),
         wearable_protection: component("minecraft:wearable")
-            .and_then(|wearable| wearable.field("protection"))
-            .or_else(|| component("minecraft:armor")?.field("protection"))
+            .and_then(|wearable| {
+                wearable
+                    .field("protection")
+                    .or_else(|| component("minecraft:armor")?.field("protection"))
+            })
             .and_then(|value| match value {
                 Nbt::Short(value) | Nbt::Int(value) | Nbt::Long(value)
                     if (0..=i64::from(i32::MAX)).contains(&value) =>
