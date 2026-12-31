@@ -361,6 +361,27 @@ fn incoming_wrapped_rows_keep_the_same_messages_in_place() {
 }
 
 #[test]
+fn reopening_chat_keeps_the_history_factory_and_layout() {
+    let engine = engine();
+    let mut store = ui::ChatStore::default();
+    for index in 0..40 {
+        append(&mut store, &format!("Message {index}"));
+    }
+    let mut screen = ChatScreen::default();
+    paint(&mut screen, &engine, &store);
+    let shown = paint(&mut screen, &engine, &store);
+    let passes = screen.screen.passes;
+    screen.close();
+    assert_eq!(paint(&mut screen, &engine, &store), shown);
+    assert_eq!(screen.rows.rebuilt, 0);
+    assert_eq!(screen.screen.passes, passes);
+    screen.close();
+    append(&mut store, "New");
+    paint(&mut screen, &engine, &store);
+    assert_eq!(screen.rows.rebuilt, 1);
+}
+
+#[test]
 fn bottom_follow_resumes_after_scrolling_down_and_reopening() {
     let engine = engine();
     let mut store = ui::ChatStore::default();

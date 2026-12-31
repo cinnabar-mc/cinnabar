@@ -165,6 +165,7 @@ pub struct HudScreens {
     chat_mentions_only_self: bool,
     crosshair_data: Arc<DataSource>,
     model_clocks: BTreeMap<String, f64>,
+    scene_clocks_added: bool,
     hunger_animation: HungerAnimation,
     /// The HUD context, kept while the engine context, placement and chat width stay.
     context: crate::hud_placement::PlacedContext<(crate::hud_placement::HudPlacement, f64)>,
@@ -179,6 +180,7 @@ pub struct HudScreens {
 /// One HUD screen's retained paint and the HUD state it was painted from.
 #[derive(Default)]
 struct RetainedHud {
+    cursor_only: bool,
     hidden: ui::mod_hud::HiddenElements,
     paint: RetainedPaint,
     /// The native renderers' state, item icons, and chat and mention colours the retained paint
@@ -218,17 +220,24 @@ impl RetainedHud {
         self.drawn
             .as_ref()
             .is_some_and(|(drawn, drawn_icons, drawn_colors)| {
-                drawn.paints_as(paint) && drawn_icons.as_slice() == icons && *drawn_colors == colors
+                let same = if self.cursor_only {
+                    drawn.crosshair == paint.crosshair
+                        && drawn.crosshair_blend == paint.crosshair_blend
+                } else {
+                    drawn.paints_as(paint)
+                };
+                same && drawn_icons.as_slice() == icons && *drawn_colors == colors
             })
             && self.hunger_holds(paint, hunger)
     }
 
     /// Whether every hunger control draws at its next update what it last drew.
     fn hunger_holds(&self, paint: &HudPaint, hunger: &HungerAnimation) -> bool {
-        self.hunger.iter().all(|control| {
-            let next = hunger.next(&control.key, control.instance);
-            paint.hunger.draws_alike(control.updates, next)
-        })
+        !paint.hunger.saturation_empty
+            || self.hunger.iter().all(|control| {
+                let next = hunger.next(&control.key, control.instance);
+                paint.hunger.draws_alike(control.updates, next)
+            })
     }
 }
 
@@ -319,7 +328,11 @@ impl HudScreens {
                 if changes.text {
                     self.model_clocks = hud_clocks(model);
                 }
-                self.clocks.clone_from(&self.model_clocks);
+                // Scene overrides last until the next main HUD. A fade alone changes no clocks.
+                if changes.text || self.scene_clocks_added {
+                    self.clocks.clone_from(&self.model_clocks);
+                    self.scene_clocks_added = false;
+                }
                 // Only the last step's handle is kept, so none of them copies the data to write it.
                 drop(self.bindings.update(model, changes));
                 if changes.status || self.opacity != Some(opacity) {
@@ -330,6 +343,7 @@ impl HudScreens {
                 self.bindings.set_components(&self.touch.view.components)
             }
         };
+        self.scene_clocks_added |= !scene_clock.is_empty();
         self.clocks.extend(
             scene_clock
                 .iter()
@@ -478,6 +492,12 @@ impl HudScreens {
                 hunger_animation.advance(&control.key, control.instance);
             }
         } else {
+            // A pack can put other native renderers on its overlay. Keep their dependencies.
+            retained.cursor_only = crosshair
+                && screen.nodes().iter().all(|node| {
+                    !matches!(&node.draw, json_ui::Draw::Custom { renderer, .. }
+                    if renderer != crate::hud_renderers::CURSOR_RENDERER)
+                });
             retained.hidden = hidden;
             // Each screen keeps the other's states, which its own paint retains.
             for element in ui::mod_hud::VanillaElement::ALL {
@@ -489,8 +509,13 @@ impl HudScreens {
             }
             retained.effect_bounds = effect_bounds.get();
             retained.cursors = cursors.into_inner();
-            retained.drawn = matches!(drawn, Ok(Some(_)))
-                .then(|| (paint.clone(), icons.to_vec(), [color, mention]));
+            // A fade can repaint with unchanged native rows and icons. An overlay changing
+            // from cursor-only to other controls needs the full set of inputs again.
+            if !matches!(drawn, Ok(Some(_))) {
+                retained.drawn = None;
+            } else if !reuse || crosshair {
+                retained.drawn = Some((paint.clone(), icons.to_vec(), [color, mention]));
+            }
             retained.hunger = advanced.into_inner();
         }
         drawn
@@ -537,6 +562,16 @@ impl HudScreens {
         now: f64,
     ) -> bool {
         engine.repeat_retained(&self.retained(crosshair).paint, now)
+    }
+
+    /// The main HUD paint owns the node indices recorded by its held fades.
+    pub fn patch_hud_fades(
+        &mut self,
+        engine: &FormEngine,
+        now: f64,
+        patch: impl FnMut(usize, &mut ui::UiNode, u8, u8) -> bool,
+    ) -> bool {
+        self.hud_paint.paint.patch_fades(engine, now, patch)
     }
 
     /// Advances the hunger controls a reused paint of the HUD screen, or the crosshair overlay,

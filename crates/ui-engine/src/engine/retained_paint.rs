@@ -64,10 +64,11 @@ pub(super) struct PaintInputs {
 }
 
 impl PaintInputs {
-    /// What a paint into `frame` under `art`, beginning now, reads.
-    pub(super) fn of(frame: &PaintFrame<'_>, art: &ScreenArt<'_>) -> Self {
+    /// Snapshot a settled paint's inputs, using its original output cursor.
+    /// Moving paints need no copy of the clock map or view state.
+    pub(super) fn of(frame: &PaintFrame<'_>, art: &ScreenArt<'_>, start: (usize, u32)) -> Self {
         Self {
-            start: (frame.nodes.len(), *frame.next),
+            start,
             metrics: frame.metrics,
             solid_page: frame.solid_page,
             safe_area: frame.safe_area,
@@ -118,7 +119,7 @@ impl RetainedPaint {
     pub fn forget(&mut self) {
         self.controls = Default::default();
         self.required.clear();
-        self.invalidate();
+        drop(self.invalidate());
     }
 
     /// Number of eligible leaves painted from scratch in the last partial paint.
@@ -126,10 +127,14 @@ impl RetainedPaint {
         self.controls.rebuilt
     }
 
-    /// A failed or incomplete paint cannot replay. Its independently keyed texture requests can.
-    pub(super) fn invalidate(&mut self) {
-        self.last = None;
+    /// Retires the old recording before painting, keeping its empty node storage for
+    /// the replacement. A failed or incomplete paint leaves nothing to replay.
+    pub(super) fn invalidate(&mut self) -> Vec<UiNode> {
         self.transient = None;
+        self.last.take().map_or_else(Vec::new, |mut old| {
+            old.nodes.clear();
+            old.nodes
+        })
     }
 
     pub(super) fn remember_transient(&mut self, animation: AnimationRecord, events: u64) {
@@ -181,6 +186,39 @@ impl RetainedPaint {
             && animator.pending_events() == events
     }
 
+    /// Advances a HUD paint whose only changed output is visible leaf opacity.
+    /// Rejecting a leaf invalidates the partial paint so a normal draw can replace it.
+    pub fn patch_fades(
+        &mut self,
+        engine: &super::FormEngine,
+        now: f64,
+        mut patch: impl FnMut(usize, &mut UiNode, u8, u8) -> bool,
+    ) -> bool {
+        let Some(last) = self.last.as_mut() else {
+            return false;
+        };
+        let mut animator = engine.animator();
+        let events = animator.pending_events();
+        if animator.events_fired() != last.events_fired
+            || !animator.can_replay(&last.animation)
+            || animator.replay(&last.animation, now)
+            || animator.pending_events() != events
+        {
+            return false;
+        }
+        let start = last.inputs.start.0;
+        let ok = animator.patch_fades(&mut last.animation, |index, before, after| {
+            index
+                .checked_sub(start)
+                .and_then(|offset| last.nodes.get_mut(offset))
+                .is_some_and(|node| patch(index, node, before, after))
+        });
+        if !ok {
+            drop(self.invalidate());
+        }
+        ok
+    }
+
     pub(super) fn clip(&self) -> Option<([f32; 4], ui::UiNodeId)> {
         self.last.as_ref()?.clip
     }
@@ -198,7 +236,7 @@ impl RetainedPaint {
         let last = self.last.as_ref()?;
         if last.animation.waits_for_render()
             || last.base != base
-            || !last.layout.ptr_eq(&Arc::downgrade(&render.nodes))
+            || !std::ptr::eq(last.layout.as_ptr(), Arc::as_ptr(&render.nodes))
             || !last.inputs.matches(frame, &art)
         {
             return None;

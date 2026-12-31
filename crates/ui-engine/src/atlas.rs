@@ -278,6 +278,8 @@ pub struct ServerAtlas {
     native_enabled: bool,
     native: native_sheets::NativeSheets,
     work: ImageWork,
+    /// Shared by the frame's screens, beginning at the first uncached decode.
+    decode_deadline: Option<Duration>,
     /// Changes whenever what a sprite lookup or residency check reads changes.
     revision: Revision,
     /// When set, pack images and sidecars for vanilla hotbar sprites are ignored.
@@ -286,6 +288,10 @@ pub struct ServerAtlas {
 
 /// Decode time a frame spends inline before spilling misses to workers or a later frame.
 const INLINE_DECODE_BUDGET: Duration = Duration::from_millis(2);
+const WORKER_INLINE_BUDGET: Duration = Duration::from_micros(250);
+const WORKER_INLINE_BYTES: usize = 64 * 1024;
+/// Highly compressed sheets can be small on disk and still expand to millions of pixels.
+const WORKER_INLINE_PIXELS: u64 = 256 * 256;
 /// Decoded pixels kept for repacking evicted textures.
 const MAX_DECODED_BYTES: usize = 32 * 1024 * 1024;
 /// Remembered undecodable keys and settled fallback lookups.
@@ -313,12 +319,25 @@ enum DecodeOn {
     Later,
 }
 
+/// Start the frame's window only for real work. A missing pack key or cached image
+/// ahead of a later screen must not exhaust that screen's budget every frame.
+fn within_budget(work: &ImageWork, deadline: &mut Option<Duration>) -> bool {
+    if deadline.is_none() {
+        *deadline = work.deadline(if work.workers {
+            WORKER_INLINE_BUDGET
+        } else {
+            INLINE_DECODE_BUDGET
+        });
+    }
+    work.before(*deadline)
+}
+
 impl DecodeOn {
     /// Small encodings decode inline within the budget; workers take the rest, and without
     /// workers everything decodes inline once the budget allows.
     fn choose(workers: bool, within_budget: bool, encoded_bytes: usize) -> Self {
         match (workers, within_budget) {
-            (true, true) if encoded_bytes as u64 <= MAX_INLINE_TEXTURE_BYTES => Self::Inline,
+            (true, true) if encoded_bytes <= WORKER_INLINE_BYTES => Self::Inline,
             (true, _) => Self::Worker,
             (false, true) => Self::Inline,
             (false, false) => Self::Later,
@@ -354,14 +373,19 @@ impl Decodes {
 
     /// `key`'s pixels at `size`: cached, decoded inline, queued on a worker,
     /// or left for a later frame (`None` until then).
-    fn get(&mut self, key: &str, source: &Source, decode_on: DecodeOn) -> Option<Arc<Vec<u8>>> {
+    fn get(
+        &mut self,
+        key: &str,
+        source: &Source,
+        decode_on: impl FnOnce() -> DecodeOn,
+    ) -> Option<Arc<Vec<u8>>> {
         if let Some(pixels) = self.pixels.get(key) {
             return Some(Arc::clone(pixels));
         }
         if self.failed(key) || self.jobs.pending() == Some(key) {
             return None;
         }
-        match decode_on {
+        match decode_on() {
             DecodeOn::Inline => {
                 self.store(key.to_owned(), decode(&source.bytes, source.packed));
                 return self.pixels.get(key).cloned();
@@ -470,6 +494,7 @@ impl ServerAtlas {
     /// Runs image work on the host's clock and threads.
     pub fn with_image_work(mut self, work: ImageWork) -> Self {
         self.work = work;
+        self.decode_deadline = None;
         self
     }
 
@@ -712,27 +737,29 @@ impl ServerAtlas {
                 });
             (area, *key)
         });
-        let deadline = self.work.deadline(INLINE_DECODE_BUDGET);
+        if self.residency.frame_starts.is_none() {
+            // Standalone callers do not mark frame boundaries.
+            self.decode_deadline = None;
+        }
         let mut changed = Vec::new();
         let mut overflow = Vec::new();
         for key in missing {
             if !self.residency.resident.contains_key(key)
-                && let Some(page) = self.place(key, self.work.before(deadline), &mut overflow)
+                && let Some(page) = self.place(key, &mut overflow)
             {
                 changed.push(page);
             }
         }
         // Large images claimed their slots above, so smaller overflow only takes what is left.
         for (key, source) in overflow {
-            let slotted = self.native_enabled
-                && !source.is_fitted()
-                && self.place_in_slot(key, &source, self.work.before(deadline));
+            let slotted =
+                self.native_enabled && !source.is_fitted() && self.place_in_slot(key, &source);
             if !slotted {
                 self.count_unplaced(key);
             }
         }
         for key in shrunk {
-            self.promote(key, self.work.before(deadline));
+            self.promote(key);
         }
         changed.sort_unstable();
         changed.dedup();
@@ -762,12 +789,7 @@ impl ServerAtlas {
     /// Pack `key`'s decoded pixels, returning the shared page it landed on; `None` when it has a
     /// slot instead, while its decode is pending, or when no page has room, which adds it to
     /// `overflow`.
-    fn place<'a>(
-        &mut self,
-        key: &'a str,
-        within_budget: bool,
-        overflow: &mut Vec<(&'a str, Source)>,
-    ) -> Option<usize> {
+    fn place<'a>(&mut self, key: &'a str, overflow: &mut Vec<(&'a str, Source)>) -> Option<usize> {
         let (size, rgba, source) = if let Some(image) = self.client_rasters.get(key) {
             (image.dimensions(), Arc::new(image.pixels().to_vec()), None)
         } else {
@@ -780,12 +802,18 @@ impl ServerAtlas {
                 || self.native_enabled
                     && (source.is_fitted() || self.slots.claimed(key))
                     && !self.is_native_sheet(key)
-                    && self.place_in_slot(key, &source, within_budget)
+                    && self.place_in_slot(key, &source)
             {
                 return None;
             }
-            let decode_on = DecodeOn::choose(self.work.workers, within_budget, source.bytes.len());
-            let rgba = self.decodes.get(key, &source, decode_on)?;
+            let [width, height] = source.size;
+            let small = u64::from(width) * u64::from(height) <= WORKER_INLINE_PIXELS;
+            let rgba = self.decodes.get(key, &source, || {
+                let work = &self.work;
+                let inline = (!work.workers || work.clock.is_none() || small)
+                    && within_budget(work, &mut self.decode_deadline);
+                DecodeOn::choose(work.workers, inline, source.bytes.len())
+            })?;
             (source.packed, rgba, Some(source))
         };
         // A surface can paint before the roster. Spare its previous frame as well.

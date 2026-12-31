@@ -77,6 +77,7 @@ struct Fixture {
     layouts: TextLayoutCache,
     solid_page: u16,
     opacity_scale: Option<f32>,
+    observed: Option<[f32; 4]>,
 }
 
 impl Fixture {
@@ -131,6 +132,7 @@ impl Fixture {
             layouts: TextLayoutCache::new(4, 1 << 20),
             solid_page: 0,
             opacity_scale: None,
+            observed: None,
         }
     }
 
@@ -156,6 +158,17 @@ impl Fixture {
 
     /// Draws and ends one frame at `now`, through the retained paint when `retained`.
     fn frame(&mut self, now: f64, reuse: bool, retained: bool) -> (Vec<UiNode>, u32) {
+        self.formatted_frame(now, reuse, retained, None)
+    }
+
+    /// Draw with the HUD's post-localization formatting hook, which can change without layout.
+    fn formatted_frame(
+        &mut self,
+        now: f64,
+        reuse: bool,
+        retained: bool,
+        text_format: Option<crate::engine::TextFormat<'_>>,
+    ) -> (Vec<UiNode>, u32) {
         let metrics = TextMetrics::for_viewport([400, 320], DpiScale::new(1.0).unwrap(), Some(1));
         let px = metrics.scale.get() * FONT_DESIGN_PIXEL_TEXELS as f32;
         let mut nodes = Vec::new();
@@ -171,6 +184,7 @@ impl Fixture {
             layouts,
             solid_page,
             opacity_scale,
+            observed,
         } = self;
         let mut frame = PaintFrame {
             layouts,
@@ -188,7 +202,13 @@ impl Fixture {
         };
         let context = Context::desktop();
         let at = |root| (root, px, [0; 3]);
+        let bounds = [crate::engine::PaintBounds::default()];
         let art = ScreenArt {
+            select_paint: Some(crate::engine::PaintSelection {
+                bounds: &bounds,
+                select: &|_, _| Some((0, false)),
+            }),
+            text_format,
             opacity_scale: *opacity_scale,
             ..ScreenArt::default()
         };
@@ -222,6 +242,7 @@ impl Fixture {
                 .unwrap();
         }
         engine.animator().end_frame();
+        *observed = bounds[0].get();
         (nodes, next)
     }
 }
@@ -645,8 +666,15 @@ fn settled_retained_paint_tracks_opacity_changes() {
     let mut fixture = Fixture::new();
     fixture.frame(0.0, true, true);
     let opaque = fixture.frame(2.0, true, true);
+    let storage = &mut fixture.retained.last.as_mut().unwrap().nodes;
+    storage.reserve(32);
+    let capacity = storage.capacity();
     fixture.opacity_scale = Some(0.4);
     let faded = fixture.frame(2.0, true, true);
+    assert_eq!(
+        fixture.retained.last.as_ref().unwrap().nodes.capacity(),
+        capacity
+    );
     assert_ne!(faded, opaque);
     assert_eq!(faded, fixture.frame(2.0, true, false));
     fixture.opacity_scale = None;
@@ -843,7 +871,9 @@ fn changing_a_hud_timer_only_rebuilds_its_own_leaf() {
             fixture.retained.rebuilt_controls(),
             if step == 0 { 3 } else { 1 }
         );
+        let bounds = fixture.observed.expect("scoreboard ink");
         assert_eq!(actual, fixture.frame(0.0, false, false));
+        assert_eq!(Some(bounds), fixture.observed);
     }
 }
 
@@ -870,4 +900,156 @@ fn hiding_a_sibling_keeps_following_labels_cached() {
         );
         assert_eq!(retained, fixture.frame(0.0, false, false));
     }
+}
+
+/// A title fade reuses the shaped label, but a text change invalidates it immediately.
+#[test]
+fn fading_labels_reuse_layout_and_keep_current_text_and_color() {
+    let mut fixture = Fixture::showing(
+        ImageWork::inline(),
+        json!({
+            "namespace":"fixture",
+            "fade":{"anim_type":"alpha","from":1,"to":0,"duration":1},
+            "root":{"type":"panel","size":[100,80],"controls":[
+                {"title":{"type":"label","size":[50,20],"text":"#text","anims":["@fixture.fade"],
+                    "bindings":[{"binding_name":"#title","binding_name_override":"#text"}]}}
+            ]}
+        }),
+    );
+    for (now, title, rebuilt) in [
+        (0.0, "02", 1),
+        (0.25, "02", 0),
+        (0.5, "20", 1),
+        (0.75, "20", 0),
+    ] {
+        Arc::make_mut(&mut fixture.data).set_global("#title", json_ui::Scalar::Text(title.into()));
+        let actual = fixture.frame(now, false, true);
+        assert!(!actual.0.is_empty());
+        assert_eq!(fixture.retained.rebuilt_controls(), rebuilt);
+        assert_eq!(actual, fixture.frame(now, false, false));
+    }
+}
+
+/// A scoreboard update beside a fading pack image keeps the image's atlas region and
+/// the unchanged label's layout, while the fade still reaches the emitted color.
+#[test]
+fn a_pack_fade_and_score_change_rebuild_only_the_changed_label() {
+    let mut fixture = Fixture::showing(
+        ImageWork::inline(),
+        json!({"namespace":"fixture",
+        "fade":{"anim_type":"alpha","from":1,"to":0,"duration":1},
+        "root":{"type":"panel","size":[100,80],"controls":[
+            {"panel":{"type":"panel","propagate_alpha":true,"anims":["@fixture.fade"],
+                "controls":[
+                    {"icon":{"type":"image","texture":"textures/fixture","size":[16,16]}},
+                    {"title":{"type":"label","text":"Score","size":[50,20]}}
+                ]}},
+            {"score":{"type":"label","size":[50,20],"text":"#text",
+                "bindings":[{"binding_name":"#score","binding_name_override":"#text"}]}}
+        ]}}),
+    );
+    let mut png = Vec::new();
+    image::RgbaImage::from_pixel(16, 16, image::Rgba([255; 4]))
+        .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+        .unwrap();
+    fixture.engine.set_server_atlas(
+        ServerAtlas::new(&[("textures/fixture.png".into(), png)], None, 1)
+            .with_image_work(ImageWork::inline()),
+        1,
+    );
+    for (now, score, heading, rebuilt, alpha) in [
+        (0.0, "10", "Score", 3, 255),
+        (0.25, "10", "Score", 0, 191),
+        (0.5, "11", "Score", 1, 128),
+        (0.75, "11", "Points", 1, 64),
+    ] {
+        Arc::make_mut(&mut fixture.data).set_global("#score", json_ui::Scalar::Text(score.into()));
+        let format =
+            |node: &json_ui::DrawNode, _: &str| (node.name == "title").then(|| heading.to_owned());
+        let actual = fixture.formatted_frame(now, false, true, Some(&format));
+        assert_eq!(fixture.retained.rebuilt_controls(), rebuilt);
+        assert!(actual.0.iter().any(|node| matches!(
+            node.visual(),
+            ui::UiVisual::Sprite { color, .. } | ui::UiVisual::StyledSprite { color, .. }
+                if color[3] == alpha
+        )));
+        assert_eq!(
+            actual,
+            fixture.formatted_frame(now, false, false, Some(&format))
+        );
+    }
+}
+
+/// One image produces nine draws with the same control key. A repaint must keep
+/// each piece's own UVs and bounds without re-resolving them in turn.
+#[test]
+fn a_repaint_reuses_each_slice_of_a_pack_panel() {
+    let mut fixture = Fixture::showing(
+        ImageWork::inline(),
+        json!({"namespace":"fixture","root":{"type":"panel","size":[100,80],"controls":[
+            {"background":{"type":"image","texture":"textures/fixture","size":[40,24]}}
+        ]}}),
+    );
+    let mut png = Vec::new();
+    image::RgbaImage::from_pixel(16, 16, image::Rgba([255; 4]))
+        .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+        .unwrap();
+    fixture.engine.set_server_atlas(
+        ServerAtlas::new(
+            &[
+                ("textures/fixture.png".into(), png),
+                (
+                    "textures/fixture.json".into(),
+                    br#"{"nineslice_size":4,"base_size":[16,16]}"#.to_vec(),
+                ),
+            ],
+            None,
+            1,
+        )
+        .with_image_work(ImageWork::inline()),
+        1,
+    );
+    let first = fixture.frame(0., false, true);
+    assert_eq!(fixture.screen.nodes().len(), 9);
+    assert_eq!(fixture.retained.rebuilt_controls(), 9);
+    assert_eq!(fixture.frame(0.1, false, true), first);
+    assert_eq!(fixture.retained.rebuilt_controls(), 0);
+    assert_eq!(fixture.frame(0.1, false, false), first);
+}
+
+#[test]
+fn held_label_fade_targets_the_emitted_leaf_and_replays_the_new_alpha() {
+    let mut fixture = Fixture::showing(
+        ImageWork::inline(),
+        json!({
+            "namespace":"fixture","fade":{"anim_type":"alpha","from":1,"to":0,"duration":1},
+            "root":{"type":"panel","size":[100,80],"controls":[
+                {"title":{"type":"label","size":[50,20],"text":"20","anims":["@fixture.fade"]}}
+            ]}
+        }),
+    );
+    fixture.engine.animator().hold_fades();
+    let (mut nodes, _) = fixture.frame(0., false, true);
+    let mut changes = 0;
+    assert!(
+        fixture
+            .retained
+            .patch_fades(&fixture.engine, 0.25, |index, node, before, after| {
+                assert_eq!(&nodes[index], node);
+                let mut visual = node.visual().clone();
+                let ui::UiVisual::Text { color, .. } = &mut visual else {
+                    return false;
+                };
+                assert_eq!(color[3], before);
+                assert!(after < before);
+                color[3] = after;
+                *node = node.clone().with_visual(visual);
+                nodes[index] = node.clone();
+                changes += 1;
+                true
+            })
+    );
+    assert_eq!(changes, 1);
+    assert!(fixture.repeat(0.25));
+    assert_eq!(nodes, fixture.frame(0.25, false, false).0);
 }

@@ -232,7 +232,12 @@ fn worker_decodes_become_resident_and_keep_their_pixels() {
     };
     for key in &keys {
         let source = atlas.image(key).unwrap();
-        assert!(atlas.decodes.get(key, &source, DecodeOn::Worker).is_none());
+        assert!(
+            atlas
+                .decodes
+                .get(key, &source, || DecodeOn::Worker)
+                .is_none()
+        );
     }
     test_time::eventually("worker decodes become resident", || {
         atlas.require(keys.iter().map(String::as_str));
@@ -465,6 +470,30 @@ fn clocked(clock: test_time::ManualClock, step: Duration, workers: bool) -> Imag
     }
 }
 
+#[test]
+fn compressed_sheets_leave_a_clocked_frame_and_return_on_completion() {
+    let encoded = png(512, 512);
+    assert!(encoded.len() <= WORKER_INLINE_BYTES);
+    let files = [("textures/ui/sheet.png".to_owned(), encoded)];
+    let work = clocked(test_time::ManualClock::new(), Duration::ZERO, true);
+    let mut atlas = ServerAtlas::new(&files, None, 1).with_image_work(work);
+    let key = "textures/ui/sheet";
+    atlas.require([key]);
+    assert_eq!(atlas.decodes.jobs.pending(), Some(key));
+    test_time::eventually("compressed sheet becomes resident", || {
+        atlas.require([key]);
+        atlas.placement(key).is_some()
+    });
+}
+
+#[test]
+fn large_encodings_skip_inline_decode_only_with_workers() {
+    let large = WORKER_INLINE_BYTES + 1;
+    assert_eq!(DecodeOn::choose(true, true, large), DecodeOn::Worker);
+    assert_eq!(DecodeOn::choose(false, true, large), DecodeOn::Inline);
+    assert_eq!(DecodeOn::choose(false, false, large), DecodeOn::Later);
+}
+
 // The inline decode budget is measured on the host's clock, never the engine's own.
 #[test]
 fn inline_decode_budget_follows_the_host_clock() {
@@ -485,7 +514,7 @@ fn inline_decode_budget_follows_the_host_clock() {
         "a clock inside the budget decodes every miss inline"
     );
 
-    let spent = clocked(test_time::ManualClock::new(), INLINE_DECODE_BUDGET, true);
+    let spent = clocked(test_time::ManualClock::new(), WORKER_INLINE_BUDGET, true);
     let mut atlas = ServerAtlas::new(&files, None, 1).with_image_work(spent);
     atlas.require(keys.iter().map(String::as_str));
     assert!(
@@ -515,6 +544,30 @@ fn inline_decode_budget_follows_the_host_clock() {
         resident(&atlas),
         "a later frame within its budget decodes them"
     );
+}
+
+#[test]
+fn screen_requests_share_one_inline_decode_budget_per_frame() {
+    let files = [
+        ("a.png".to_owned(), png(16, 16)),
+        ("b.png".to_owned(), png(16, 16)),
+    ];
+    let work = clocked(
+        test_time::ManualClock::new(),
+        INLINE_DECODE_BUDGET / 2,
+        false,
+    );
+    let mut atlas = ServerAtlas::new(&files, None, 1).with_image_work(work);
+    atlas.begin_frame();
+    atlas.require(["missing"]);
+    atlas.require(["a"]);
+    assert!(atlas.placement("a").is_some());
+    atlas.require(["b"]);
+    assert!(atlas.placement("b").is_none());
+    assert!(atlas.completions_waiting());
+    atlas.begin_frame();
+    atlas.require(["b"]);
+    assert!(atlas.placement("b").is_some());
 }
 
 // A host without threads gets large archive reads, original sheets, large local reads and
@@ -588,7 +641,7 @@ fn a_deferred_miss_waits_until_the_next_frame_whatever_follows_it() {
 #[test]
 fn a_decode_collected_by_another_request_changes_the_atlas_revision() {
     let files = [("textures/ui/w0.png".to_owned(), png(16, 16))];
-    let spent = clocked(test_time::ManualClock::new(), INLINE_DECODE_BUDGET, true);
+    let spent = clocked(test_time::ManualClock::new(), WORKER_INLINE_BUDGET, true);
     let mut atlas = ServerAtlas::new(&files, None, 1).with_image_work(spent);
     atlas.require(["textures/ui/w0"]);
     assert!(atlas.placement("textures/ui/w0").is_none());

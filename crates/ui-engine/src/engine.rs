@@ -90,6 +90,7 @@ pub struct FormEngine {
     form_context: Context,
     /// What form binds resolved from `catalog` in `form_context`, reused by the next.
     form_templates: json_ui::FormTemplates,
+    form_layout: Option<server_form::PendingLayout>,
     /// Base form bind and layout passes, excluding sampled geometry refreshes.
     pub passes: [usize; 2],
     screens: screen_cache::ScreenCache,
@@ -113,6 +114,7 @@ pub enum ImageUpdate {
 /// Borrowed texture sources a paint reads.
 #[derive(Clone, Copy)]
 struct Art<'a> {
+    prepared_labels: Option<&'a TextLayoutCache>,
     assets: &'a RuntimeUiAssets,
     set: &'a TextureSet,
     animator: &'a std::sync::Mutex<json_ui::Animator>,
@@ -192,6 +194,7 @@ impl FormEngine {
             form_paint: RetainedPaint::default(),
             form_context: registry.context().clone(),
             form_templates: json_ui::FormTemplates::default(),
+            form_layout: None,
             passes: [0; 2],
             animator: std::sync::Mutex::default(),
             dependencies: std::sync::Mutex::default(),
@@ -200,6 +203,7 @@ impl FormEngine {
 
     fn art(&self) -> Art<'_> {
         Art {
+            prepared_labels: None,
             assets: &self.assets,
             set: &self.textures,
             animator: &self.animator,
@@ -266,7 +270,8 @@ impl FormEngine {
     /// Whether texture decodes the next paint would collect are waiting; see
     /// [`ServerAtlas::completions_waiting`](crate::atlas::ServerAtlas::completions_waiting).
     pub fn texture_completions_waiting(&self) -> bool {
-        self.textures.lock().completions_waiting()
+        let atlas = self.textures.lock();
+        atlas.completions_waiting() || atlas.native_poll_due()
     }
 
     /// See [`ServerAtlas::image_work_in_flight`](crate::atlas::ServerAtlas::image_work_in_flight).
@@ -315,6 +320,7 @@ impl FormEngine {
         self.builtin_screens = builtin_screens.unwrap_or_else(|| Arc::clone(&self.base));
         self.formatting_palette = formatting_colors::from_catalog(&catalog);
         self.catalog = catalog;
+        self.cancel_form_layout();
         self.cache = None;
         self.form_paint.forget();
         self.form_templates =
@@ -388,6 +394,7 @@ impl FormEngine {
         draw: impl FnOnce(&LayoutEnv, [f64; 2]) -> Option<R>,
     ) -> Result<Option<EngineFrame>, PaintError> {
         let sources = Art {
+            prepared_labels: None,
             assets: &self.assets,
             set: textures,
             animator: &self.animator,
@@ -496,6 +503,7 @@ const EDGE_ROUNDING: f32 = 0.01;
 /// Turns draw nodes into retained UI nodes, opening a clip group per clip change to keep
 /// order; custom renderers draw through it.
 pub struct Canvas<'a> {
+    prepared_labels: Option<&'a TextLayoutCache>,
     edit: Option<host_edit::Target<'a>>,
     /// The layout the edited text painted with, which its next key press steps along.
     edit_layout: Option<Arc<ui::TextLayout>>,
@@ -776,21 +784,7 @@ impl Canvas<'_> {
         slot: Option<control_paint::Slot<'_>>,
         suppressed: bool,
     ) -> Result<(), PaintError> {
-        if let Draw::Sprite { texture, .. } = &node.draw
-            && node
-                .anim
-                .as_ref()
-                .and_then(|anim| anim.own.as_ref())
-                .is_some_and(|own| {
-                    own.graph.nodes.iter().any(|anim| {
-                        matches!(
-                            anim.kind,
-                            json_ui::AnimKind::FlipBook | json_ui::AnimKind::Aseprite
-                        )
-                    })
-                })
-            && !self.textures.animation_ready(texture)
-        {
+        if self.waiting_for_sprite(node) {
             return Ok(());
         }
         let drawn = node.animate(
@@ -818,63 +812,63 @@ impl Canvas<'_> {
         {
             return Ok(());
         }
-        if let Some(slot) = &slot
-            && self.art.text_format.is_none()
-            && self.edit.is_none()
-            && drawn.transform.is_none()
-            && matches!(&node.draw, Draw::Text { options, .. } if !options.caret)
-            && slot.replay_label(self, node, clip)?
-        {
-            return Ok(());
-        }
-        let label = if let Draw::Text {
-            text: text_key,
-            localize,
-            options,
-            ..
-        } = &node.draw
-        {
-            let text = text_paint::drawn_text(text_key, *localize, options, self.translate);
-            let sizing = options
-                .caret
-                .then(|| text_paint::sizing_text(text_key, *localize, options, self.translate));
-            let face = text_paint::label_font(self.font, sizing.as_ref().unwrap_or(&text), options);
-            Some((text, face))
-        } else {
-            None
-        };
-        let dest = if let Some((_, face)) = &label {
-            pixel_snap::translated(
-                [drawn.dest.x, drawn.dest.y, drawn.dest.w, drawn.dest.h],
-                self.art.pixel_snap_offset,
-                self.px,
-                |rect| text_paint::label_positioned(rect, face, self.metrics.gui_scale, self.px),
-            )
-        } else if let Some(parent) = &drawn.slice {
-            self.snapped_slice(&drawn.dest, parent)
-        } else {
-            self.snapped(&drawn.dest)
-        };
-        let dest = match &drawn.transform {
-            Some(transform) => {
-                let Some(placement) = paint_transform::place(&node.draw, transform, dest, self.px)
-                else {
-                    return Ok(());
-                };
-                self.residual = placement.residual;
-                self.length_scale = placement.length_scale;
-                placement.dest
-            }
-            None => dest,
-        };
-        // Custom renderers can use a point or line as their painting origin.
-        if !matches!(&node.draw, Draw::Custom { .. }) && (dest[2] <= dest[0] || dest[3] <= dest[1])
+        if node.anim.is_none()
+            && matches!(node.draw, Draw::Sprite { .. } | Draw::Solid { .. })
+            && let Some(slot) = &slot
+            && slot.replay_sprite(self, clip)?
         {
             return Ok(());
         }
         let alpha = |color: [u8; 4]| {
             let a = (f32::from(color[3]) * opacity.clamp(0.0, 1.0)).round() as u8;
             [color[0], color[1], color[2], a]
+        };
+        let label = if let Draw::Text {
+            color,
+            text: text_key,
+            localize,
+            options,
+            ..
+        } = &node.draw
+        {
+            let retained = slot
+                .as_ref()
+                .filter(|_| self.edit.is_none() && !options.caret);
+            let tint = node.anim.is_some().then(|| alpha(*color));
+            if let Some(slot) = retained
+                && self.art.text_format.is_none()
+                && slot.replay_label(self, clip, None, tint)?
+            {
+                return Ok(());
+            }
+            let text = text_paint::drawn_text(text_key, *localize, options, self.translate);
+            let formatted = if options.caret {
+                None
+            } else {
+                self.art.text_format.and_then(|format| format(node, &text))
+            };
+            if let Some(slot) = retained
+                && self.art.text_format.is_some()
+                && slot.replay_label(
+                    self,
+                    clip,
+                    Some(formatted.as_deref().unwrap_or(&text)),
+                    tint,
+                )?
+            {
+                return Ok(());
+            }
+            let sizing = options
+                .caret
+                .then(|| text_paint::sizing_text(text_key, *localize, options, self.translate));
+            let face = text_paint::label_font(self.font, sizing.as_ref().unwrap_or(&text), options);
+            Some((text, face, formatted))
+        } else {
+            None
+        };
+        let Some(dest) = self.draw_bounds(node, &drawn, label.as_ref().map(|(_, face, _)| *face))
+        else {
+            return Ok(());
         };
         if let Draw::Text {
             color,
@@ -884,7 +878,7 @@ impl Canvas<'_> {
             options,
             ..
         } = &node.draw
-            && let Some((text, face)) = label
+            && let Some((text, face, mut formatted)) = label
         {
             let feedback = self
                 .edit
@@ -897,7 +891,9 @@ impl Canvas<'_> {
                 .map(|entered| host_edit::Feedback::caret(entered.len()))
                 .or(feedback);
             let text = entered.unwrap_or(&text);
-            let formatted = self.art.text_format.and_then(|format| format(node, text));
+            if options.caret {
+                formatted = self.art.text_format.and_then(|format| format(node, text));
+            }
             let text = formatted.as_deref().unwrap_or(text);
             let style = TextPaint {
                 edit: feedback,
@@ -913,9 +909,14 @@ impl Canvas<'_> {
                 options,
             };
             if let Some(slot) = slot.filter(|_| style.edit.is_none()) {
-                return slot.paint(self, node, clip, Some((text, face.identity())), |canvas| {
-                    canvas.text_in(text, face, dest, clip, style)
-                });
+                return slot.paint(
+                    self,
+                    node,
+                    clip,
+                    Some((text, face.identity())),
+                    style.color,
+                    |canvas| canvas.text_in(text, face, dest, clip, style),
+                );
             }
             return self.text_in(text, face, dest, clip, style);
         }
@@ -985,8 +986,8 @@ impl Canvas<'_> {
             }
             canvas.push(visual, bounds)
         };
-        match slot {
-            Some(slot) => slot.paint(self, node, clip, None, paint),
+        match slot.zip(control_paint::Slot::sprite_tint(node, &drawn)) {
+            Some((slot, color)) => slot.paint(self, node, clip, None, alpha(color), paint),
             None => paint(self),
         }
     }

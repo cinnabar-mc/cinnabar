@@ -26,7 +26,7 @@ pub struct LayoutResources {
     pub translate: Arc<Translate>,
 }
 
-/// Main-thread metadata requests served per closed-screen frame. Binding, text measurement
+/// Main-thread metadata requests served per preparation poll. Binding, text measurement
 /// and control placement run entirely on the worker.
 pub const METADATA_REQUESTS_PER_FRAME: usize = 8;
 
@@ -94,9 +94,26 @@ impl<T: Send + 'static> LayoutTask<T> {
         revision: u64,
         work: impl FnOnce(&LayoutEnv, [f64; 2]) -> T + Send + 'static,
     ) -> Option<Self> {
+        Self::spawn_measured(
+            resources,
+            metrics,
+            content,
+            revision,
+            move |env, root, _| work(env, root),
+        )
+    }
+
+    /// Gives a form worker access to its own text cache for first-paint requests.
+    pub fn spawn_measured(
+        resources: LayoutResources,
+        metrics: TextMetrics,
+        content: [f32; 2],
+        revision: u64,
+        work: impl FnOnce(&LayoutEnv, [f64; 2], &Measure<'_, '_>) -> T + Send + 'static,
+    ) -> Option<Self> {
         let (events, receiver) = mpsc::channel();
         std::thread::Builder::new()
-            .name("inventory-layout".into())
+            .name("ui-layout".into())
             .spawn(move || {
                 let mut layouts = resources.layouts;
                 let cache = RefCell::new(&mut layouts);
@@ -119,7 +136,7 @@ impl<T: Send + 'static> LayoutTask<T> {
                     textures: &textures,
                 };
                 let root = content.map(|size| f64::from(size / px));
-                let result = work(&env, root);
+                let result = work(&env, root, &measure);
                 let _ = events.send(Event::Done(result));
             })
             .ok()?;

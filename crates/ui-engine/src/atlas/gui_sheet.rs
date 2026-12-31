@@ -111,6 +111,12 @@ impl GuiSheetSlices {
         Self::submit(&mut state, job);
     }
 
+    /// A completion or deferred submission needs a publication poll.
+    pub(super) fn completion_waiting(&self) -> bool {
+        let state = self.state.borrow();
+        state.retry.is_some() || !state.receiver.is_empty()
+    }
+
     /// Collects completed crops, if any, and retries backpressured submissions.
     pub(super) fn collect(&mut self) -> Option<Completed> {
         let state = self.state.get_mut();

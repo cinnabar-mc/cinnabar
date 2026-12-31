@@ -19,10 +19,13 @@ impl ChatSettings {
     /// Keeps gameplay chat bound to current settings without opening the launcher menu.
     /// Whether the options or the open dropdown changed.
     pub fn set_snapshot(&mut self, snapshot: (Arc<SettingsOptions>, Option<u16>)) -> bool {
-        let changed = (!Arc::ptr_eq(&self.options, &snapshot.0) && *self.options != *snapshot.0)
-            || self.dropdown != snapshot.1;
-        self.options = snapshot.0;
+        let dropdown_changed = self.dropdown != snapshot.1;
         self.dropdown = snapshot.1;
+        if Arc::ptr_eq(&self.options, &snapshot.0) {
+            return dropdown_changed;
+        }
+        let changed = dropdown_changed || *self.options != *snapshot.0;
+        self.options = snapshot.0;
         changed
     }
 

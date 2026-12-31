@@ -399,3 +399,69 @@ fn double_chest_retains_rows_and_replays_only_static_paint() {
         Some(&expected)
     );
 }
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn detached_double_chest_matches_live_nodes_and_hits() {
+    let mut source = source();
+    let container = ContainerIdentity::window(7);
+    let ledger = source.player.inventory.ledger_mut();
+    ledger.apply(&InventoryEvent::Open(protocol::ContainerOpenEvent {
+        container,
+        window_type: protocol::WINDOW_TYPE_CONTAINER,
+        position: [0, 64, 0],
+        runtime_entity_id: -1,
+    }));
+    ledger.apply(&InventoryEvent::Content(protocol::InventoryContentEvent {
+        container,
+        slots: vec![NetworkItemStack::empty(); 54].into(),
+        storage_item: NetworkItemStack::empty(),
+    }));
+    let inputs = Inputs::default();
+    let input = inputs.input(ScreenLayout::Station(storage_kind(54, None)));
+    let items = inputs.items();
+    let engine = engine();
+    let font = ui_engine::test_support::fixture_font();
+    let mut layouts = ui::TextLayoutCache::new(128, 1024 * 1024);
+    let mut nodes = Vec::new();
+    let mut next = 1;
+    let mut frame = PaintFrame {
+        layouts: &mut layouts,
+        font: &font,
+        metrics: TextMetrics::for_viewport([320, 240], ui::DpiScale::new(1.).unwrap(), Some(1)),
+        solid_page: 0,
+        safe_area: ui::SafeArea::ZERO,
+        content: [320., 240.],
+        translate: &|_| None,
+        language: [0; 3],
+        now: 0.,
+        nodes: &mut nodes,
+        next: &mut next,
+        renderers: &mut [],
+    };
+    let mut screen = ContainerScreen::default();
+    assert!(
+        screen.opening_pending(&engine, &source, &items, input, &frame, || {
+            LayoutResources {
+                font: Arc::clone(&font),
+                layouts: ui::TextLayoutCache::new(128, 1024 * 1024),
+                translate: Arc::new(|_| None),
+            }
+        })
+    );
+    assert!(frame.nodes.is_empty());
+    screen.finish_station(&engine);
+    assert!(
+        !screen.opening_pending(&engine, &source, &items, input, &frame, || panic!(
+            "warm open started another worker"
+        ))
+    );
+    let drawn = screen
+        .paint(&engine, &source, &items, input, &mut frame)
+        .unwrap();
+    assert_eq!(screen.layouts(), 1);
+    let (expected, fresh) = painter()(&mut ContainerScreen::default(), &source, &items, input);
+    assert_eq!(nodes, expected);
+    assert!(!drawn.hits.is_empty());
+    assert_eq!(drawn.hits, fresh.hits);
+}

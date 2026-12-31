@@ -389,6 +389,11 @@ impl NativeSheets {
         self.retry.is_some()
     }
 
+    /// A completion or deferred submission needs a publication poll.
+    pub(super) fn completion_waiting(&self) -> bool {
+        self.retry.is_some() || !self.receiver.is_empty()
+    }
+
     /// Publishes completed immutable pages; pack replacement drops the whole namespace.
     pub(super) fn collect(&mut self) -> bool {
         let mut completed = false;

@@ -78,7 +78,7 @@ impl Canvas<'_> {
     }
 
     /// Extends only an active observer, preserving scopes that emitted no visible primitives.
-    fn extend_paint_bounds(&mut self, bounds: [f32; 4]) {
+    pub(super) fn extend_paint_bounds(&mut self, bounds: [f32; 4]) {
         if let Some(current) = &mut self.paint_bounds {
             *current = Some(current.map_or(bounds, |old| {
                 [
