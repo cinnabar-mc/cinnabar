@@ -12,8 +12,8 @@
   // The Video setting that raises the bottom HUD and chat by vanilla desktop's hotbar clearance.
   "$cinnabar_bedrock_hotbar": false,
   "$cinnabar_bedrock_hotbar_lift": -1.5,
-  // Set while the hotbar ends in the touch inventory button, which the bottom stack then spans.
+  // Touch controls allow an inventory button, but packs can remove it.
   "$cinnabar_touch_hotbar": false,
   "$cinnabar_hotbar_width": 182,
-  "$cinnabar_touch_hotbar_width": 202
+  "$cinnabar_touch_hotbar_width": "100%cm"
 }
