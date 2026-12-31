@@ -220,24 +220,56 @@ pub struct CustomTransformation {
     pub rotation: [i32; 3],
     pub scale: [f32; 3],
     pub translation: [f32; 3],
+    /// Points the turns and the scale leave fixed, in blocks from the block centre.
+    pub rotation_pivot: [f32; 3],
+    pub scale_pivot: [f32; 3],
+}
+
+impl Default for CustomTransformation {
+    fn default() -> Self {
+        Self {
+            rotation: [0; 3],
+            scale: [1.0; 3],
+            translation: [0.0; 3],
+            rotation_pivot: [0.0; 3],
+            scale_pivot: [0.0; 3],
+        }
+    }
 }
 
 impl CustomTransformation {
     /// Transforms a point given in pixels from the block centre; geometry and boxes share it.
     #[must_use]
     pub fn apply(&self, mut point: [f32; 3]) -> [f32; 3] {
-        for (value, scale) in point.iter_mut().zip(self.scale) {
-            *value *= scale;
+        let turns = self.rotation.map(|turn| turn.rem_euclid(4));
+        let pivot = if turns == [0; 3] {
+            [0.0; 3]
+        } else {
+            self.rotation_pivot
+        };
+        for (axis, value) in point.iter_mut().enumerate() {
+            let scale = self.scale[axis];
+            *value =
+                *value * scale + self.scale_pivot[axis] * (1.0 - scale) * 16.0 - pivot[axis] * 16.0;
         }
-        for (axis, turns) in self.rotation.into_iter().enumerate() {
-            for _ in 0..turns.rem_euclid(4) {
+        for (axis, turns) in turns.into_iter().enumerate() {
+            for _ in 0..turns {
                 point = block_transform::rotation::rotate_quarter(point, axis);
             }
         }
-        for (value, offset) in point.iter_mut().zip(self.translation) {
-            *value += offset * 16.0;
+        for (axis, value) in point.iter_mut().enumerate() {
+            *value += (pivot[axis] + self.translation[axis]) * 16.0;
         }
         point
+    }
+
+    /// Whether an unscaled unit cube still fills the block afterwards.
+    #[must_use]
+    pub fn preserves_unit_cube(&self) -> bool {
+        let (low, high) = (self.apply([-8.0; 3]), self.apply([8.0; 3]));
+        self.scale == [1.0; 3]
+            && (0..3)
+                .all(|axis| low[axis].min(high[axis]) == -8.0 && low[axis].max(high[axis]) == 8.0)
     }
 }
 

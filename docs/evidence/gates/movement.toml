@@ -973,3 +973,11 @@ gate = "P3-MOVEMENT"
 paths = ["crates/sim/src/world/moving_block.rs"]
 summary = "Landing on slime while a piston pushes it sideways follows the native code without a matched retail recording."
 closes_when = "A retail recording of such landings in every direction matches this revision."
+
+[[gap]]
+id = "movement-custom-block-pivots"
+kind = "unverified"
+gate = "P3-MOVEMENT"
+paths = ["crates/protocol/src/world/custom_blocks.rs", "crates/gameplay/src/movement/collision_registries.rs"]
+summary = "Pivoted custom collision and selection boxes lack paired retail traces."
+closes_when = "Hashed and sequential sessions match retail collision and selection for pivoted boxes."
