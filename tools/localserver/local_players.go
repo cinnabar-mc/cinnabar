@@ -1,7 +1,10 @@
 package main
 
 import (
+	"sync"
+
 	"github.com/df-mc/dragonfly/server"
+	"github.com/df-mc/dragonfly/server/entity"
 	"github.com/df-mc/dragonfly/server/player"
 	"github.com/df-mc/dragonfly/server/world"
 	"github.com/go-gl/mathgl/mgl64"
@@ -57,6 +60,14 @@ func (h *localPlayerHandler) HandlePunchAir(ctx *player.Context) {
 	markAttacker(ctx.Tx, ctx.Player().Addr())
 }
 
+// HandleHeal cancels natural health regeneration from a full food bar while
+// leaving healing effects and other sources intact.
+func (h *localPlayerHandler) HandleHeal(ctx *player.Context, _ *float64, src world.HealingSource) {
+	if _, ok := src.(entity.FoodHealingSource); ok {
+		ctx.Cancel()
+	}
+}
+
 // HandleQuit forgets this player's focus when the server hosts Experiences.
 func (h *localPlayerHandler) HandleQuit(p *player.Player) {
 	if h.host != nil {
@@ -64,29 +75,64 @@ func (h *localPlayerHandler) HandleQuit(p *player.Player) {
 	}
 }
 
-// localPlayerProvider applies the launcher's mode when restoring the local host's data.
+// localPlayerProvider keeps saved modes unchanged and records players joining
+// without saved data so the server can apply the entry-mode rules.
 // This loopback server only hosts the local player and overlapping reconnects.
 type localPlayerProvider struct {
 	player.Provider
-	mode world.GameMode
+	mode  world.GameMode
+	mu    sync.Mutex
+	fresh map[uuid.UUID]struct{}
 }
 
-// Load keeps the player's saved data, but the launcher's selection owns their login mode.
-// Missing records still use Dragonfly's world defaults.
-func (p localPlayerProvider) Load(id uuid.UUID, lookup func(world.Dimension) *world.World) (player.Config, *world.World, error) {
+// Load preserves the saved game mode and records whether player data was missing.
+func (p *localPlayerProvider) Load(id uuid.UUID, lookup func(world.Dimension) *world.World) (player.Config, *world.World, error) {
 	data, w, err := p.Provider.Load(id, lookup)
-	if err == nil {
-		data.GameMode = p.mode
+	p.mu.Lock()
+	if err != nil {
+		p.fresh[id] = struct{}{}
+	} else {
+		delete(p.fresh, id)
 	}
+	p.mu.Unlock()
 	return data, w, err
 }
 
-// configureLocalPlayers makes the selected world mode apply to returning local hosts too.
+// applyEntryMode gives operators the launcher's mode, non-operators survival on
+// their first join, and keeps returning non-operators' saved mode.
+func (p *localPlayerProvider) applyEntryMode(pl *player.Player) {
+	first := p.takeFresh(pl.UUID())
+	switch {
+	case serverOps.Has(pl.Name()):
+		if pl.GameMode() != p.mode {
+			pl.SetGameMode(p.mode)
+		}
+	case first && pl.GameMode() != world.GameModeSurvival:
+		pl.SetGameMode(world.GameModeSurvival)
+	}
+}
+
+// takeFresh reports whether id had no saved data and clears the record.
+func (p *localPlayerProvider) takeFresh(id uuid.UUID) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	_, ok := p.fresh[id]
+	delete(p.fresh, id)
+	return ok
+}
+
+// configureLocalPlayers applies the entry-mode rules to accepted players.
 // Nil storage stays unset so Dragonfly can install its no-op provider.
-func (s settings) configureLocalPlayers(conf *server.Config) {
+func (s settings) configureLocalPlayers(conf *server.Config) *localPlayerProvider {
 	if conf.PlayerProvider == nil {
-		return
+		return nil
 	}
 	mode, _ := s.worldGameMode()
-	conf.PlayerProvider = localPlayerProvider{Provider: conf.PlayerProvider, mode: mode}
+	provider := &localPlayerProvider{
+		Provider: conf.PlayerProvider,
+		mode:     mode,
+		fresh:    make(map[uuid.UUID]struct{}),
+	}
+	conf.PlayerProvider = provider
+	return provider
 }

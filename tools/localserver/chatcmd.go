@@ -23,8 +23,11 @@ const (
 	walkBlocksPerSecondPerUnit = 43.17
 )
 
-// registerChatCommands registers the testing commands; every player may run them.
+// registerChatCommands registers the testing commands. Operator commands check their source
+// through cmd.Allower.
 func registerChatCommands() {
+	cmd.Register(cmd.New("gamemode", "Sets a player's game mode; operators only", nil, gameModeCommand{}))
+	cmd.Register(cmd.New("op", "Grants operator status to a player; operators only", nil, opPlayer{}))
 	cmd.Register(cmd.New("speed", "Scales flight and walking speed from the vanilla defaults", nil, speedReset{}, speedSet{}))
 	cmd.Register(cmd.New("flyspeed", "Sets direct flight speed in blocks/s, or turns it off", nil, flySpeedOff{}, flySpeedSet{}))
 	cmd.Register(cmd.New("fly", "Toggles being allowed to fly", nil, flyToggle{}))

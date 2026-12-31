@@ -78,6 +78,9 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) (runErr error
 	if cfg.terrainFixtureGenerate {
 		return generateTerrainFixture(cfg, stdout)
 	}
+	if err := initOps(filepath.Join(cfg.dir, opsFile)); err != nil {
+		return err
+	}
 	var gallery []entityAppearance
 	if cfg.entityGallery != "" {
 		gallery, err = loadEntityGallery(cfg.entityGallery, cfg.entityGalleryAppearances)
@@ -239,7 +242,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) (runErr error
 	configureChunkSending(&conf)
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
-	cfg.configureLocalPlayers(&conf)
+	localPlayers := cfg.configureLocalPlayers(&conf)
 	var host *experience.Host
 	if exps != nil {
 		var channels experience.ClientChannels
@@ -318,6 +321,14 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) (runErr error
 				handler.host = host
 			}
 			p.Handle(handler)
+			if granted, err := serverOps.EnsureFirst(p.Name()); err != nil {
+				logger.Error("grant operator", "player", p.Name(), "err", err)
+			} else if granted {
+				logger.Info("granted operator to first player", "player", p.Name())
+			}
+			if localPlayers != nil {
+				localPlayers.applyEntryMode(p)
+			}
 			if host != nil {
 				host.PlayerJoined(p)
 			}
