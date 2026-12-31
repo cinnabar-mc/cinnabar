@@ -84,6 +84,18 @@ pub(crate) struct BlockUseContext<'w, 's> {
     brush_dust: bevy::prelude::MessageWriter<'w, crate::particles::LocalBrushDust>,
 }
 
+impl BlockUseContext<'_, '_> {
+    /// A placement follows its own repeat clock. A recent attack still discards other uses.
+    fn suppress_after_attack(&self, runtime: &mut BlockUseRuntime, outcome: LocalUse) -> bool {
+        let now = u64::try_from(self.time.elapsed().as_millis()).unwrap_or(u64::MAX);
+        if outcome == LocalUse::Place || !self.melee.blocks_use_at(now) {
+            return false;
+        }
+        runtime.clear_press();
+        true
+    }
+}
+
 /// Drains physical interactions before physics, then evaluates the buffered held picks.
 pub(crate) fn produce_block_use(
     world: &mut bevy::prelude::World,

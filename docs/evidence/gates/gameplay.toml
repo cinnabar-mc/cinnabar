@@ -103,6 +103,14 @@ summary = "Direction, face and intercept retention, repeat timing and reset acro
 closes_when = "A retail comparison settles each."
 
 [[gap]]
+id = "gameplay-placement-after-attack"
+kind = "unverified"
+gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
+paths = ["app/src/block_use/build.rs", "app/src/block_use/ordered.rs", "app/src/block_use/held.rs"]
+summary = "Placement immediately after an actor hit and hotbar switch lacks a matched retail packet capture."
+closes_when = "Retail and Cinnabar runs match placement packet bodies, order and timing for blocks and cobwebs."
+
+[[gap]]
 id = "gameplay-held-liquid-uses"
 kind = "defect"
 gate = "P5.5-INTERACTION-COMBAT-INVENTORY"

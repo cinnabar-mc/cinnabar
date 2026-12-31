@@ -14,7 +14,6 @@ pub(crate) fn press(
     mut movement: ResMut<MovementTicker>,
 ) -> bool {
     let pressed = input.edge.pressed;
-    let now = u64::try_from(context.time.elapsed().as_millis()).unwrap_or(u64::MAX);
     runtime.synchronize(movement.interaction_authority_identity());
     if pressed {
         // The newest press replaces one still waiting for a server release.
@@ -39,7 +38,7 @@ pub(crate) fn press(
         {
             return false;
         }
-        if !pressed || context.melee.blocks_use_at(now) {
+        if !pressed {
             return true;
         }
         if !movement.accepts_block_interactions()

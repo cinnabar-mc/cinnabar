@@ -91,6 +91,61 @@ fn held_count(world: &World) -> u16 {
         .count()
 }
 
+/// The target leaves the ray after the hit, exposing a solid face for the next press.
+fn place_after_hit(block: &str, ordered: bool) {
+    let (mut app, mut captured) = app_fixture(16);
+    set_hotbar_stack(app.world_mut(), 1, Some(block));
+    tap(app.world_mut(), MouseButton::Left);
+    frame(&mut app);
+    assert_eq!(actor_order(&mut captured), [(ActorUseAction::Attack, 0)]);
+
+    update(app.world_mut(), [4, 2, 6], block_id("minecraft:stone"));
+    remove_actor(app.world_mut());
+    app.world_mut()
+        .resource_mut::<Time<Real>>()
+        .advance_by(Duration::from_millis(50));
+    next_slot(app.world_mut());
+    if ordered {
+        tap(app.world_mut(), MouseButton::Right);
+        frame(&mut app);
+    } else {
+        frame(&mut app);
+        let input = hold(app.world_mut(), &mut Default::default(), vec![], vec![2]);
+        assert!(input.ordered.is_none() && input.phases[Action::Use as usize].pressed);
+        app.world_mut()
+            .run_system_cached(crate::hotbar::flush_hotbar_selection)
+            .unwrap();
+        app.world_mut()
+            .run_system_cached(produce_block_use)
+            .unwrap();
+    }
+    assert_eq!(selected(&app), Some(1));
+    let packets = captured.drain();
+    assert!(
+        packets
+            .iter()
+            .filter_map(equipment)
+            .any(|report| report.selected_slot == 1)
+    );
+    let placements = packets
+        .iter()
+        .filter_map(frame_picks::successful_placement)
+        .map(|tx| (tx.slot, tx.position, tx.item.block_runtime_id))
+        .collect::<Vec<_>>();
+    assert_eq!(placements, [(1, [4, 2, 6], block_id(block))]);
+    assert_eq!(cell(app.world(), [4, 2, 7]).unwrap(), block_id(block));
+}
+
+#[test]
+fn placement_after_hit_uses_the_new_slot_on_the_first_mouse_press() {
+    place_after_hit("minecraft:stone", true);
+}
+
+#[test]
+fn placement_after_hit_keeps_the_unordered_cobweb_press() {
+    place_after_hit("minecraft:web", false);
+}
+
 /// One top-face press followed by the server's single replacement must leave air above it.
 #[test]
 fn the_last_crafting_table_does_not_leave_a_phantom_above_leaf_litter() {

@@ -280,6 +280,9 @@ pub(crate) fn advance(
     }
     let plan = &plan.value;
     let resolved = &plan.resolved;
+    if context.suppress_after_attack(runtime, resolved.outcome) {
+        return true;
+    }
     let observed = &plan.observed;
     let state = &attempt.state;
     let trigger = attempt.trigger;
