@@ -655,7 +655,7 @@ paths = [
     "crates/ui-engine/src/atlas/gui_sheet.rs",
     "crates/ui-screens/src/hud_renderers.rs",
 ]
-summary = "A live comparison of weaker effect updates and pack status art remains open, including hunger flashes after damage and fallback to nonempty regions of textures/gui/icons.png."
+summary = "A live comparison of weaker effect updates and pack status art remains open, including hunger flashes after damage, black icons beside crosshair backgrounds and fallback to textures/gui/icons.png after a sprite fails to decode."
 closes_when = "Matched retail and client runs compare Slowness updates, mount jumps and damage, hearts, armor, hunger, poison and transparent effect backgrounds with the same pack."
 
 # Chat

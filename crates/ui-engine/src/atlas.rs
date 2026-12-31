@@ -713,9 +713,14 @@ impl ServerAtlas {
         let mut changed = Vec::new();
         let mut overflow = Vec::new();
         for key in missing {
-            if !self.residency.resident.contains_key(key)
-                && let Some(page) = self.place(key, self.work.before(deadline), &mut overflow)
-            {
+            if self.residency.resident.contains_key(key) {
+                continue;
+            }
+            let mut page = self.place(key, self.work.before(deadline), &mut overflow);
+            if page.is_none() && self.retry_status_from_sheet(key) {
+                page = self.place(key, self.work.before(deadline), &mut overflow);
+            }
+            if let Some(page) = page {
                 changed.push(page);
             }
         }

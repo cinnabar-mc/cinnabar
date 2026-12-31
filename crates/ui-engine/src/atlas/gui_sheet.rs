@@ -179,6 +179,25 @@ impl GuiSheetSlices {
     }
 }
 
+/// Horizontal extent of a status sprite and its touching neighbors, before scaling.
+fn status_span([x, y, w, _]: [u32; 4]) -> [u32; 2] {
+    let row = || {
+        Sheet::Icons
+            .regions()
+            .map(|(_, rect)| rect)
+            .filter(|r| r[1] == y)
+    };
+    let mut left = x;
+    let mut right = x + w;
+    while let Some([start, ..]) = row().find(|[x, _, w, _]| x + w == left) {
+        left = start;
+    }
+    while let Some([_, _, width, _]) = row().find(|[x, ..]| *x == right) {
+        right += width;
+    }
+    [left, right]
+}
+
 /// Crops one classic or HD sheet in a single pass.
 fn slice_sheet(kind: Sheet, bytes: &[u8], cancelled: &AtomicBool) -> Completed {
     if cancelled.load(Ordering::Acquire) {
@@ -212,32 +231,28 @@ fn slice_sheet(kind: Sheet, bytes: &[u8], cancelled: &AtomicBool) -> Completed {
         let y1 = scale_y(cy + ch).clamp(y0 + 1, height);
         imageops::crop_imm(&sheet, x0, y0, x1 - x0, y1 - y0)
     };
-    // A crosshair background can end partway through a row. In a padded
-    // slot, look for black continuing past the edge to distinguish it from art.
-    let black_status_row = |y| {
-        kind.regions()
-            .filter(|(_, rect)| rect[1] == y)
-            .all(|(_, rect)| {
-                let slot = crop(rect);
-                let (left, top) = slot.offsets();
-                let right = left + slot.width();
-                let mut solid = true;
-                let mut extends = false;
-                for (x, y, pixel) in slot.pixels() {
-                    if pixel[3] == 0 {
-                        solid = false;
-                        continue;
-                    }
-                    if pixel.0 != [0, 0, 0, 255] {
-                        return false;
-                    }
-                    extends |= x == 0 && left > 0 && sheet[(left - 1, top + y)] == pixel
-                        || x + 1 == slot.width()
-                            && right < width
-                            && sheet[(right, top + y)] == pixel;
-                }
-                solid || extends
-            })
+    // Crosshair fill continues into unmapped space. Touching another black
+    // sprite or sharing a row with the fill does not make a sprite background.
+    let black_background = |rect| {
+        let slot = crop(rect);
+        let (left, top) = slot.offsets();
+        let right = left + slot.width();
+        let [start, end] = status_span(rect).map(scale_x);
+        let end = end.max(right);
+        let mut extends = false;
+        for (x, y, pixel) in slot.pixels() {
+            if pixel[3] == 0 {
+                continue;
+            }
+            if pixel.0 != [0, 0, 0, 255] {
+                return false;
+            }
+            let black = |column| sheet[(column, top + y)] == pixel;
+            extends = extends
+                || x == 0 && start > 0 && (start - 1..left).all(black)
+                || x + 1 == slot.width() && end < width && (right..=end).all(black);
+        }
+        extends
     };
     let mut crops = BTreeMap::new();
     for (role, rect) in kind.regions() {
@@ -246,7 +261,7 @@ fn slice_sheet(kind: Sheet, bytes: &[u8], cancelled: &AtomicBool) -> Completed {
         }
         let region = crop(rect).to_image();
         if matches!(kind, Sheet::Icons)
-            && (region.pixels().all(|pixel| pixel[3] == 0) || black_status_row(rect[1]))
+            && (region.pixels().all(|pixel| pixel[3] == 0) || black_background(rect))
         {
             continue;
         }
@@ -312,6 +327,30 @@ impl ServerAtlas {
                 .pack
                 .as_ref()
                 .is_some_and(|pack| matches!(pack.loaded.borrow().get(key), Some(None)))
+    }
+
+    /// A corrupt standalone status image fails like an unreadable file. Its
+    /// replacement uses the same atlas key, so the decode failure must not stick.
+    pub(super) fn retry_status_from_sheet(&mut self, key: &str) -> bool {
+        if self.decodes.failed.is_empty()
+            || !matches!(Sheet::for_sprite(key), Some((Sheet::Icons, _)))
+            || !self.decodes.failed(key)
+            || !self.has_direct_image(Sheet::Icons.key())
+        {
+            return false;
+        }
+        let direct = self
+            .sources
+            .remove(key)
+            .or_else(|| self.pack.as_mut()?.loaded.get_mut().get_mut(key)?.take());
+        if direct.is_none() {
+            return false;
+        }
+        self.decodes.failed.retain(|failed| failed != key);
+        self.metadata.revision = self.metadata.revision.wrapping_add(1);
+        self.metadata.dirty = true;
+        self.revision.bump();
+        true
     }
 
     /// Reads the pack's own image at `key` without consulting sheet crops.

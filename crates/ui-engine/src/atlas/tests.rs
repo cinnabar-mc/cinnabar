@@ -283,6 +283,28 @@ fn icons_sheet_black_crosshair_background_can_have_transparent_padding() {
 }
 
 #[test]
+fn icons_sheet_crosshair_can_have_a_wide_transparent_cursor_tile() {
+    let [w, h] = assets::HUD_ICONS_SHEET_SIZE;
+    let mut sheet = image::RgbaImage::from_fn(w, h, |x, y| {
+        image::Rgba([0, 0, 0, if x.max(y) < 32 { 0 } else { 255 }])
+    });
+    sheet.put_pixel(7, 7, image::Rgba([255; 4]));
+    assert_crosshair_only_sheet(sheet.into());
+}
+
+#[test]
+fn icons_sheet_crosshair_can_have_transparent_right_padding() {
+    let [w, h] = assets::HUD_ICONS_SHEET_SIZE;
+    for edge in [32, 64] {
+        let mut sheet = image::RgbaImage::from_fn(w, h, |x, _| {
+            image::Rgba([0, 0, 0, if x < edge { 255 } else { 0 }])
+        });
+        sheet.put_pixel(7, 7, image::Rgba([255; 4]));
+        assert_crosshair_only_sheet(sheet.into());
+    }
+}
+
+#[test]
 fn icons_sheet_crosshair_padding_can_cut_through_status_sprites() {
     let [w, h] = assets::HUD_ICONS_SHEET_SIZE;
     let mut sheet = image::RgbaImage::from_pixel(w, h, image::Rgba([0, 0, 0, 255]));
@@ -354,6 +376,53 @@ fn icons_sheet_keeps_separate_black_sprites_in_the_same_row() {
     }
 }
 
+/// Draws black artwork up to the adjacent sprite boundaries and checks each crop.
+fn assert_black_status_art(inset: u32, cursor_width: u32) {
+    let [w, h] = assets::HUD_ICONS_SHEET_SIZE;
+    let mut sheet = image::RgbaImage::from_fn(w, h, |x, _| {
+        image::Rgba([0, 0, 0, if x < cursor_width { 255 } else { 0 }])
+    });
+    sheet.put_pixel(7, 7, image::Rgba([255; 4]));
+    let slots = HudTextureRole::STATUS_ICONS
+        .into_iter()
+        .filter(|(_, [x, _])| *x >= cursor_width);
+    for (role, [x, y]) in slots.clone() {
+        let [width, height] = role.expected_size();
+        let art =
+            image::RgbaImage::from_pixel(width, height - 2 * inset, image::Rgba([0, 0, 0, 255]));
+        image::imageops::replace(&mut sheet, &art, x.into(), (y + inset).into());
+    }
+    let mut bytes = Cursor::new(Vec::new());
+    sheet.write_to(&mut bytes, image::ImageFormat::Png).unwrap();
+    let files = [(HudTextureRole::ICONS_SHEET.into(), bytes.into_inner())];
+    let atlas = ServerAtlas::new(&files, None, 1).with_image_work(ImageWork::inline());
+    for (role, [x, y]) in slots {
+        let key = crate::textures::texture_key(role.source_path());
+        let sprite = atlas.image(key).expect(key);
+        let [width, height] = role.expected_size();
+        let pixels = image::load_from_memory(&sprite.bytes).unwrap().into_rgba8();
+        assert_eq!(
+            pixels,
+            image::imageops::crop_imm(&sheet, x, y, width, height).to_image()
+        );
+    }
+}
+
+#[test]
+fn icons_sheet_keeps_solid_black_heart_tiles() {
+    assert_black_status_art(0, 0);
+}
+
+#[test]
+fn icons_sheet_keeps_touching_black_armor_designs() {
+    assert_black_status_art(1, 0);
+}
+
+#[test]
+fn icons_sheet_keeps_black_hearts_beside_a_padded_crosshair() {
+    assert_black_status_art(0, 32);
+}
+
 #[test]
 fn icons_sheet_supplies_a_heart_when_the_individual_file_is_unreadable() {
     let heart = "textures/ui/heart";
@@ -374,6 +443,37 @@ fn icons_sheet_supplies_a_heart_when_the_individual_file_is_unreadable() {
             atlas.placement(heart).is_some()
         });
         assert_eq!(atlas.placement(heart).unwrap().rect[2..], [18, 18]);
+    }
+}
+
+#[test]
+fn icons_sheet_supplies_a_heart_when_individual_pixels_fail_to_decode() {
+    let heart = "textures/ui/heart";
+    let mut direct = png(27, 27);
+    let data = direct
+        .windows(4)
+        .position(|chunk| chunk == b"IDAT")
+        .unwrap()
+        + 4;
+    direct[data] ^= 0xff;
+    assert_eq!(dimensions(&direct), Some([27, 27]));
+    assert!(decode(&direct, [27, 27]).is_none());
+    let mut files = [
+        (HudTextureRole::ICONS_SHEET.into(), icons_sheet(2)),
+        (format!("{heart}.png"), direct),
+    ];
+    let inline = ServerAtlas::new(&files, None, 1).with_image_work(ImageWork::inline());
+    files[1].1.resize(MAX_INLINE_TEXTURE_BYTES as usize + 1, 0);
+    let pack = pack_view(&files);
+    let reads = preread::PrereadTextures::read(&pack, &[heart.to_owned()].into());
+    let worker = ServerAtlas::new(&[], Some(pack), 1).with_preread(Some(&reads));
+    for mut atlas in [inline, worker] {
+        test_time::eventually("heart lookup settles", || {
+            atlas.require([heart]);
+            !atlas.image_loading(heart)
+        });
+        assert_eq!(atlas.placement(heart).expect(heart).rect[2..], [18, 18]);
+        assert_eq!(atlas.image_size(heart), Some([18.0; 2]));
     }
 }
 
