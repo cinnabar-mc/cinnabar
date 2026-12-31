@@ -230,6 +230,15 @@ pub fn blocks(
     manifest::write_blob(light_out, &light_bytes, true)?;
     let data = out.parent().ok_or("block output has no parent")?;
     manifest::write(&data.join("facts-expansion-v2259.tsv"), &expansion)?;
+    // Projection hides reserved names, but each still starts a run in the server palette.
+    let reserved_runs: BTreeMap<_, _> = facts
+        .blocks
+        .chunk_by(|a, b| a.name == b.name)
+        .map(|run| &run[0])
+        .filter(|first| records[first.sequential_id as usize].name.as_ref() == RESERVED_BLOCK_NAME)
+        .map(|first| (first.network_hash, &first.name))
+        .collect();
+    manifest::write_json(&data.join("reserved-block-runs-v2259.json"), &reserved_runs)?;
     manifest::write(
         &data.join("block-placement-v2259.tsv"),
         &placement::compile(&facts.blocks, &records, &policy)?,

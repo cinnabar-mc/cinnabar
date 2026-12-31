@@ -5,8 +5,10 @@
 use std::path::{Path, PathBuf};
 use std::{collections::BTreeMap, ops::Range, sync::Arc};
 
+use assets::RegistryRecord;
 use assets::block_shapes::COLLISION_COORDINATE_SCALE;
-use assets::{RegistryRecord, facts::block::RESERVED_BLOCK_NAME};
+#[cfg(test)]
+use assets::facts::block::RESERVED_BLOCK_NAME;
 use sim::{
     Aabb, CollisionIdSpace, CollisionRegistry, CollisionRegistryIdentity, RegistryError, Vec3,
 };
@@ -415,15 +417,12 @@ impl PhysicsCollisionRegistries {
                     registry.set_unloaded_section_runtime_id(id);
                 }
             }
-            if record.name.as_ref() != RESERVED_BLOCK_NAME {
-                let key = protocol::block_name_sort_key(&record.name);
+            if let Some(name) = record.palette_sort_name()
+                && vanilla_runs.last().is_none_or(|run| run.1.as_ref() != name)
+            {
+                let key = protocol::block_name_sort_key(name);
                 max_vanilla_sort_key = max_vanilla_sort_key.max(key);
-                if vanilla_runs
-                    .last()
-                    .is_none_or(|run| run.1.as_ref() != record.name.as_ref())
-                {
-                    vanilla_runs.push((key, Arc::from(record.name.as_ref()), record.sequential_id));
-                }
+                vanilla_runs.push((key, Arc::from(name), record.sequential_id));
             }
         }
         let build_sequential = modes.contains(&assets::NetworkIdMode::Sequential);
