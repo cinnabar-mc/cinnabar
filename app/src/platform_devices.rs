@@ -81,11 +81,12 @@ pub struct PlatformMouseActivity(pub bool);
 #[derive(Clone, Debug, Default, PartialEq, Resource)]
 pub struct PlatformButtonModifiers(pub Vec<(MouseButtonInput, semantic_input::ModifierChord)>);
 
-/// Previous device counts tracked to detect physical device arrivals.
+/// The previous frame's device counts and gameplay ownership, to detect arrivals and returns.
 #[derive(Default)]
-pub struct PreviousDeviceCounts {
+pub struct PreviousDeviceState {
     pub mice: u32,
     pub keyboards: u32,
+    gameplay_active: bool,
 }
 
 /// A held stick or trigger must not reclaim input when an unrelated control changes.
@@ -158,7 +159,7 @@ impl GameplayTouches<'_, '_> {
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn arbitrate_gameplay_input_mode(
     devices: Option<Res<ConnectedPhysicalDevices>>,
-    mut prev_counts: Local<PreviousDeviceCounts>,
+    mut previous: Local<PreviousDeviceState>,
     mouse_activity: Option<Res<PlatformMouseActivity>>,
     keys: Option<Res<ButtonInput<KeyCode>>>,
     windows: Query<&Window, With<PrimaryWindow>>,
@@ -186,14 +187,14 @@ pub(crate) fn arbitrate_gameplay_input_mode(
     let gamepad_active = gamepad_used(&pads, &mut pad_events);
 
     let devices = devices.as_deref().copied().unwrap_or_default();
-    let mice_arrived = prev_counts.mice == 0 && devices.mice > 0;
-    let keyboards_arrived = prev_counts.keyboards == 0 && devices.keyboards > 0;
+    let mice_arrived = previous.mice == 0 && devices.mice > 0;
+    let keyboards_arrived = previous.keyboards == 0 && devices.keyboards > 0;
     let all_disconnected = devices.mice == 0 && devices.keyboards == 0;
     let disconnected_all_devices =
-        all_disconnected && (prev_counts.mice > 0 || prev_counts.keyboards > 0);
+        all_disconnected && (previous.mice > 0 || previous.keyboards > 0);
 
-    prev_counts.mice = devices.mice;
-    prev_counts.keyboards = devices.keyboards;
+    previous.mice = devices.mice;
+    previous.keyboards = devices.keyboards;
 
     // ScreenFocus is published later in Update, so prefer live screen state.
     let gameplay_active = match (player.as_deref(), ui.as_deref(), menu.as_deref()) {
@@ -214,6 +215,17 @@ pub(crate) fn arbitrate_gameplay_input_mode(
     let gameplay_active = gameplay_active
         && !menu.as_deref().is_some_and(MenuRuntime::is_visible)
         && window.is_none_or(|window| window.focused);
+
+    // Vanilla sends a held stick again when a screen closes, so it needs no new axis event.
+    let gamepad_active = gamepad_active
+        || (gameplay_active
+            && !previous.gameplay_active
+            && pads.iter().any(|pad| {
+                [pad.left_stick(), pad.right_stick()]
+                    .iter()
+                    .any(|stick| stick.length() > semantic_input::DEFAULT_GAMEPAD_DEADZONE)
+            }));
+    previous.gameplay_active = gameplay_active;
 
     let target_mode = if touches.active(gameplay_active) {
         InputMode::Touch
