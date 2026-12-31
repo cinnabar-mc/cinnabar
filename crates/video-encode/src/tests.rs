@@ -1,6 +1,5 @@
 use std::{
     io::Write,
-    path::Path,
     process::{Command, Output, Stdio},
 };
 
@@ -17,6 +16,28 @@ const FPS: u32 = 60;
 /// Small enough to encode instantly and large enough for hardware encoders' minimums.
 pub(crate) const SIZE: [u32; 2] = [270, 480];
 const FRAMES: usize = 6;
+
+#[test]
+fn macos_finds_homebrew_ffmpeg_outside_path() {
+    let finder = std::env::join_paths(["/usr/bin", "/bin"]).unwrap();
+    for installed in ["/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg"] {
+        let installed = Path::new(installed);
+        let lookup = |path: Option<&OsStr>, macos| {
+            find_tool_in("ffmpeg", path, macos, |candidate| candidate == installed)
+        };
+        assert_eq!(lookup(Some(&finder), true).as_deref(), Some(installed));
+        assert_eq!(lookup(None, true).as_deref(), Some(installed));
+        assert_eq!(lookup(Some(&finder), false), None);
+    }
+}
+
+#[test]
+fn macos_prefers_ffmpeg_on_path_and_reports_a_missing_install() {
+    let path = std::env::join_paths(["/custom/bin", "/usr/bin"]).unwrap();
+    let found = find_tool_in("ffmpeg", Some(&path), true, |_| true);
+    assert_eq!(found, Some(PathBuf::from("/custom/bin/ffmpeg")));
+    assert_eq!(find_tool_in("ffmpeg", Some(&path), true, |_| false), None);
+}
 
 fn value_after<'a>(args: &'a [String], flag: &str) -> &'a str {
     let at = args.iter().rposition(|arg| arg == flag).expect(flag);

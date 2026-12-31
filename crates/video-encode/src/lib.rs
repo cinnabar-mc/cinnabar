@@ -1,5 +1,8 @@
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use std::{
+    ffi::OsStr,
+    path::{Path, PathBuf},
+};
 
 mod probe;
 pub use probe::EncoderProbe;
@@ -106,7 +109,7 @@ pub fn encoded_size(size: [u32; 2]) -> [u32; 2] {
     size.map(|side| side & !1)
 }
 
-/// Locates `ffmpeg` on PATH.
+/// Locates `ffmpeg` on PATH, then in the standard Homebrew folders on macOS.
 pub fn find_ffmpeg() -> Result<PathBuf, String> {
     find_tool("ffmpeg").ok_or_else(|| {
         "ffmpeg was not found on PATH; install it (e.g. `brew install ffmpeg`) to record video"
@@ -114,13 +117,36 @@ pub fn find_ffmpeg() -> Result<PathBuf, String> {
     })
 }
 
+/// Looks up an FFmpeg tool using the host's executable suffix and search path.
 fn find_tool(name: &str) -> Option<PathBuf> {
     let name = format!("{name}{}", std::env::consts::EXE_SUFFIX);
-    std::env::var_os("PATH")
-        .iter()
+    let path = std::env::var_os("PATH");
+    find_tool_in(
+        &name,
+        path.as_deref(),
+        cfg!(target_os = "macos"),
+        Path::is_file,
+    )
+}
+
+/// Returns the first installed copy in the platform's search order.
+fn find_tool_in(
+    name: &str,
+    path: Option<&OsStr>,
+    macos: bool,
+    is_file: impl Fn(&Path) -> bool,
+) -> Option<PathBuf> {
+    // Finder can launch the client without Homebrew on PATH.
+    let fallback: &[&str] = if macos {
+        &["/opt/homebrew/bin", "/usr/local/bin"]
+    } else {
+        &[]
+    };
+    path.into_iter()
         .flat_map(std::env::split_paths)
-        .map(|dir| dir.join(&name))
-        .find(|candidate| candidate.is_file())
+        .chain(fallback.iter().map(PathBuf::from))
+        .map(|dir| dir.join(name))
+        .find(|candidate| is_file(candidate))
 }
 
 /// Encodes one generated frame exactly as a recording would and discards it.
