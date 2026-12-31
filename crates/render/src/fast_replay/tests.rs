@@ -65,7 +65,7 @@ fn replay_keeps_outstanding_frames_and_retires_oldest_first() {
         for (prior, probe) in probes.iter().enumerate() {
             let age = id - prior;
             assert_eq!(probe.upgrade().is_some(), age < RETAINED_FRAMES);
-            if age <= crate::device_poll::MAX_FRAMES_IN_FLIGHT {
+            if age <= crate::device_poll::DIRECT_POLL_BATCH {
                 assert!(probe.upgrade().is_some());
             }
         }
@@ -80,6 +80,131 @@ pub(crate) fn patch() -> FastReplayPatch {
         partial_tick: 0.5,
         frame_nanos: 10,
     }
+}
+
+#[cfg(any(target_os = "windows", target_os = "linux", target_os = "android"))]
+#[test]
+fn replay_clocks_require_live_matching_publications() {
+    let (device, _) = wgpu::Device::noop(&default());
+    let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+        label: None,
+        size: 8,
+        usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    let world = World::new();
+    let mut draws = draws::Draws::default();
+    assert!(draws.clocks_ready(&world, 0.5));
+    for (actor, name) in [(true, false), (false, true), (true, true)] {
+        draws.actor_clock = actor.then(|| buffer.clone());
+        draws.nametag_clock = name.then(|| buffer.clone());
+        for tick in [0.5, -0.1, 1.1, f32::NAN] {
+            assert!(!draws.clocks_ready(&world, tick));
+        }
+    }
+}
+
+#[cfg(any(target_os = "windows", target_os = "linux", target_os = "android"))]
+#[test]
+fn native_draws_reuse_layouts_and_preserve_mixed_pass_order() {
+    use bevy::render::{renderer::RenderDevice, view::ViewUniformOffset};
+    use draws::{Capture, TransparentPassTarget::*};
+    let (mut app, _) = crate::queue_review_support::app();
+    let entity = app
+        .world_mut()
+        .spawn(ViewUniformOffset { offset: 256 })
+        .id();
+    let world = app.world();
+    let device = world.resource::<RenderDevice>().wgpu_device();
+    let uniform = device.create_buffer(&wgpu::BufferDescriptor {
+        label: None,
+        size: 16,
+        usage: wgpu::BufferUsages::UNIFORM,
+        mapped_at_creation: false,
+    });
+    let group_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: None,
+        entries: &[wgpu::BindGroupLayoutEntry {
+            binding: 0,
+            visibility: wgpu::ShaderStages::VERTEX,
+            ty: wgpu::BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Uniform,
+                has_dynamic_offset: false,
+                min_binding_size: None,
+            },
+            count: None,
+        }],
+    });
+    let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: None,
+        layout: &group_layout,
+        entries: &[wgpu::BindGroupEntry {
+            binding: 0,
+            resource: uniform.as_entire_binding(),
+        }],
+    });
+    let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        bind_group_layouts: &[Some(&group_layout); 3],
+        ..default()
+    });
+    let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: None,
+        source: wgpu::ShaderSource::Wgsl(
+            "@vertex fn vs() -> @builtin(position) vec4f { return vec4f(0,0,0,1); }
+             @fragment fn fs() -> @location(0) vec4f { return vec4f(1); }"
+                .into(),
+        ),
+    });
+    let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: None,
+        layout: Some(&layout),
+        vertex: wgpu::VertexState {
+            module: &shader,
+            entry_point: Some("vs"),
+            compilation_options: default(),
+            buffers: &[],
+        },
+        fragment: Some(wgpu::FragmentState {
+            module: &shader,
+            entry_point: Some("fs"),
+            compilation_options: default(),
+            targets: &[Some(wgpu::TextureFormat::Rgba8Unorm.into())],
+        }),
+        primitive: default(),
+        depth_stencil: None,
+        multisample: default(),
+        multiview_mask: None,
+        cache: None,
+    });
+    let mut capture = Capture::new(world, entity, None).unwrap();
+    assert!(capture.admitted(wgpu::Backend::Dx12));
+    capture.early = Some(2);
+    let groups = [&group; 3];
+    let draw = capture.push(&pipeline, &groups, 12..18, 1..2).clone();
+    assert_eq!(draw.groups[0].as_ref().unwrap().1, Some(256));
+    assert_eq!(draw.groups[2].as_ref().unwrap().1, None);
+    assert!(capture.admitted(wgpu::Backend::Vulkan));
+    assert!(!capture.admitted(wgpu::Backend::Dx12));
+    for target in [EncodedSrgb, EncodedSrgb, LinearColor, EncodedSrgb] {
+        capture.target = Some(target);
+        assert!(capture.push(&pipeline, &groups, 12..18, 1..2) == &draw);
+    }
+    assert!(capture.admitted(wgpu::Backend::Vulkan));
+    let items = &capture.draws.transparent;
+    let ranges = crate::chunk::transparent::gamma_pass::contiguous_ranges(items.iter(), |d| d.0);
+    assert!(ranges.eq([
+        (0..2, EncodedSrgb),
+        (2..3, LinearColor),
+        (3..4, EncodedSrgb)
+    ]));
+    let mut next = Capture::new(world, entity, Some(&capture.draws)).unwrap();
+    next.early = Some(2);
+    assert!(next.push(&pipeline, &groups, 12..18, 1..2) == &draw);
+    assert!(next.push(&pipeline, &groups, 12..24, 1..2) != &draw);
+    assert!(next.push(&pipeline, &groups, 12..18, 0..1) != &draw);
+    let mut changed = draw.clone();
+    changed.groups[0].as_mut().unwrap().1 = Some(0);
+    assert!(changed != draw);
 }
 
 #[test]
@@ -234,7 +359,13 @@ fn direct_replay_requires_witnessed_vulkan_without_graph_work() {
 #[test]
 fn direct_replay_rejects_cull_view_changes_before_patching() {
     use native::direct::patched_camera;
-    let lens = Mat4::perspective_infinite_reverse_rh(1.2, 1.6, 0.1);
+    let lens =
+        bevy::camera::CameraProjection::get_clip_from_view(&bevy::camera::PerspectiveProjection {
+            fov: 1.2,
+            aspect_ratio: 1.6,
+            near: 0.1,
+            ..default()
+        });
     let mut input = patch();
     let (transform, projection, clip) = patched_camera(lens, &input, None).unwrap();
     let captured = Some((transform.to_matrix(), projection, Some(clip)));

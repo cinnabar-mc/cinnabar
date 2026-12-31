@@ -13,16 +13,16 @@ use std::{
 const CLOSE_BLOCKS: f32 = 8.0;
 const HIGH_BLOCKS: f32 = 48.0;
 const MEDIUM_BLOCKS: f32 = 80.0;
-/// Above this many sampled actors, near ones outside the central view drop to medium.
+/// Above this many sampled actors, the high tier favours the forward hemisphere.
 const CROWD: usize = 24;
-/// Cosine of the central view cone's half angle, 30 degrees.
-const CENTRE_COSINE: f32 = 0.866;
+/// Wide fields of view can put visible actors close to the camera plane.
+const CENTRE_COSINE: f32 = 0.0;
 /// An actor whose centre is this near the view ray counts as targeted.
 const AIM_BLOCKS: f32 = 1.5;
 /// Minimum combat cadence, also used when the display refresh is unknown.
 const FAST_HZ: u32 = 240;
 /// Allow jitter around a refresh draw without repeating its predecessor's pose.
-const HIGH_HOLD_FRACTION: f64 = 0.85;
+const HIGH_HOLD_FRACTION: f64 = 0.5;
 /// Actors per tier before the rest, sampled later and so farther away, drop a tier.
 const HIGH_BUDGET: usize = 64;
 const MEDIUM_BUDGET: usize = 64;
@@ -536,6 +536,33 @@ fn high_tier_samples_just_before_refresh() {
         let elapsed = Duration::from_secs_f64(1.0 / f64::from(hz)) - Duration::from_nanos(1);
         assert!(!AnimationTier::High.may_hold(elapsed, &lod));
     }
+}
+
+#[test]
+fn edge_of_screen_actors_stay_in_high_tier_while_behind_camera_drops_in_crowds() {
+    let (mut store, mut actors) = super::tests::crowd(1, 0);
+    let context = ActorTickContext::default();
+    // Let the opening swing finish so urgency cannot override the view test.
+    for _ in 0..8 {
+        store.advance_tick(&actors, None, None, true, false, |_| context.clone());
+    }
+    let mut edge = actors.remove(&1).unwrap();
+    // 60 degrees off-axis (16:9 screen edge) stays in the forward hemisphere.
+    edge.position = [17.32, -DEFAULT_HALF_HEIGHT, 10.0];
+    let mut behind = edge.clone();
+    behind.position = [0.0, -DEFAULT_HALF_HEIGHT, -10.0];
+    let state = store.rigs.values().next().unwrap();
+    let edge_subject = subject(&edge, state, &context, [0.0; 3], [0.0, 0.0, 1.0]);
+    let behind_subject = subject(&behind, state, &context, [0.0; 3], [0.0, 0.0, 1.0]);
+    assert!(edge_subject.centred && !edge_subject.urgent);
+    assert!(!behind_subject.centred && !behind_subject.urgent);
+    let crowded = AnimationLod {
+        crowd: CROWD + 1,
+        ..Default::default()
+    };
+    let empty = AnimationWork::default();
+    assert_eq!(crowded.tier(edge_subject, &empty), AnimationTier::High);
+    assert_eq!(crowded.tier(behind_subject, &empty), AnimationTier::Medium);
 }
 
 #[cfg(test)]

@@ -15,21 +15,28 @@ fn pack_pose_and_retained_scene_wake_within_a_half_refresh() {
     store.insert(1, 0, &actor);
     let lobby = Lobby::settle(store, HashMap::from([(1, actor)]), 0.0, |_| 24.0);
     assert!(lobby.store.rigs.values().next().unwrap().pack);
-    let lod = |frame| AnimationLod {
+    // Draws 2 through 5 share actor 1's slot. Keep frame numbers consecutive
+    // so only elapsed time distinguishes a quarter refresh from a half.
+    let lod = |frame, draw| AnimationLod {
+        frame,
         refresh: FrameRate::from_hz(75),
-        ..AnimationLod::at_fps(frame, 1, 300)
+        ..AnimationLod::at_fps(draw, 1, 300)
     };
+    let start = lod(1, 2);
+    let quarter = lod(2, 3);
+    let half_later = lod(3, 5);
     assert_eq!(
-        AnimationTier::High.slot(1, &lod(1)),
-        AnimationTier::High.slot(1, &lod(2))
+        AnimationTier::High.slot(1, &start),
+        AnimationTier::High.slot(1, &half_later)
     );
-    let first = lobby.frame(Some(lod(1)), 0.1);
+    let first = lobby.frame(Some(start), 0.1);
     assert_eq!(first.animation_work().high, 1);
-    assert!(first.next_animation_wakeup().unwrap() <= lod(2).now);
-    let next = lobby.frame(Some(lod(2)), 0.25);
-    assert_eq!(next.animation_work().held, 0);
-    let following = lobby.frame(Some(lod(3)), 0.4);
-    assert_eq!(following.animation_work().held, 0);
+    assert!(first.next_animation_wakeup().unwrap() > quarter.now);
+    let held = lobby.frame(Some(quarter), 0.25);
+    assert_eq!(held.animation_work().held, 1);
+    let wake = held.next_animation_wakeup().unwrap();
+    assert!(lod(3, 4).now < wake && wake <= half_later.now);
+    assert_eq!(lobby.frame(Some(half_later), 0.4).animation_work().held, 0);
 }
 
 #[test]

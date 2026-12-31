@@ -494,6 +494,41 @@ fn update_clock(gpu: &mut ActorGpu, queue: &RenderQueue, tick: f32) {
     gpu.instance_writes.clear();
 }
 
+impl ActorGpu {
+    /// Only the native rig with a shared interpolation fraction can advance independently.
+    fn replay_ready(&self, frame: &ActorRenderFrame, raw: bool) -> bool {
+        !raw && self.clock_compatible
+            && self.instance_count != 0
+            && self.bind_group.is_some()
+            && self.artwork_current
+            && self.artwork_identity == frame.artwork.identity()
+            && self.geometry_ready
+            && self.frame_generation == frame.rig.frame_generation
+            && self.geometry_revision == frame.rig.geometry_revision
+            && self.skin_revision == frame.skin_revision
+    }
+}
+
+#[cfg(any(target_os = "windows", target_os = "linux", target_os = "android"))]
+/// The identity also guards direct writes against a replacement rig.
+pub(crate) fn clock_buffer(world: &World) -> Option<&wgpu::Buffer> {
+    let gpu = world.get_resource::<ActorGpu>()?;
+    let raw = world.get_resource::<crate::actor::gpu::ArtworkRawViews>();
+    gpu.replay_ready(world.get_resource()?, raw.is_some_and(|r| r.0))
+        .then_some(&gpu.clock_buffer)
+}
+
+#[cfg(any(target_os = "windows", target_os = "linux", target_os = "android"))]
+/// Advance the same retained fraction as scheduled preparation.
+pub(crate) fn direct_update_clock(world: &mut World, tick: f32) -> bool {
+    if !(0.0..=1.0).contains(&tick) || clock_buffer(world).is_none() {
+        return false;
+    }
+    let queue = world.resource::<RenderQueue>().clone();
+    update_clock(&mut world.resource_mut::<ActorGpu>(), &queue, tick);
+    true
+}
+
 fn prepare_actor_resources(
     fast: Option<Res<bevy::render::pipelined_rendering::FastRenderFrame>>,
     patch: Option<Res<render_scene::FastReplayPatch>>,
@@ -513,16 +548,7 @@ fn prepare_actor_resources(
     if fast.is_some_and(|fast| fast.0)
         && let Some(patch) = patch
         && (0.0..=1.0).contains(&patch.partial_tick)
-        && !raw_views.0
-        && gpu.clock_compatible
-        && gpu.instance_count != 0
-        && gpu.bind_group.is_some()
-        && gpu.artwork_current
-        && gpu.artwork_identity == frame.artwork.identity()
-        && gpu.geometry_ready
-        && gpu.frame_generation == frame.rig.frame_generation
-        && gpu.geometry_revision == frame.rig.geometry_revision
-        && gpu.skin_revision == frame.skin_revision
+        && gpu.replay_ready(&frame, raw_views.0)
     {
         update_clock(&mut gpu, &uploads.queue, patch.partial_tick);
         return;

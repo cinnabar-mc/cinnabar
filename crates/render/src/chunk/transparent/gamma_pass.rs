@@ -81,6 +81,13 @@ pub(crate) struct NativeDraws {
     nametag: Option<DrawFunctionId>,
 }
 
+impl NativeDraws {
+    /// Native material shaders already encode their output for the UNORM view.
+    pub(crate) fn encoded(&self, draw: DrawFunctionId) -> bool {
+        self.retained == Some(draw) || self.encoded.contains(&Some(draw))
+    }
+}
+
 /// Keeps sorted transparency in its native blend colour space.
 pub(crate) fn gamma_transparent<const NAMETAGS_ONLY: bool, const AFTER_PACK: bool>(
     world: &World,
@@ -128,10 +135,7 @@ pub(crate) fn gamma_transparent<const NAMETAGS_ONLY: bool, const AFTER_PACK: boo
     let ranges = move || {
         contiguous_ranges(phase.items.values(), move |item| {
             (
-                draws.is_some_and(|draws| {
-                    let id = Some(item.draw_function());
-                    draws.retained == id || draws.encoded.contains(&id)
-                }),
+                draws.is_some_and(|draws| draws.encoded(item.draw_function())),
                 crate::nametag_render::deferred_by_world_filter(
                     filtered,
                     nametag,
@@ -221,7 +225,7 @@ pub(crate) fn gamma_transparent<const NAMETAGS_ONLY: bool, const AFTER_PACK: boo
 }
 
 /// Native transparent families output encoded colour and blend through the compatible UNORM view.
-fn native_draws(world: &World) -> NativeDraws {
+pub(crate) fn native_draws(world: &World) -> NativeDraws {
     use crate::chunk::transparent::mixed::DrawMixedTerrainCommands;
     let nametags = crate::nametag_render::draw_function(world);
     let primitives = crate::primitive_shapes::draw_function(world);

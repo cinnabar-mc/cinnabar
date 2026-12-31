@@ -39,11 +39,12 @@ pub(crate) fn empty_streams<T: PartialEq>(
     functions.all(|id| known.contains(&id)).then_some(true)
 }
 
-/// Accept only known solid and cutout MDI commands, in the binned phase's render order.
+/// Interleave phase-owned draws with early terrain in the binned phase's render order.
 pub(crate) fn terrain(
     world: &World,
     entity: Entity,
     phase: &BinnedRenderPhase<Opaque3d>,
+    capture: &mut crate::fast_replay::draws::Capture,
 ) -> Option<Option<Terrain>> {
     if !phase.multidrawable_meshes.is_empty()
         || !phase.batchable_meshes.is_empty()
@@ -56,17 +57,16 @@ pub(crate) fn terrain(
         return None;
     }
     if gpu_cull::late_depth(world, entity) {
-        return gpu_cull::replay(world, entity, phase, || {
+        return gpu_cull::replay(world, entity, phase, capture, || {
             bindings(world, phase.non_mesh_items.len())
         });
     }
-    let mut terrain = bindings(world, phase.non_mesh_items.len())?;
+    let mut terrain = None;
     let functions = world.get_resource::<DrawFunctions<Opaque3d>>()?.read();
     let solid = functions.get_id::<solid::DrawSolidChunkIndirectCommands>();
     let cutout = functions.get_id::<DrawChunkIndirectCommands>();
     let cache = world.get_resource::<PipelineCache>()?;
 
-    let draws = &mut terrain.draws;
     for ((key, _), items) in &phase.non_mesh_items {
         let pipeline = cache.get_render_pipeline(key.pipeline)?;
         for entity in items.entities.values() {
@@ -82,13 +82,18 @@ pub(crate) fn terrain(
                     .0
                     .get(entity)?
             } else {
-                return None;
+                let early = terrain.as_ref().map_or(0, |t: &Terrain| t.draws.len());
+                capture.opaque(key, *entity, early, &functions)?;
+                continue;
             };
             if batch.stale {
                 return None;
             }
             if batch.command_count != 0 {
-                draws.push(Draw {
+                if terrain.is_none() {
+                    terrain = Some(bindings(world, phase.non_mesh_items.len())?);
+                }
+                terrain.as_mut()?.draws.push(Draw {
                     pipeline: (**pipeline).clone(),
                     offset: batch.indirect_offset,
                     count: batch.command_count,
@@ -99,7 +104,63 @@ pub(crate) fn terrain(
             }
         }
     }
-    Some((!draws.is_empty()).then_some(terrain))
+    Some(terrain)
+}
+
+/// Water's whole-snapshot command is indexed directly, even on indirect-capable adapters.
+pub(crate) fn transparent(
+    out: &mut crate::fast_replay::draws::Capture,
+    item: &Transparent3d,
+    functions: &bevy::render::render_phase::DrawFunctionsInternal<Transparent3d>,
+) -> Option<()> {
+    let world = out.world;
+    if world.get_resource::<ActiveFrameProbe>()?.is_active() {
+        return None;
+    }
+    let arena = world.get_resource::<ChunkGpuArena>()?;
+    let id = Some(item.draw_function);
+    let allocation = || world.get::<GpuChunkAllocation>(item.entity());
+    let slots = arena.transparent_slot_refs;
+    let args = if id == functions.get_id::<DrawTransparentModelCommands>() {
+        transparent_model_direct_draw_command(allocation()?)?
+    } else {
+        let runtime = world.get_resource::<TransparentSortRuntime>()?;
+        let snapshot = runtime.state.committed();
+        if id == functions.get_id::<DrawTransparentLiquidDirectCommands>() {
+            direct_water_draw(allocation()?, &item.extra_index, snapshot, slots)?
+        } else if runtime.view_entity != Some(item.entity()) {
+            return None;
+        } else if id == functions.get_id::<DrawTransparentLiquidIndirectCommands>() {
+            transparent_indirect_args(snapshot?, slots)?
+        } else if id == functions.get_id::<DrawTransparentLiquidCommands>() {
+            let PhaseItemExtraIndex::IndirectParametersIndex { range, .. } = &item.extra_index
+            else {
+                return None;
+            };
+            let a = transparent_draw_range_args(snapshot?.buffer_slot(), slots, range.clone())?;
+            DrawIndexedIndirectArgs {
+                index_count: a.index_count,
+                instance_count: a.instance_count,
+                first_index: a.first_index,
+                base_vertex: a.base_vertex,
+                first_instance: a.first_instance,
+            }
+        } else {
+            return None;
+        }
+    };
+    if args.instance_count == 0 {
+        return None;
+    }
+    let draw = out.push(
+        out.cache.get_render_pipeline(item.pipeline)?,
+        &[arena.transparent_bind_group.as_ref()?, out.light?],
+        args.first_index..args.first_index + args.index_count,
+        args.first_instance..args.first_instance + args.instance_count,
+    );
+    let indices = (*arena.index_buffer).clone();
+    draw.index = Some((indices, IndexFormat::Uint32, 0, args.base_vertex));
+    Some(())
 }
 
 /// Retain GPU bindings only for a frame with terrain commands.

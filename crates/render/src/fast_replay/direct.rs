@@ -193,6 +193,14 @@ fn render(world: &mut World, replay: &mut Replay, frame_started: Instant) -> Opt
         }
     }
     write_view_uniform_if_changed(world)?;
+    let tick = patch.partial_tick;
+    if !sky.draws.clocks_ready(world, tick)
+        || sky.draws.actor_clock.is_some() && !crate::actor_render::direct_update_clock(world, tick)
+        || sky.draws.nametag_clock.is_some()
+            && !crate::nametag_render::direct_update_clock(world, tick)
+    {
+        return None;
+    }
     let uniform: &wgpu::Buffer = world.get_resource::<ViewUniforms>()?.uniforms.buffer()?;
     if uniform != &sky.uniform {
         return None;

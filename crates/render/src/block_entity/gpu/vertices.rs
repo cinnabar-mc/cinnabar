@@ -31,6 +31,35 @@ pub(super) struct VertexList {
     dirty: Vec<Range<usize>>,
 }
 
+#[cfg(any(target_os = "windows", target_os = "linux", target_os = "android"))]
+impl BlockEntityGpu {
+    /// Apply the same view-cone clipping to retained solid, decal and portal lists.
+    pub(crate) fn capture(
+        &self,
+        out: &mut crate::fast_replay::draws::Capture,
+        id: DrawFunctionId,
+        f: &bevy::render::render_phase::DrawFunctionsInternal<Opaque3d>,
+        pipeline: &RenderPipeline,
+    ) -> Option<()> {
+        use render_model::block_entity::draw_ranges::visible_ranges;
+        let lists = [
+            (f.get_id::<DrawSolidCommands>(), &self.solid),
+            (f.get_id::<DrawDecalCommands>(), &self.decal),
+            (f.get_id::<DrawPortalCommands>(), &self.portal),
+        ];
+        let (_, list) = lists.into_iter().find(|(draw, _)| *draw == Some(id))?;
+        let view = out.world.get::<ExtractedView>(out.entity)?;
+        let groups: [&wgpu::BindGroup; 2] = [list.bind_group.as_ref()?, out.light?];
+        for mut range in visible_ranges(&list.runs, view.clip_from_world?) {
+            range.end = range.end.min(list.count);
+            if !range.is_empty() {
+                out.push(pipeline, &groups, range, 0..1);
+            }
+        }
+        Some(())
+    }
+}
+
 impl VertexList {
     pub(super) const fn new() -> Self {
         Self {

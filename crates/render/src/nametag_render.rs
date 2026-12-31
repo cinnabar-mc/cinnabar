@@ -42,7 +42,7 @@ use bevy::{
             TextureDimension, TextureFormat, TextureSampleType, TextureUsages, TextureView,
             TextureViewDescriptor, TextureViewDimension, Variants, VertexState,
         },
-        renderer::RenderDevice,
+        renderer::{RenderDevice, RenderQueue},
         sync_world::MainEntity,
         view::{ExtractedView, ViewUniform, ViewUniformOffset, ViewUniforms},
     },
@@ -189,7 +189,7 @@ fn nametags_uploaded(gpu: Option<Res<NametagGpu>>) -> bool {
 }
 
 #[derive(Resource)]
-struct NametagGpu {
+pub(crate) struct NametagGpu {
     clock_buffer: Buffer,
     retained_clock: Option<f32>,
     record_buffer: Buffer,
@@ -283,6 +283,44 @@ fn transform_only(old: &[NametagRecord], new: &[NametagRecord]) -> bool {
     })
 }
 
+impl NametagGpu {
+    /// A shared clock write needs no staging encoder or copy command.
+    fn update_clock(&mut self, queue: &RenderQueue, tick: f32) -> bool {
+        if self.total == 0 || self.bind_group.is_none() || !(0.0..=1.0).contains(&tick) {
+            return false;
+        }
+        if self.retained_clock != Some(tick) {
+            queue.write_buffer(&self.clock_buffer, 0, bytemuck::bytes_of(&[tick, 1.0]));
+            self.retained_clock = Some(tick);
+        }
+        true
+    }
+
+    #[cfg(any(target_os = "windows", target_os = "linux", target_os = "android"))]
+    /// Resolve the exact batch and billboard instance selected by the phase item.
+    pub(crate) fn replay(&self, index: u32) -> Option<(&wgpu::BindGroup, Range<u32>, Range<u32>)> {
+        let records = &self.batches.get(index as usize)?.records;
+        let first = u32::from(self.shared_transform);
+        let vertices = records.start * 6..records.end * 6;
+        Some((self.bind_group.as_ref()?, vertices, first..first + 1))
+    }
+}
+
+#[cfg(any(target_os = "windows", target_os = "linux", target_os = "android"))]
+/// The retained clock belongs to the current label publication.
+pub(crate) fn clock_buffer(world: &World) -> Option<&wgpu::Buffer> {
+    let gpu = world.get_resource::<NametagGpu>()?;
+    (gpu.total != 0 && gpu.bind_group.is_some()).then_some(&gpu.clock_buffer)
+}
+
+#[cfg(any(target_os = "windows", target_os = "linux", target_os = "android"))]
+/// Advance label interpolation without running the upload schedule.
+pub(crate) fn direct_update_clock(world: &mut World, tick: f32) -> bool {
+    let queue = world.resource::<RenderQueue>().clone();
+    let gpu = world.get_resource_mut::<NametagGpu>();
+    gpu.is_some_and(|mut gpu| gpu.update_clock(&queue, tick))
+}
+
 /// Label priorities and atlas edits can republish identical records. Compare only the GPU
 /// prefix and keep cell updates independent of the record upload.
 fn prepare_nametags(
@@ -295,15 +333,7 @@ fn prepare_nametags(
     if fast.is_some_and(|frame| frame.0)
         && let Some(patch) = patch
     {
-        let tick = patch.partial_tick;
-        if gpu.total != 0
-            && gpu.bind_group.is_some()
-            && (0.0..=1.0).contains(&tick)
-            && gpu.retained_clock != Some(tick)
-        {
-            uploads.write(&gpu.clock_buffer, 0, bytemuck::bytes_of(&[tick, 1.0]));
-            gpu.retained_clock = Some(tick);
-        }
+        gpu.update_clock(&uploads.queue, patch.partial_tick);
         return;
     }
     #[cfg(feature = "tracy")]

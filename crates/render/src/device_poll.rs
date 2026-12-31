@@ -1,4 +1,4 @@
-//! The render world's single device poll, after every submission of the frame.
+//! The render world's device poll, after submission or a batch of swapchain-paced replays.
 //!
 //! A poll takes the device's fence and lifetime locks that submits and buffer writes also need,
 //! so owners never poll themselves: completion and map callbacks fire here, and readers consume
@@ -41,6 +41,9 @@ pub(crate) use worker_gate::WorkerSubmitGate;
 /// above the two frames a swap chain queues, so presented windows never wait here.
 pub(crate) const MAX_FRAMES_IN_FLIGHT: usize = 3;
 
+/// Direct frames have no readbacks and are already paced by acquisition.
+pub(crate) const DIRECT_POLL_BATCH: usize = MAX_FRAMES_IN_FLIGHT * 2;
+
 /// Submission indices of the frames that may still be on the GPU, oldest first. Shared, so the poll
 /// can run in the render frame tail after the render app is handed back.
 #[derive(Resource, Default, Clone)]
@@ -58,13 +61,35 @@ impl FramesInFlight {
         device: &wgpu::Device,
         submission: Option<wgpu::SubmissionIndex>,
     ) -> Result<wgpu::PollStatus, wgpu::PollError> {
-        // WebGPU can submit work without returning a waitable index.
-        let Some(submission) = submission else {
-            return device.poll(PollType::Poll);
-        };
+        self.finish(device, submission, false)
+            .map(|status| status.expect("scheduled frames always poll"))
+    }
+
+    /// Leave a short queue between polls, waiting only for the end of the oldest batch.
+    #[cfg(any(target_os = "windows", target_os = "linux", target_os = "android"))]
+    fn finish_direct_frame(
+        &self,
+        device: &wgpu::Device,
+        submission: Option<wgpu::SubmissionIndex>,
+    ) -> Result<Option<wgpu::PollStatus>, wgpu::PollError> {
+        self.finish(device, submission, true)
+    }
+
+    /// One wait covers a whole prefix, including when a scheduled frame interrupts a batch.
+    fn finish(
+        &self,
+        device: &wgpu::Device,
+        submission: Option<wgpu::SubmissionIndex>,
+        direct: bool,
+    ) -> Result<Option<wgpu::PollStatus>, wgpu::PollError> {
         let poll = {
             let mut frames = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-            frames.push_back(submission);
+            if let Some(index) = submission {
+                frames.push_back(index);
+                if direct && frames.len() < DIRECT_POLL_BATCH {
+                    return Ok(None);
+                }
+            }
             #[cfg(feature = "tracy")]
             if let Some(client) = tracy_client::Client::running() {
                 use tracy_client::plot_name;
@@ -74,15 +99,16 @@ impl FramesInFlight {
                 );
             }
             if frames.len() > MAX_FRAMES_IN_FLIGHT {
+                let excess = frames.len() - MAX_FRAMES_IN_FLIGHT;
                 PollType::Wait {
-                    submission_index: frames.pop_front(),
+                    submission_index: frames.drain(..excess).next_back(),
                     timeout: None,
                 }
             } else {
                 PollType::Poll
             }
         };
-        device.poll(poll)
+        device.poll(poll).map(Some)
     }
 }
 
@@ -378,14 +404,15 @@ pub(crate) fn defer_direct_poll(
     tail.defer(move || {
         let index = submission.take_index().or_else(|| queue.submit([]));
         let started = web_time::Instant::now();
-        finish_submission(
-            &device,
-            &frames,
-            &hooks,
-            index,
-            #[cfg(test)]
-            &polls,
-        );
+        hooks.notify();
+        let result = frames.finish_direct_frame(&device, index);
+        #[cfg(test)]
+        if !matches!(result, Ok(None)) {
+            polls.0.fetch_add(1, Ordering::Relaxed);
+        }
+        if let Err(error) = result {
+            warn!(?error, "could not poll the render device");
+        }
         after_poll(started);
     });
 }

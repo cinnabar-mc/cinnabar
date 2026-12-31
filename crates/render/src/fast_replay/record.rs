@@ -1,5 +1,6 @@
 //! Dedicated native command buffer. No WebGPU pass is opened on this encoder.
 use super::Sky;
+use crate::fast_replay::draws::{RawDraw, TransparentPassTarget};
 use wgpu::{
     BufferUses, TextureUses,
     hal::{self, AttachmentOps, CommandEncoder as _, StateTransition},
@@ -83,9 +84,8 @@ fn encode<A: hal::Api>(
                 });
             }};
         }
-        // The dynamic writer always stages the view via queue.write_buffer_with.
-        {
-            let uniform = sky.uniform.as_hal::<A>()?;
+        for buffer in sky.uniforms() {
+            let uniform = buffer.as_hal::<A>()?;
             encode!(raw, {
                 raw.transition_buffers(std::iter::once(hal::BufferBarrier {
                     buffer: &*uniform,
@@ -110,7 +110,7 @@ fn encode<A: hal::Api>(
         // or destroy the image during this exclusive system. Keep the strong view handle
         // throughout. Depth passes reacquire the destruction lock through the depth view.
         macro_rules! begin {
-            ($color:expr, $depth:expr, $ops:expr) => {{
+            ($color:expr, $depth:expr, $ops:expr, $depth_ops:expr) => {{
                 if $ops == AttachmentOps::LOAD {
                     barrier!(
                         color.texture(),
@@ -148,7 +148,7 @@ fn encode<A: hal::Api>(
                                     view,
                                     usage: TextureUses::DEPTH_WRITE,
                                 },
-                                depth_ops: AttachmentOps::LOAD_CLEAR | AttachmentOps::STORE_DISCARD,
+                                depth_ops: $depth_ops,
                                 stencil_ops: AttachmentOps::LOAD | AttachmentOps::STORE,
                                 depth_read_only: false,
                                 stencil_read_only: true,
@@ -191,30 +191,75 @@ fn encode<A: hal::Api>(
             }};
         }
         macro_rules! vertex {
-            ($buf:expr,$offset:expr) => {{
+            ($buf:expr,$offset:expr,$slot:expr) => {{
                 let buffer = $buf.as_hal::<A>()?;
                 encode!(raw, {
                     raw.set_vertex_buffer(
-                        0,
+                        $slot,
                         hal::BufferBinding::new_unchecked(&*buffer, $offset, $buf.size() - $offset),
                     );
                 });
             }};
         }
         macro_rules! index {
-            ($buf:expr) => {{
+            ($buf:expr,$offset:expr,$format:expr) => {{
                 let buffer = $buf.as_hal::<A>()?;
                 encode!(raw, {
                     raw.set_index_buffer(
-                        hal::BufferBinding::new_unchecked(&*buffer, 0, $buf.size()),
-                        wgpu::IndexFormat::Uint32,
+                        hal::BufferBinding::new_unchecked(&*buffer, $offset, $buf.size() - $offset),
+                        $format,
                     );
                 });
             }};
         }
-        begin!(color, Some(&sky.depth), AttachmentOps::LOAD_CLEAR);
+        macro_rules! phase_draw {
+            ($draw:expr) => {{
+                let draw: &RawDraw = $draw;
+                let pipeline = draw.pipeline.as_hal::<A>()?;
+                let layout = draw.layout.as_hal::<A>()?;
+                encode!(raw, {
+                    raw.set_render_pipeline(&pipeline);
+                });
+                for (i, group) in draw.groups.iter().enumerate() {
+                    if let Some((group, offset)) = group {
+                        let group = group.as_hal::<A>()?;
+                        encode!(raw, {
+                            raw.set_bind_group(&layout, i as u32, &group, offset.as_slice());
+                        });
+                    }
+                }
+                for (i, vertex) in draw.vertices.iter().enumerate() {
+                    if let Some((buffer, offset)) = vertex {
+                        vertex!(buffer, *offset, i as u32);
+                    }
+                }
+                let (first, count) = (draw.range.start, draw.range.len() as u32);
+                let (start, n) = (draw.instances.start, draw.instances.len() as u32);
+                if let Some((buffer, format, offset, base)) = &draw.index {
+                    index!(buffer, *offset, *format);
+                    encode!(raw, {
+                        raw.draw_indexed(first, count, *base, start, n);
+                    });
+                } else {
+                    encode!(raw, {
+                        raw.draw(first, count, start, n);
+                    });
+                }
+            }};
+        }
+        let transparent = &sky.draws.transparent;
+        let clear = AttachmentOps::LOAD_CLEAR | AttachmentOps::STORE_DISCARD;
+        let store = |last| [AttachmentOps::STORE, AttachmentOps::STORE_DISCARD][usize::from(last)];
+        let ops = AttachmentOps::LOAD_CLEAR | store(transparent.is_empty());
+        begin!(color, Some(&sky.depth), AttachmentOps::LOAD_CLEAR, ops);
+        let mut opaque = sky.draws.opaque.iter().peekable();
         // Preserve the tracked order. The late phase only consumes already compacted arguments.
         for late in [false, true] {
+            if late {
+                for (_, draw) in opaque.by_ref() {
+                    phase_draw!(draw);
+                }
+            }
             if sky.layers.before_phase(late) {
                 for (pipeline, first, count) in sky.layers.draws() {
                     bind!(pipeline, sky.layout, sky.group, &[sky.offset], first, count);
@@ -224,14 +269,20 @@ fn encode<A: hal::Api>(
                 continue;
             };
             let layout = sky.terrain_layout.as_ref()?;
-            for draw in terrain.draws.iter().filter(|draw| draw.late == late) {
+            for (i, draw) in terrain.draws.iter().enumerate() {
+                if draw.late != late {
+                    continue;
+                }
+                while let Some((_, extra)) = opaque.next_if(|(before, _)| *before == i) {
+                    phase_draw!(extra);
+                }
                 let indices = if draw.model {
                     &terrain.model_indices
                 } else {
                     &terrain.indices
                 };
-                index!(indices);
-                vertex!(terrain.offsets, 0);
+                index!(indices, 0, wgpu::IndexFormat::Uint32);
+                vertex!(terrain.offsets, 0, 0);
                 bind!(draw.pipeline, layout, terrain.group, &[sky.offset]);
                 let layout = layout.as_hal::<A>()?;
                 let light = terrain.light.as_hal::<A>()?;
@@ -267,6 +318,23 @@ fn encode<A: hal::Api>(
         encode!(raw, {
             raw.end_render_pass();
         });
+        use crate::chunk::transparent::gamma_pass::contiguous_ranges;
+        for (range, target) in contiguous_ranges(transparent.iter(), |d| d.0) {
+            let output = match target {
+                TransparentPassTarget::LinearColor => color,
+                TransparentPassTarget::EncodedSrgb => encoded,
+            };
+            let depth = TextureUses::DEPTH_WRITE;
+            barrier!(sky.depth.texture(), depth, depth);
+            let ops = AttachmentOps::LOAD | store(range.end == transparent.len());
+            begin!(output, Some(&sky.depth), AttachmentOps::LOAD, ops);
+            for (_, draw) in &transparent[range] {
+                phase_draw!(draw);
+            }
+            encode!(raw, {
+                raw.end_render_pass();
+            });
+        }
         if let Some(hand) = &sky.hand {
             barrier!(
                 hand.depth.texture(),
@@ -274,7 +342,7 @@ fn encode<A: hal::Api>(
                 TextureUses::DEPTH_WRITE
             );
             let output = if hand.encoded { encoded } else { color };
-            begin!(output, Some(&hand.depth), AttachmentOps::LOAD);
+            begin!(output, Some(&hand.depth), AttachmentOps::LOAD, clear);
             let layout = sky.hand_layout.as_ref()?;
             bind!(hand.pipeline, layout, hand.group, &[]);
             let layout = layout.as_hal::<A>()?;
@@ -287,15 +355,15 @@ fn encode<A: hal::Api>(
         }
         if let Some(hud) = &sky.hud {
             if let Some(invert) = &hud.invert {
-                begin!(color, None, AttachmentOps::LOAD);
+                begin!(color, None, AttachmentOps::LOAD, clear);
                 bind!(
                     invert.pipeline,
                     sky.invert_layout.as_ref()?,
                     invert.group,
                     &[]
                 );
-                vertex!(invert.vertices, 0);
-                index!(invert.indices);
+                vertex!(invert.vertices, 0, 0);
+                index!(invert.indices, 0, wgpu::IndexFormat::Uint32);
                 let clip = invert.clip;
                 encode!(raw, {
                     raw.set_scissor_rect(&hal::Rect {
@@ -314,16 +382,16 @@ fn encode<A: hal::Api>(
                     raw.end_render_pass();
                 });
             }
-            begin!(encoded, None, AttachmentOps::LOAD);
+            begin!(encoded, None, AttachmentOps::LOAD, clear);
             bind!(hud.pipeline, sky.hud_layout.as_ref()?, hud.group, &[]);
-            vertex!(hud.spans, hud.offset);
+            vertex!(hud.spans, hud.offset, 0);
             encode!(raw, {
                 raw.draw(0, 4, 0, hud.instances);
                 raw.end_render_pass();
             });
         }
-        {
-            let uniform = sky.uniform.as_hal::<A>()?;
+        for buffer in sky.uniforms() {
+            let uniform = buffer.as_hal::<A>()?;
             encode!(raw, {
                 raw.transition_buffers(std::iter::once(hal::BufferBarrier {
                     buffer: &*uniform,

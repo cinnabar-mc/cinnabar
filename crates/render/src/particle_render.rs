@@ -884,6 +884,33 @@ type DrawParticles<const MATERIAL: u8> = crate::gpu_timing::GpuDrawSpan<
     ),
 >;
 
+#[cfg(any(target_os = "windows", target_os = "linux", target_os = "android"))]
+/// Material ranges are already sorted and uploaded before the phase is visited.
+pub(crate) fn replay<'a>(
+    world: &'a World,
+    item: &Transparent3d,
+    f: &bevy::render::render_phase::DrawFunctionsInternal<Transparent3d>,
+) -> Option<(&'a wgpu::BindGroup, Range<u32>)> {
+    let gpu = world.get_resource::<ParticleGpu>()?;
+    let id = Some(item.draw_function);
+    let range = if id == f.get_id::<DrawParticles<{ ParticleMode::Opaque as u8 }>>() {
+        &gpu.opaque_range
+    } else {
+        let PhaseItemExtraIndex::IndirectParametersIndex { range, .. } = &item.extra_index else {
+            return None;
+        };
+        let admitted = if id == f.get_id::<DrawParticles<{ ParticleMode::Add as u8 }>>() {
+            &gpu.add_range
+        } else if id == f.get_id::<DrawParticles<{ ParticleMode::Blend as u8 }>>() {
+            &gpu.blend_range
+        } else {
+            return None;
+        };
+        (range.start >= admitted.start && range.end <= admitted.end).then_some(range)?
+    };
+    (!range.is_empty()).then_some((gpu.bind_group.as_ref()?, range.clone()))
+}
+
 struct SetParticleBindGroup<const I: usize>;
 
 impl<P: PhaseItem, const I: usize> RenderCommand<P> for SetParticleBindGroup<I> {

@@ -124,7 +124,7 @@ pub(crate) struct CloudViewGpu {
     prepared_identity: Option<[u8; 32]>,
     mesh_cache: CloudMeshCache,
     viewport: CloudViewport,
-    bind_group: Option<BindGroup>,
+    pub(crate) bind_group: Option<BindGroup>,
     view_buffer_id: Option<BufferId>,
     atmosphere_buffer_id: Option<BufferId>,
     bound_asset_identity: Option<[u8; 32]>,
@@ -572,12 +572,12 @@ fn cloud_bounds_center(viewport: CloudViewport, scroll_blocks: f32) -> [f32; 3] 
     ]
 }
 
-type DrawCloudCommands = crate::gpu_timing::GpuDrawSpan<
+pub(crate) type DrawCloudCommands = crate::gpu_timing::GpuDrawSpan<
     { render_scene::RuntimeStage::GpuSky as usize },
     (SetItemPipeline, SetCloudBindGroup<0>, DrawClouds),
 >;
 
-struct SetCloudBindGroup<const I: usize>;
+pub(crate) struct SetCloudBindGroup<const I: usize>;
 
 impl<P: PhaseItem, const I: usize> RenderCommand<P> for SetCloudBindGroup<I> {
     type Param = SRes<CloudGpu>;
@@ -604,7 +604,7 @@ impl<P: PhaseItem, const I: usize> RenderCommand<P> for SetCloudBindGroup<I> {
     }
 }
 
-struct DrawClouds;
+pub(crate) struct DrawClouds;
 
 impl<P: PhaseItem> RenderCommand<P> for DrawClouds {
     type Param = SRes<CloudGpu>;

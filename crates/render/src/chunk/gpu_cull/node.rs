@@ -433,6 +433,7 @@ pub(in crate::chunk) fn replay(
     world: &World,
     entity: Entity,
     phase: &bevy::render::render_phase::BinnedRenderPhase<Opaque3d>,
+    capture: &mut crate::fast_replay::draws::Capture,
     bindings: impl FnOnce() -> Option<pipeline::replay::Terrain>,
 ) -> Option<Option<pipeline::replay::Terrain>> {
     let cull = world.get_resource::<GpuCull>()?;
@@ -444,15 +445,24 @@ pub(in crate::chunk) fn replay(
     }
     let functions = world.get_resource::<DrawFunctions<Opaque3d>>()?.read();
     let ids = draw_function_ids(&functions, false);
-    if pipeline::replay::empty_streams(
+    let bins = &phase.non_mesh_items;
+    match pipeline::replay::empty_streams(
         &cull.table.draw_bounds(),
-        phase
-            .non_mesh_items
-            .keys()
-            .map(|(key, _)| key.draw_function),
+        bins.keys().map(|(key, _)| key.draw_function),
         &ids,
-    )? {
-        return Some(None);
+    ) {
+        Some(false) => {}
+        Some(true) => return Some(None),
+        None => {
+            for ((key, _), items) in bins {
+                if !ids.contains(&key.draw_function) {
+                    for &item in items.entities.values() {
+                        capture.opaque(key, item, 0, &functions)?;
+                    }
+                }
+            }
+            return Some(None);
+        }
     }
     let prepared = cull.prepared_draws(entity)?;
     let view = world.get_resource::<GpuCullFrame>()?.view?;
@@ -461,7 +471,7 @@ pub(in crate::chunk) fn replay(
     }
     let cache = world.get_resource::<PipelineCache>()?;
     let mut terrain = bindings()?;
-    let mut add = |phase, i: usize, id| -> Option<()> {
+    let mut add = |phase, i: usize, id| -> Option<usize> {
         let stream = CullStream::ALL[i];
         let count = culled_max_draw_count(prepared.draw_bounds, prepared.capacity, stream);
         if count != 0 {
@@ -475,12 +485,16 @@ pub(in crate::chunk) fn replay(
                 late: phase == CullPhase::Late,
             });
         }
-        Some(())
+        Some(terrain.draws.len())
     };
+    let mut early = 0;
     for ((key, _), items) in &phase.non_mesh_items {
-        let i = ids.iter().position(|id| *id == key.draw_function)?;
-        for _ in items.entities.values() {
-            add(CullPhase::Early, i, key.pipeline)?;
+        for &item in items.entities.values() {
+            if let Some(i) = ids.iter().position(|id| *id == key.draw_function) {
+                early = add(CullPhase::Early, i, key.pipeline)?;
+            } else {
+                capture.opaque(key, item, early, &functions)?;
+            }
         }
     }
     for (i, id) in view.pipelines.into_iter().enumerate() {

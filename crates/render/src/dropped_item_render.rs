@@ -813,6 +813,42 @@ type DrawItemCommands = crate::gpu_timing::GpuDrawSpan<
     ),
 >;
 
+#[cfg(any(target_os = "windows", target_os = "linux", target_os = "android"))]
+/// Retain the two vertex streams and the cull pipeline chosen for each run.
+pub(crate) fn capture(
+    out: &mut crate::fast_replay::draws::Capture,
+    key: &Opaque3dBatchSetKey,
+    f: &bevy::render::render_phase::DrawFunctionsInternal<Opaque3d>,
+) -> Option<()> {
+    if f.get_id::<DrawItemCommands>() != Some(key.draw_function) {
+        return None;
+    }
+    let gpu = out.world.get_resource::<ItemGpu>()?;
+    let view = out.world.get::<ItemViewPipelines>(out.entity)?;
+    let normal = out.cache.get_render_pipeline(view.two_sided)?;
+    let closed = out.cache.get_render_pipeline(view.closed)?;
+    let groups: [&wgpu::BindGroup; 2] = [gpu.bind_group.as_ref()?, out.light?];
+    let mut emit = |buffer: &Buffer, vertices, instances, culls| {
+        let pipeline = if culls { closed } else { normal };
+        let draw = out.push(pipeline, &groups, vertices, instances);
+        draw.vertices = [
+            Some(((**buffer).clone(), 0)),
+            Some(((*gpu.instance_buffer).clone(), 0)),
+        ];
+    };
+    if let Some(mesh) = &gpu.mesh_buffer {
+        for_each_instanced_run(&gpu.draws, view.cull_view.as_ref(), |v, i, c| {
+            emit(mesh, v, i, c)
+        });
+    }
+    if gpu.dynamic_count != 0 {
+        for (range, i) in &gpu.dynamic_draws {
+            emit(&gpu.dynamic_buffer, range.clone(), *i..*i + 1, false);
+        }
+    }
+    Some(())
+}
+
 struct DrawItems;
 
 impl<P: PhaseItem> RenderCommand<P> for DrawItems {

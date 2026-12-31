@@ -55,6 +55,9 @@ pub(crate) fn reset_phases(
 pub(crate) struct ReplayDecision;
 
 #[cfg(any(target_os = "windows", target_os = "linux", target_os = "android"))]
+pub(crate) mod draws;
+
+#[cfg(any(target_os = "windows", target_os = "linux", target_os = "android"))]
 pub(crate) mod native;
 
 #[cfg(any(

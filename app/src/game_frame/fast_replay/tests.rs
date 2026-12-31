@@ -10,6 +10,17 @@ use bevy::{
 };
 use semantic_input::{DeviceFrame, KeyboardMouseFrame};
 
+#[test]
+fn replay_opt_out_requires_one_or_true() {
+    assert!(!parse_disable_flag(None));
+    for value in ["1", "true", "TRUE", "TrUe"] {
+        assert!(parse_disable_flag(Some(OsStr::new(value))));
+    }
+    for value in ["", "0", "2", "false", "yes", " true", "1 "] {
+        assert!(!parse_disable_flag(Some(OsStr::new(value))));
+    }
+}
+
 /// A captured desktop frame with held movement and attack, after their initial press.
 fn desktop(delta: Vec2) -> DeviceFrame {
     DeviceFrame {
@@ -545,7 +556,7 @@ fn completed_remote_batch_wakes_before_display_deadline() {
 }
 
 #[test]
-fn strafe_jump_and_decaying_bob_refresh_twice_per_display_interval() {
+fn strafe_jump_and_decaying_bob_wake_at_display_refresh() {
     for input in [
         sim::MovementInput {
             strafe: 1.0,
@@ -580,7 +591,7 @@ fn strafe_jump_and_decaying_bob_refresh_twice_per_display_interval() {
 }
 
 #[test]
-fn remote_player_refreshes_twice_per_display_interval() {
+fn remote_player_wakes_at_display_refresh() {
     let start = Instant::now();
     let mut app = fixture(start);
     let world = app.world_mut();
@@ -588,6 +599,130 @@ fn remote_player_refreshes_twice_per_display_interval() {
     spawn_player(world, 2);
     remember_full_frame(world);
     check_display_wake(world, start);
+}
+
+/// A single active scene should wake a still camera only at the display deadline.
+fn check_scene_wake(scene: impl Resource) {
+    let start = Instant::now();
+    let mut app = fixture(start);
+    app.insert_resource(scene);
+    check_display_wake(app.world_mut(), start);
+}
+
+#[test]
+fn visible_particles_and_pickup_flight_wake_without_remote_actors() {
+    check_scene_wake(ParticleGpuFrame {
+        blend: [default()].into(),
+        ..default()
+    });
+    check_scene_wake(DroppedItemScene {
+        instances: [render_model::DroppedItemInstance {
+            model: 0,
+            world_from_item: render_model::dropped_item_transform([0.0; 3], 0.0, 1.0),
+            position_remainder: [0.0; 3],
+            block_level: 0,
+            sky_level: 15,
+            overlay_rgba8: 0,
+            glint: false,
+        }]
+        .into(),
+        ..default()
+    });
+}
+
+#[test]
+fn precipitation_and_lightning_wake_independently() {
+    check_scene_wake(AtmosphereFrame::from_bedrock_time(0.0, 0.5, 0.0));
+    check_scene_wake(AtmosphereFrame::from_bedrock_time(0.0, 0.0, 0.5));
+    check_scene_wake(AtmosphereFrame::default().with_lightning_flash(0.5));
+    check_scene_wake(PrecipitationScene {
+        layers: vec![render_model::PrecipitationLayerRecord {
+            kind: 1,
+            particle_count: 1,
+            ..default()
+        }],
+        ..default()
+    });
+    check_scene_wake(LightningScene {
+        records: vec![render_scene::BoltRecord {
+            start: [0.0; 3],
+            end: [0.0, 1.0, 0.0],
+            half_width: 0.1,
+            intensity: 1.0,
+        }],
+    });
+}
+
+#[test]
+fn client_owned_displays_wake_without_server_actors() {
+    check_scene_wake(ActorRenderFrame {
+        rig: render_model::ActorRigRenderFrame {
+            instances: [default()].into(),
+            ..default()
+        },
+        ..default()
+    });
+    check_scene_wake(MediaScreenScene {
+        screens: vec![render_scene::MediaScreen {
+            id: 1,
+            ledger: None,
+            center: [0.0; 3],
+            half_right: Vec3::X.to_array(),
+            half_up: Vec3::Y.to_array(),
+            frame: None,
+        }],
+    });
+}
+
+#[test]
+fn clock_driven_blocks_and_portals_wake_without_geometry_changes() {
+    let mut frame = BlockEntityFrameResource::default();
+    frame.solid = [default(); 3].into();
+    frame.animated = Some(
+        render_model::block_entity::AnimatedRanges {
+            solid: std::iter::once(0..3).collect(),
+            decal: default(),
+            overlay: default(),
+            portal: default(),
+            additive: default(),
+        }
+        .into(),
+    );
+    check_scene_wake(frame);
+    let mut portal = BlockEntityFrameResource::default();
+    portal.portal = [default(); 3].into();
+    check_scene_wake(portal);
+}
+
+#[test]
+fn moving_block_geometry_wakes_until_the_producer_repeats_it() {
+    let start = Instant::now();
+    let mut app = fixture(start);
+    let world = app.world_mut();
+    world.init_resource::<BlockEntitySceneResource>();
+    world.init_resource::<BlockEntityFrameResource>();
+    world.run_system_cached(remember_full_frame).unwrap();
+    world
+        .resource_mut::<BlockEntitySceneResource>()
+        .set_changed();
+    let mut next = render_model::BlockEntityFrame {
+        revision: 1,
+        solid: [default(); 3].into(),
+        ..default()
+    };
+    BlockEntityFrameResource::publish(&mut world.resource_mut::<BlockEntityFrameResource>(), &next);
+    world.run_system_cached(remember_full_frame).unwrap();
+    // An early full update can skip the block producer altogether.
+    world.run_system_cached(remember_full_frame).unwrap();
+    check_display_wake(world, start);
+    restore_clock(world);
+    world
+        .resource_mut::<BlockEntitySceneResource>()
+        .set_changed();
+    next.portal_time_seconds += 0.01;
+    BlockEntityFrameResource::publish(&mut world.resource_mut::<BlockEntityFrameResource>(), &next);
+    world.run_system_cached(remember_full_frame).unwrap();
+    assert!(replay(world, start + Duration::from_millis(49), true));
 }
 
 #[test]
@@ -632,9 +767,21 @@ fn stationary_sky_with_or_without_local_actor_replays_until_tick() {
     for local in [false, true] {
         let start = Instant::now();
         let mut app = fixture(start);
+        app.init_resource::<ParticleGpuFrame>()
+            .init_resource::<DroppedItemScene>()
+            .init_resource::<AtmosphereFrame>()
+            .init_resource::<PrecipitationScene>()
+            .init_resource::<LightningScene>()
+            .init_resource::<MediaScreenScene>()
+            .init_resource::<BlockEntityFrameResource>()
+            .init_resource::<ActorRenderFrame>();
         let world = app.world_mut();
         if local {
             spawn_player(world, 1);
+            // A shadow-only body or a hand is outside the main actor pass.
+            let mut frame = world.resource_mut::<ActorRenderFrame>();
+            frame.rig.instances = [default()].into();
+            frame.main_pass_instance_count = Some(0);
             remember_full_frame(world);
         }
         assert_eq!(display_period(world), Duration::from_secs_f64(1.0 / 60.0));

@@ -30,12 +30,18 @@ use client_shell::{
 use client_state::{CursorFocus, DrivenInput, PlayerRuntime, ScreenFocus, SemanticInputSnapshot};
 use client_ui::ui_runtime::scene_stack::Scene;
 use render_scene::{
-    CameraPositionRemainder, ChunkRenderQueue, ChunkUploadAcknowledgements, FastReplayMiss,
-    FastReplayPatch, PanoramaScene, RuntimeStage, RuntimeStageProfiler,
+    ActorRenderFrame, AtmosphereFrame, BlockEntityFrameResource, BlockEntitySceneResource,
+    CameraPositionRemainder, ChunkRenderQueue, ChunkUploadAcknowledgements, DroppedItemScene,
+    FastReplayMiss, FastReplayPatch, LightningScene, MediaScreenScene, PanoramaScene,
+    ParticleGpuFrame, PrecipitationScene, RuntimeStage, RuntimeStageProfiler,
     shaderpack::ShaderPackStatus,
 };
 use session_world::{ClientWorld, FatalError};
-use std::time::{Duration, Instant};
+use std::{
+    ffi::OsStr,
+    sync::OnceLock,
+    time::{Duration, Instant},
+};
 
 mod input;
 #[cfg(test)]
@@ -45,6 +51,7 @@ mod tests;
 struct Replay {
     full: Option<Time<Real>>,
     last_look_motion: Option<Instant>,
+    block_geometry_changed: bool,
     source: Option<Source>,
     input: input::Pending,
 }
@@ -163,7 +170,14 @@ fn remember_full_frame(world: &mut World) {
         .and_then(|(window, camera)| source(world, window, camera));
     let pending = input::Pending::baseline(world);
     let last = world.resource::<Time<Real>>().last_update();
+    // Lids, bells and pistons republish geometry while moving. A skipped block
+    // update says nothing about whether that motion has settled.
+    let sampled_blocks = world.is_resource_changed::<BlockEntitySceneResource>();
+    let changed_blocks = world.is_resource_changed::<BlockEntityFrameResource>();
     let mut replay = world.resource_mut::<Replay>();
+    if sampled_blocks || changed_blocks {
+        replay.block_geometry_changed = changed_blocks;
+    }
     if source.is_none() || replay.source.map(|s| s.session) != source.map(|s| s.session) {
         replay.last_look_motion = None;
     }
@@ -414,6 +428,39 @@ fn display_period(world: &World) -> Duration {
     Duration::from_secs_f64(1000.0 / f64::from(millihertz))
 }
 
+/// Check published draw data without scanning actors, emitters or block submissions.
+fn world_animating(world: &World, replay: &Replay) -> bool {
+    world
+        .get_resource::<ParticleGpuFrame>()
+        .is_some_and(|frame| frame.instance_count() != 0)
+        // Spawner displays join the main pass without a server actor. The hand
+        // and shadow-only local body are outside this prefix.
+        || world.get_resource::<ActorRenderFrame>().is_some_and(|frame| {
+            frame.main_pass_instance_count.map_or(!frame.rig.instances.is_empty(), |count| count != 0)
+        })
+        // Pickup flight can outlive the item actor counted by the authority.
+        || world
+            .get_resource::<DroppedItemScene>()
+            .is_some_and(|scene| scene.instance_count() != 0)
+        || world.get_resource::<AtmosphereFrame>().is_some_and(|frame| {
+            frame.rain_level() > 0.0 || frame.thunder_level() > 0.0 || frame.lightning_flash() > 0.0
+        })
+        || world
+            .get_resource::<PrecipitationScene>()
+            .is_some_and(|scene| !scene.layers.is_empty())
+        || world
+            .get_resource::<LightningScene>()
+            .is_some_and(|scene| !scene.records.is_empty())
+        || world
+            .get_resource::<MediaScreenScene>()
+            .is_some_and(|scene| !scene.screens.is_empty())
+        || world.get_resource::<BlockEntityFrameResource>().is_some_and(|frame| {
+            frame.animated.is_some()
+                || !frame.portal.is_empty()
+                || (replay.block_geometry_changed && !frame.solid.is_empty())
+        })
+}
+
 /// Retained layers follow the display during motion, including the hand's settling time.
 fn needs_display_pace(
     world: &World,
@@ -424,12 +471,14 @@ fn needs_display_pace(
     eye: DVec3,
 ) -> bool {
     let authority = stream.authority();
+    let replay = world.resource::<Replay>();
     motion != Vec2::ZERO
-        || world.resource::<Replay>().last_look_motion.is_some_and(|last| {
+        || replay.last_look_motion.is_some_and(|last| {
             now.saturating_duration_since(last) < Duration::from_millis(200)
         })
         || authority.actor_count()
             > usize::from(authority.actor(stream.local_player_runtime_id()).is_some())
+        || world_animating(world, replay)
         || world.get_resource::<WalkBobState>().is_some_and(|bob| bob.bob() > 1e-4)
         // Compare exact eyes over the preview interval, scaling the per-tick threshold
         // by the fraction travelled. This also catches stance and correction motion.
@@ -439,8 +488,25 @@ fn needs_display_pace(
         })
 }
 
+/// Only explicit opt-outs bypass replay.
+fn parse_disable_flag(value: Option<&OsStr>) -> bool {
+    value
+        .and_then(OsStr::to_str)
+        .is_some_and(|flag| flag == "1" || flag.eq_ignore_ascii_case("true"))
+}
+
+/// Read the diagnostic switch once per process, outside the measured replay path.
+fn disabled_by_env() -> bool {
+    static DISABLED: OnceLock<bool> = OnceLock::new();
+    *DISABLED
+        .get_or_init(|| parse_disable_flag(std::env::var_os("CINNABAR_NO_FAST_REPLAY").as_deref()))
+}
+
 /// Offer only settled redraws to the render thread. Full updates retain their original clock.
 fn try_fast_replay_frame(world: &mut World) -> bool {
+    if disabled_by_env() {
+        return false;
+    }
     if world
         .get_resource::<FrameInputOwner>()
         .is_none_or(|owner| owner.0 != Scene::Gameplay)

@@ -561,7 +561,7 @@ fn only_the_final_linear_attachment_resolves_and_discards_samples() {
     world.get_mut::<SceneTarget>(entity).unwrap().frame = Frame {
         depth: Some(last),
         resolve: Some(last),
-        output: None,
+        output: Err(render_scene::RawHalMiss::NotDirectOutput),
     };
     let scene = world.get::<SceneTarget>(entity).unwrap();
     let target = world.get::<ViewTarget>(entity).unwrap();

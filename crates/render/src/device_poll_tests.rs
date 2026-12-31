@@ -15,6 +15,31 @@ use std::sync::{
 /// submitting the frame, so frames nothing paces pile up on the queue.
 const STEPS_PER_FRAME: u32 = 1 << 22;
 
+#[cfg(any(target_os = "windows", target_os = "linux", target_os = "android"))]
+#[test]
+fn direct_polls_retire_a_prefix_and_scheduled_frames_catch_up() {
+    use super::DIRECT_POLL_BATCH;
+    let (device, queue) = wgpu::Device::noop(&Default::default());
+    let frames = FramesInFlight::default();
+    let mut pending = 0;
+    for _ in 0..2 * DIRECT_POLL_BATCH - 1 {
+        pending += 1;
+        let polled = frames
+            .finish_direct_frame(&device, queue.submit([]))
+            .unwrap()
+            .is_some();
+        assert_eq!(polled, pending == DIRECT_POLL_BATCH);
+        if polled {
+            pending = MAX_FRAMES_IN_FLIGHT;
+        }
+        assert_eq!(frames.0.lock().unwrap().len(), pending);
+    }
+    assert!(pending > MAX_FRAMES_IN_FLIGHT);
+    frames.finish_frame(&device, queue.submit([])).unwrap();
+    assert_eq!(frames.0.lock().unwrap().len(), MAX_FRAMES_IN_FLIGHT);
+    assert!(frames.finish_direct_frame(&device, None).unwrap().is_some());
+}
+
 const SLOW_FRAME: &str = "
 @group(0) @binding(0) var<storage, read_write> state: array<u32, 2>;
 

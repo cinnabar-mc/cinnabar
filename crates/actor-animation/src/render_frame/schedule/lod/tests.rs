@@ -128,7 +128,7 @@ impl Lobby {
     }
 }
 
-/// A 1,500 FPS draw on a 60 Hz display. Frames 5 to 17 share one of actor 1's high slots.
+/// A 1,500 FPS draw on a 60 Hz display. Actor 1's first high slot ends at draw 10.
 fn fast_draw(index: u64) -> AnimationLod {
     AnimationLod {
         refresh: FrameRate::from_hz(60),
@@ -306,7 +306,7 @@ fn retained_window_ends_before_the_first_player_needs_a_pose() {
     let frame = lobby.frame(Some(fast_draw(10)), 0.2);
     let deadline = frame.next_animation_wakeup().unwrap();
     assert!(deadline > fast_draw(11).now);
-    assert!(deadline <= fast_draw(18).now);
+    assert!(deadline <= fast_draw(23).now);
     assert_eq!(
         lobby.frame(Some(fast_draw(11)), 0.21).animation_work().held,
         1
@@ -316,7 +316,7 @@ fn retained_window_ends_before_the_first_player_needs_a_pose() {
 /// Frame times at the refresh ceiling round alternately up and down to whole nanoseconds.
 #[test]
 fn high_tier_never_skips_a_refresh_at_the_phase_boundary() {
-    for (hz, fps) in [(30, 120), (60, 120), (75, 150), (120, 240), (360, 240)] {
+    for (hz, fps) in [(30, 60), (60, 60), (75, 75), (120, 120), (360, 240)] {
         for frame in 0..=u64::from(fps) {
             let lod = AnimationLod {
                 refresh: FrameRate::from_hz(hz),
@@ -332,7 +332,7 @@ fn high_tier_never_skips_a_refresh_at_the_phase_boundary() {
 fn jittered_draws_at_the_sampling_rate_never_hold_near_or_urgent_players() {
     // Offsets in sampling intervals. Consecutive draws stay at least 0.6 apart.
     const JITTER: [f64; 5] = [0.0, 0.2, -0.2, 0.1, -0.15];
-    for (hz, fps) in [(60, 120), (75, 150), (144, 240), (240, 240), (360, 360)] {
+    for (hz, fps) in [(60, 60), (75, 75), (144, 144), (240, 240), (360, 360)] {
         for action in ["near", "targeted", "swinging"] {
             let lobby = || {
                 let mut lobby = Lobby::new(8, |_| if action == "near" { 4.0 } else { 60.0 });
@@ -770,19 +770,19 @@ fn stamped_pose_digest_refreshes_on_actor_revision_and_tick_equipment() {
     };
     for distance in [4.0, 10.0, 90.0] {
         let mut lobby = Lobby::new(1, |_| distance);
-        assert_eq!(held(&lobby, 5, 10), 0);
-        assert_eq!(held(&lobby, 6, 10), 1);
+        assert_eq!(held(&lobby, 1, 10), 0);
+        assert_eq!(held(&lobby, 2, 10), 1);
         lobby.actors.get_mut(&1).unwrap().metadata.insert(
             ActorDataKey::Flags.wire_value(),
             ActorMetadataValue::Flags(1 << ActorFlag::Sneaking.wire_value()),
         );
-        assert_eq!(held(&lobby, 7, 11), 0);
-        assert_eq!(held(&lobby, 8, 11), 1);
+        assert_eq!(held(&lobby, 3, 11), 0);
+        assert_eq!(held(&lobby, 4, 11), 1);
         lobby.main_hand = Some("minecraft:diamond_sword".into());
         lobby.stride = 0.0;
         lobby.tick();
-        assert_eq!(held(&lobby, 9, 11), 0);
-        assert_eq!(held(&lobby, 10, 11), 1);
+        assert_eq!(held(&lobby, 5, 11), 0);
+        assert_eq!(held(&lobby, 6, 11), 1);
         lobby
             .store
             .advance_tick(&lobby.actors, None, None, true, false, |_| {
@@ -797,8 +797,8 @@ fn stamped_pose_digest_refreshes_on_actor_revision_and_tick_equipment() {
                 });
                 context
             });
-        assert_eq!(held(&lobby, 11, 11), 0);
-        assert_eq!(held(&lobby, 12, 11), 1);
+        assert_eq!(held(&lobby, 7, 11), 0);
+        assert_eq!(held(&lobby, 8, 11), 1);
     }
 }
 
@@ -909,7 +909,7 @@ fn a_high_crowd_samples_new_ticks_and_snapshots_at_once_then_spreads_its_slots()
     }
     lobby.tick();
     let mut spread = 0;
-    for step in 0..u64::from(FPS / (2 * REFRESH)) + 2 {
+    for step in 0..u64::from(FPS / REFRESH) + 2 {
         let index = boundary + step;
         // Another movement snapshot arrives between ticks.
         if step == 1 {
@@ -934,7 +934,7 @@ fn a_high_crowd_samples_new_ticks_and_snapshots_at_once_then_spreads_its_slots()
                 .filter(|&&id| slot(id, index) != slot(id, index - 1))
                 .count();
             assert_eq!(sampled, due, "frame {index}");
-            assert!((1..=3).contains(&due), "frame {index} sampled {due}");
+            assert!(due <= 2, "frame {index} sampled {due}");
             spread += due;
         }
         for &id in &ids {

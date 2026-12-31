@@ -104,12 +104,12 @@ struct Sorted {
 }
 
 /// The indices one draw shows, or `None` for the whole model, and the instances it draws.
-type FaceDraw = (Option<Range<u32>>, Range<u32>);
+pub(super) type FaceDraw = (Option<Range<u32>>, Range<u32>);
 
 /// The resident face indices and which of them each instance draws.
 #[derive(Default)]
 pub(super) struct SkinFaceDraws {
-    buffer: Option<Buffer>,
+    pub(super) buffer: Option<Buffer>,
     /// Indices written since the buffer was last emptied.
     used: usize,
     sorted: HashMap<(u32, Source), Sorted>,
@@ -480,7 +480,7 @@ impl SkinFaceDraws {
             return;
         };
         pass.set_index_buffer(buffer.slice(..), IndexFormat::Uint16);
-        let mut emit = |is_solid: bool, (indices, instances): FaceDraw| {
+        self.for_each_face(span, |is_solid, (indices, instances)| {
             phase::bind_pipeline(pass, bound, if is_solid { solid } else { cutout });
             #[cfg(test)]
             self.drawn
@@ -491,7 +491,11 @@ impl SkinFaceDraws {
                 Some(indices) => pass.draw_indexed(indices, 0, instances),
                 None => pass.draw(0..span.vertex_count, instances),
             }
-        };
+        });
+    }
+
+    /// Preserve skin and equipment ordering for both tracked and retained draws.
+    pub(super) fn for_each_face(&self, span: &ActorDrawSpan, mut emit: impl FnMut(bool, FaceDraw)) {
         if span.page == 0 {
             for solid in [true, false] {
                 for draw in self.draws(span, solid) {
@@ -511,13 +515,20 @@ impl SkinFaceDraws {
 }
 
 impl ActorGpu {
+    /// A whole model may reuse indices only when they cover the full span.
+    pub(super) fn model_indices(&self, span: &ActorDrawSpan) -> Option<Range<u32>> {
+        let instances = self
+            .instances
+            .get(span.first as usize..(span.first + span.count) as usize)?;
+        let indices = self.skin_faces.whole_indices(instances)?;
+        (indices.len() == span.vertex_count as usize).then_some(indices)
+    }
+
     /// Scene, mask, motion and hand passes pull the same corners in the same triangle order.
     pub(super) fn draw_model<'w>(&'w self, pass: &mut TrackedRenderPass<'w>, span: &ActorDrawSpan) {
         let range = span.first..span.first + span.count;
         if let Some(buffer) = &self.skin_faces.buffer
-            && let Some(instances) = self.instances.get(range.start as usize..range.end as usize)
-            && let Some(indices) = self.skin_faces.whole_indices(instances)
-            && indices.len() == span.vertex_count as usize
+            && let Some(indices) = self.model_indices(span)
         {
             pass.set_index_buffer(buffer.slice(..), IndexFormat::Uint16);
             pass.draw_indexed(indices, 0, range);

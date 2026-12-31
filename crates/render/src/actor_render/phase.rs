@@ -176,7 +176,7 @@ pub(super) fn queue_actors(mut params: QueueActorParams<'_, '_>) {
     }
 }
 
-pub(super) type DrawActorCommands = crate::gpu_timing::GpuDrawSpan<
+pub(crate) type DrawActorCommands = crate::gpu_timing::GpuDrawSpan<
     { render_scene::RuntimeStage::GpuActors as usize },
     DrawActors<false>,
 >;
@@ -347,6 +347,91 @@ fn whole_layers(
 }
 
 pub(crate) struct DrawActors<const SORTED: bool>;
+
+#[cfg(any(target_os = "windows", target_os = "linux", target_os = "android"))]
+/// Snapshot a native span list, including the skin's ordered solid and cutout runs.
+pub(crate) fn capture(
+    out: &mut crate::fast_replay::draws::Capture,
+    item: Option<&Transparent3d>,
+) -> Option<()> {
+    let world = out.world;
+    let gpu = world.get_resource::<ActorGpu>()?;
+    out.draws.actor_clock = Some(super::clock_buffer(world)?.clone());
+    let variants = world.get_resource::<ActorPipeline>()?;
+    let msaa = *world.get::<Msaa>(out.entity)?;
+    let format = world.get::<ExtractedView>(out.entity)?.target_format;
+    let cache = out.cache;
+    let indices = if let Some(item) = item {
+        let PhaseItemExtraIndex::IndirectParametersIndex { range, .. } = &item.extra_index else {
+            return None;
+        };
+        let first = gpu.sorted.ranges.get(range.start as usize)?;
+        let last = gpu.sorted.ranges.get(range.end.checked_sub(1)? as usize)?;
+        Some(gpu.sorted.indices.get(first.start..last.end)?)
+    } else {
+        None
+    };
+    let mut ordinal = 0;
+    while ordinal < indices.map_or(gpu.spans.len(), <[usize]>::len) {
+        let index = indices.map_or(ordinal, |ids| ids[ordinal]);
+        let span = gpu.spans.get(index)?;
+        ordinal += 1;
+        if item.is_none() && sorted(span.material, &span.raster) {
+            continue;
+        }
+        let variant = |word| variants.draw_variant(msaa, format, word, span.raster);
+        let resolve = |word| cache.get_render_pipeline(variant(word)?);
+        let model = resolve(span.material)?;
+        let (frame, artwork) = gpu.bind_groups(span.page)?;
+        let groups: [&wgpu::BindGroup; 3] = [frame, out.light?, artwork];
+        let split = |s: &ActorDrawSpan| gpu.skin_faces.splits(s, &gpu.artwork, &mut None);
+        let buffer = gpu.skin_faces.buffer.as_ref();
+        let mut emit = |pipeline: &RenderPipeline, (indices, instances): skin_faces::FaceDraw| {
+            let range = indices.clone().unwrap_or(0..span.vertex_count);
+            let draw = out.push(pipeline, &groups, range, instances);
+            if let Some(buffer) = buffer.filter(|_| indices.is_some()) {
+                draw.index = Some(((**buffer).clone(), wgpu::IndexFormat::Uint16, 0, 0));
+            }
+        };
+        let mut consumed = 1;
+        if item.is_none() && split(span) {
+            buffer?;
+            let word = crate::actor::material::solid_faces(span.material, &span.raster)?;
+            let solid = resolve(word)?;
+            gpu.skin_faces
+                .for_each_face(span, |s, draw| emit(if s { solid } else { model }, draw));
+        } else {
+            let (combined, layers) = if item.is_none() {
+                whole_layers(&gpu.spans[index..], split)
+            } else {
+                (*span, 1)
+            };
+            consumed = layers;
+            ordinal += layers - 1;
+            let range = combined.first..combined.first + combined.count;
+            let indices = buffer.and_then(|_| gpu.model_indices(&combined));
+            emit(model, (indices, range));
+        }
+        out.draws.receipts += consumed;
+    }
+    Some(())
+}
+
+#[cfg(any(target_os = "windows", target_os = "linux", target_os = "android"))]
+impl ActorGpu {
+    /// The tracked pass must reach the native draw for each captured span.
+    pub(crate) fn witnessed(&self, receipts: usize) -> bool {
+        use std::sync::atomic::Ordering;
+        receipts == self.submitted.len() && self.submitted.iter().all(|s| s.load(Ordering::Relaxed))
+    }
+
+    /// Scheduled replay still publishes the draw outcome after the graph.
+    pub(crate) fn replayed(&self) {
+        for receipt in &self.submitted {
+            receipt.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+}
 
 /// Sorted items name their first span's actual variant. Opaque items name a
 /// readiness gate, so only the individual span can choose the first pipeline.

@@ -134,9 +134,10 @@ impl Drop for Retirement {
     }
 }
 
-pub(super) const RETAINED_FRAMES: usize = crate::device_poll::MAX_FRAMES_IN_FLIGHT + 2;
+pub(super) const RETAINED_FRAMES: usize =
+    crate::device_poll::MAX_FRAMES_IN_FLIGHT + crate::device_poll::DIRECT_POLL_BATCH;
 
-/// The preceding frame's poll bounded outstanding submissions before this render began.
+/// The oldest batch has completed before the ring can wrap.
 /// One replay per frame means skipped frames can only delay retirement.
 pub(super) fn retain_frame<T>(frames: &mut VecDeque<T>, frame: T) {
     if frames.len() == RETAINED_FRAMES {
@@ -152,6 +153,7 @@ fn release_surface(mut replay: ResMut<Replay>) {
 }
 
 struct Sky {
+    draws: draws::Draws,
     light_revision: Option<u32>,
     entity: Entity,
     layers: sky_pass::ReplaySky<wgpu::RenderPipeline>,
@@ -168,6 +170,15 @@ struct Sky {
     hud_layout: Option<wgpu::PipelineLayout>,
     invert_layout: Option<wgpu::PipelineLayout>,
     terrain_layout: Option<wgpu::PipelineLayout>,
+}
+
+impl Sky {
+    /// Tracked capture and raw replay leave these queue-written buffers in COPY_DST.
+    fn uniforms(&self) -> impl Iterator<Item = &wgpu::Buffer> {
+        std::iter::once(&self.uniform)
+            .chain(&self.draws.actor_clock)
+            .chain(&self.draws.nametag_clock)
+    }
 }
 
 /// Decide after direct-output planning. Keep graph finalization and Bevy presentation.
@@ -209,7 +220,12 @@ pub(crate) fn install(app: &mut SubApp) {
 
 /// Validation may have read indirect arguments as storage. End the tracked frame in
 /// the precise read state needed by native draws on the next queue submission.
-fn finish_capture(replay: Res<Replay>, layers: Query<&UiLayerTexture>, mut context: RenderContext) {
+fn finish_capture(
+    replay: Res<Replay>,
+    layers: Query<&UiLayerTexture>,
+    actors: Option<Res<crate::actor_render::ActorGpu>>,
+    mut context: RenderContext,
+) {
     let Some(sky) = &replay.sky else {
         return;
     };
@@ -217,7 +233,13 @@ fn finish_capture(replay: Res<Replay>, layers: Query<&UiLayerTexture>, mut conte
         return;
     }
     if sky.hand.is_some() && !replay.hand_drawn.load(Ordering::Relaxed)
-        || sky.camera.is_some() && !replay.late_drawn.load(Ordering::Relaxed)
+        || sky
+            .terrain
+            .as_ref()
+            .is_some_and(|t| t.draws.iter().any(|d| d.late))
+            && !replay.late_drawn.load(Ordering::Relaxed)
+        || sky.draws.actor_clock.is_some()
+            && !actors.is_some_and(|gpu| gpu.witnessed(sky.draws.receipts))
         || sky.hud.as_ref().is_some_and(|hud| {
             !layers
                 .get(sky.entity)
@@ -227,6 +249,13 @@ fn finish_capture(replay: Res<Replay>, layers: Query<&UiLayerTexture>, mut conte
         replay.witnessed.store(false, Ordering::Relaxed);
         return;
     }
+    context.command_encoder().transition_resources(
+        sky.uniforms().map(|buffer| wgpu::BufferTransition {
+            buffer,
+            state: wgpu::BufferUses::COPY_DST,
+        }),
+        std::iter::empty(),
+    );
     if let Some(terrain) = &sky.terrain {
         context.command_encoder().transition_resources(
             std::iter::once(&terrain.args)
@@ -415,23 +444,30 @@ fn try_frame(world: &mut World, queries: &mut Queries, replay: &mut Replay) -> O
     let opaque = world
         .get_resource::<ViewBinnedRenderPhases<Opaque3d>>()?
         .get(id)?;
+    let transparent = world
+        .get_resource::<ViewSortedRenderPhases<Transparent3d>>()?
+        .get(id)?;
     if !world
         .get_resource::<ViewBinnedRenderPhases<AlphaMask3d>>()?
         .get(id)?
         .is_empty()
-        || !world
-            .get_resource::<ViewSortedRenderPhases<Transparent3d>>()?
-            .get(id)?
-            .items
-            .is_empty()
+        || crate::entity_shadow_render::reads_depth(world, entity)
+        || crate::far_terrain::node::reads_depth(world, entity)
+        || world
+            .get_resource::<crate::actor::gpu::ArtworkRawViews>()
+            .is_some_and(|r| r.0)
     {
         return None;
     }
     replay.reason = fast.then_some(Skip::DepthStoreRetained);
     let culled = crate::chunk::late_depth(world, entity);
-    if !(scene.opaque_only_depth()
-        || culled && scene.depth_store(WorldPass::LateCull) == wgpu::StoreOp::Discard)
-    {
+    let final_depth = if transparent.items.is_empty() {
+        scene.opaque_only_depth()
+            || culled && scene.depth_store(WorldPass::LateCull) == wgpu::StoreOp::Discard
+    } else {
+        scene.depth_store(WorldPass::Transparent) == wgpu::StoreOp::Discard
+    };
+    if !final_depth {
         return None;
     }
     replay.reason = fast.then_some(Skip::UnsupportedDepth);
@@ -447,12 +483,25 @@ fn try_frame(world: &mut World, queries: &mut Queries, replay: &mut Replay) -> O
     replay.reason = fast.then_some(Skip::UiUnsupported);
     let hud = direct.replay(world, entity)?;
     replay.reason = fast.then_some(Skip::TerrainUnsupported);
+    let mut capture = draws::Capture::new(world, entity, replay.sky.as_ref().map(|s| &s.draws))?;
     let terrain = if opaque.is_empty() && !culled {
         None
     } else {
-        terrain(world, entity, opaque)?
+        terrain(world, entity, opaque, &mut capture)?
     };
-    let camera = (culled && terrain.is_some()).then(|| {
+    replay.reason = fast.then_some(Skip::UnsupportedPhase);
+    capture.transparent(transparent)?;
+    let extra = capture.early.is_some() || !transparent.items.is_empty();
+    if !capture.admitted(backend)
+        || fast
+            && !capture
+                .draws
+                .clocks_ready(world, world.resource::<FastReplayPatch>().partial_tick)
+    {
+        return None;
+    }
+    let draws = capture.draws;
+    let camera = (extra || culled && terrain.is_some()).then(|| {
         (
             view.world_from_view.to_matrix(),
             view.clip_from_view,
@@ -505,6 +554,7 @@ fn try_frame(world: &mut World, queries: &mut Queries, replay: &mut Replay) -> O
             && sky.hand == hand
             && sky.hud == hud
             && sky.terrain == terrain
+            && sky.draws == draws
     });
     if tracked.is_some() || !matches || !replay.witnessed.load(Ordering::Relaxed) {
         if tracked.is_some() {
@@ -541,6 +591,7 @@ fn try_frame(world: &mut World, queries: &mut Queries, replay: &mut Replay) -> O
                 .map(|t| layout(device, &t.draws[0].pipeline, true, old));
             let layout = layout(device, &layers.stock, false, old);
             replay.sky = Some(Arc::new(Sky {
+                draws,
                 light_revision,
                 terrain,
                 terrain_layout,
@@ -604,6 +655,9 @@ fn try_frame(world: &mut World, queries: &mut Queries, replay: &mut Replay) -> O
         world
             .resource_mut::<PendingCommandBuffers>()
             .record_external_submission(index);
+    }
+    if sky.draws.actor_clock.is_some() {
+        world.resource::<crate::actor_render::ActorGpu>().replayed();
     }
     mark_submitted(world, sky);
     replay.submitted = true;
