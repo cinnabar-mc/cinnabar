@@ -77,6 +77,25 @@ impl WorldStream {
         self.budget.service_item_max = Duration::ZERO;
         let started = Instant::now();
         let frame_deadline = self.begin_poll_work(started);
+        // A quiet foreground poll still consumes the frame allocation and publishes the
+        // camera for urgent edits. Request timers and retries run only in the full poll.
+        if self.budget.service_yield.is_none()
+            && !self.has_service_work()
+            && self.requests.deadlines.is_empty()
+            && self.requests.waiting_retries.is_empty()
+            && self.requests.deferred_retries.is_empty()
+            && self.requests.recoveries.is_empty()
+            && self.requests.deferred_recovery.is_empty()
+        {
+            self.remember_camera(camera_position);
+            self.budget.worker_service_due = false;
+            return self.finish_poll(
+                WorldStreamPoll::default(),
+                commit_steps,
+                mesh_changes_queued,
+                maintenance_items,
+            );
+        }
         let intake_deadline = self.budget.poll_deadline;
         // Keep the service slice and the authority deadline intact. Foreground removals,
         // detail transitions, light and mesh scheduling share one presentation deadline.
@@ -110,9 +129,7 @@ impl WorldStream {
         if self.retention.retention_due || self.service_yield_requested() {
             return self.finish_poll(report, commit_steps, mesh_changes_queued, maintenance_items);
         }
-        if camera_position.iter().all(|value| value.is_finite()) {
-            self.priority.last_camera_position = camera_position;
-        }
+        self.remember_camera(camera_position);
         let workers_first = std::mem::replace(&mut self.budget.worker_service_due, true);
         if !workers_first && !self.poll_intake(&mut report) {
             return self.finish_poll(report, commit_steps, mesh_changes_queued, maintenance_items);
@@ -217,6 +234,13 @@ impl WorldStream {
             self.poll_intake(&mut report);
         }
         self.finish_poll(report, commit_steps, mesh_changes_queued, maintenance_items)
+    }
+
+    /// Urgent work between polls uses the last finite view position.
+    fn remember_camera(&mut self, camera_position: [f32; 3]) {
+        if camera_position.iter().all(|value| value.is_finite()) {
+            self.priority.last_camera_position = camera_position;
+        }
     }
 
     /// Services intake under its original deadline; false when retention or reclaim interrupts it.

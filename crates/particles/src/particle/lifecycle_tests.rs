@@ -210,25 +210,56 @@ fn authored_empty_block_lists_do_not_expire_particles() {
 }
 
 /// Water in every cell west of this one.
-struct Shore(i32);
+#[derive(Default)]
+struct Shore {
+    x: i32,
+    reads: std::cell::Cell<usize>,
+}
 impl ParticleWorld for Shore {
     fn solid_boxes(&self, _: [f32; 3], _: [f32; 3], _: &mut Vec<[f32; 6]>) {}
     fn light(&self, _: [i32; 3]) -> (u8, u8) {
         (0, 15)
     }
     fn fluid(&self, [x, ..]: [i32; 3]) -> Fluid {
-        if x < self.0 {
+        if x < self.x {
             Fluid::Water
         } else {
             Fluid::None
         }
     }
     fn block_identity(&self, cell: [i32; 3]) -> Option<BlockIdentity<'_>> {
+        self.reads.set(self.reads.get() + 1);
         Some(BlockIdentity(match self.fluid(cell) {
             Fluid::Water => "minecraft:water",
             _ => "minecraft:air",
         }))
     }
+}
+
+#[test]
+fn a_burst_checks_each_consecutive_cell_once_and_rereads_it_next_step() {
+    let mut effect = emitter(serde_json::json!({
+        "minecraft:particle_expire_if_in_blocks": ["minecraft:water"]
+    }));
+    effect.particles.clear();
+    for x in [-1.5, 0.5] {
+        for _ in 0..32 {
+            effect.particles.push_back(Particle::new(
+                [x, 0.0, 0.0],
+                [0.0; 3],
+                1.0,
+                ParticleVars::copy_from(&[]),
+            ));
+        }
+    }
+    let mut world = Shore::default();
+    update(&mut effect, 0.01, &world);
+    assert_eq!(world.reads.get(), 2);
+    assert_eq!(effect.particles.len(), 32);
+    world.x = 1;
+    update(&mut effect, 0.01, &world);
+    assert_eq!(world.reads.get(), 3);
+    assert!(effect.particles.is_empty());
 }
 
 #[test]
@@ -271,7 +302,11 @@ fn an_effect_is_in_the_block_it_is_drawn_in() {
         }));
         effect.place([150_000.0, 64.5, 0.5], [remainder, 0.0, 0.0], effect.basis);
         (effect.particles[0].pos, effect.particles[0].remainder) = (effect.pos, effect.remainder);
-        update(&mut effect, 0.1, &Shore(150_000));
+        let shore = Shore {
+            x: 150_000,
+            ..Default::default()
+        };
+        update(&mut effect, 0.1, &shore);
         assert_eq!(effect.queries.is_in_water, f32::from(wet), "{remainder}");
         assert_eq!(effect.particles.is_empty(), wet, "{remainder}");
     }

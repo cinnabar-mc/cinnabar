@@ -173,6 +173,10 @@ pub(super) fn play_clip_effects(
     played: impl Iterator<Item = ActorClipEffects>,
 ) {
     let stream = frame.stream;
+    // Reuse one pair of buffers across the crowd, retaining particle-before-sound
+    // ordering and the original per-span seed indices.
+    let mut requests = Vec::new();
+    let mut sounds = Vec::new();
     for (occurrence, span) in played.enumerate() {
         let Some(actor) = stream
             .authority()
@@ -181,8 +185,6 @@ pub(super) fn play_clip_effects(
         else {
             continue;
         };
-        let mut requests = Vec::new();
-        let mut sounds = Vec::new();
         for effect in system.actor_bindings.clip_effects(
             &span.entity,
             &span.animation,
@@ -203,12 +205,12 @@ pub(super) fn play_clip_effects(
                 }
             }
         }
-        for (index, mut request) in requests.into_iter().enumerate() {
+        for (index, mut request) in requests.drain(..).enumerate() {
             // Equal effects of one frame still draw their own random values.
             request.seed ^= ((occurrence << 16 | index) as u64 + 1).wrapping_mul(SEED_STEP);
             system.spawn(&request);
         }
-        for sound in sounds {
+        for sound in sounds.drain(..) {
             system.push_sound(sound);
         }
     }

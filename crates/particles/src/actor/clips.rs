@@ -83,12 +83,17 @@ impl ActorEffectBindings {
         after: f32,
         until: f32,
     ) -> impl Iterator<Item = ClipEffect<'a>> + 'a {
-        let aliases = self.entities.get(entity);
-        self.animations
+        let schedule = self
+            .animations
             .get(animation)
-            .into_iter()
-            .flatten()
-            .filter(move |effect| after < effect.time && effect.time <= until)
+            .filter(|_| after < until)
+            .map(Vec::as_slice)
+            .unwrap_or_default();
+        let first = schedule.partition_point(|effect| effect.time <= after);
+        let aliases = self.entities.get(entity);
+        schedule[first..]
+            .iter()
+            .take_while(move |effect| effect.time <= until)
             .filter_map(move |effect| match &effect.kind {
                 Scheduled::Particle(reference) => {
                     reference.resolve(aliases?).map(ClipEffect::Particle)
@@ -155,6 +160,21 @@ mod tests {
                 ClipEffect::Sound { name, .. } => name.to_owned(),
             })
             .collect()
+    }
+
+    #[test]
+    fn adjacent_spans_keep_equal_time_effects_together_in_authored_order() {
+        let mut bindings = bindings();
+        bindings.insert_animations(&serde_json::json!({"animations":{"animation.fire":{
+            "particle_effects":{"0.5":[{"effect":"flash","locator":"a"},{"effect":"flash","locator":"b"}]},
+            "sound_effects":{"0.5":{"effect":"shot"}}}}}));
+        assert_eq!(
+            played(&bindings, 0.0, 0.5),
+            ["test:flash a true", "test:flash b true", "gun.shot"]
+        );
+        for (after, until) in [(0.5, 1.0), (1.0, 0.0), (f32::NAN, 1.0), (0.0, f32::NAN)] {
+            assert!(played(&bindings, after, until).is_empty());
+        }
     }
 
     #[test]

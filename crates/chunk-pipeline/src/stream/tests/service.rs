@@ -1,5 +1,29 @@
 use super::*;
 
+#[test]
+fn quiet_foreground_polls_keep_the_camera_and_resume_for_request_deadlines() {
+    let mut stream = block_entity_visual_stream();
+    let camera = [8.0, 64.0, 8.0];
+    assert!(!stream.has_service_work());
+    stream.begin_frame_work();
+    assert_eq!(stream.poll(camera, 4), WorldStreamPoll::default());
+    assert_eq!(stream.priority.last_camera_position, camera);
+    assert!(stream.budget.frame_deadline.is_none());
+    assert!(stream.budget.poll_deadline.is_none());
+    assert!(!stream.budget.polling);
+    stream.poll([f32::NAN; 3], 4);
+    assert_eq!(stream.priority.last_camera_position, camera);
+
+    let column = ChunkKey::new(0, 0, 0);
+    stream.enqueue_request(column, 0, 1, None);
+    let request = stream.pop_next_request().unwrap();
+    let sent = Instant::now() - SUB_CHUNK_RESPONSE_TIMEOUT;
+    acknowledge_request_sent(&mut stream, &request, sent);
+    assert!(!stream.has_service_work());
+    stream.poll(camera, 4);
+    assert_eq!(stream.pop_next_request().unwrap().chunk, column);
+}
+
 /// Solves a current light job synchronously and queues it with its batch slot still charged.
 fn queue_completed_light(stream: &mut WorldStream, key: SubChunkKey) {
     stream.record_known_air(key);

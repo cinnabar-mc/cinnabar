@@ -37,27 +37,7 @@ fn crowd(count: u64) -> (WorldStream, Fluids) {
         air_network_id: 0,
         block_network_ids_are_hashes: false,
     });
-    let mut payload = vec![1, 2];
-    payload.extend(std::iter::repeat_n(
-        0xff,
-        protocol::vanilla_dimension_range(0)
-            .unwrap()
-            .sub_chunk_count
-            - 1,
-    ));
-    payload.push(0);
-    stream
-        .submit(
-            1,
-            WorldEvent::LevelChunk(protocol::LevelChunkEvent {
-                dimension: 0,
-                x: 0,
-                z: 0,
-                mode: protocol::LevelChunkMode::LimitedRequests { highest: 0 },
-                payload,
-            }),
-        )
-        .unwrap();
+    stream.submit(1, air_column(0)).unwrap();
     stream
         .submit(
             2,
@@ -122,11 +102,51 @@ fn crowd(count: u64) -> (WorldStream, Fluids) {
     (stream, Fluids(registry))
 }
 
+/// Announces air at the test actors' height without a block update.
+fn air_column(x: i32) -> WorldEvent {
+    let mut payload = vec![1, 2];
+    payload.extend(std::iter::repeat_n(
+        0xff,
+        protocol::vanilla_dimension_range(0)
+            .unwrap()
+            .sub_chunk_count
+            - 1,
+    ));
+    payload.push(0);
+    WorldEvent::LevelChunk(protocol::LevelChunkEvent {
+        dimension: 0,
+        x,
+        z: 0,
+        mode: protocol::LevelChunkMode::LimitedRequests { highest: 0 },
+        payload,
+    })
+}
+
+/// Teleports just the first actor, without changing the other probes or the terrain.
+fn move_first(x: f32) -> WorldEvent {
+    WorldEvent::Actor(ActorEvent::Move(protocol::ActorMoveEvent {
+        dimension: 0,
+        runtime_id: 2,
+        position: [Some(x), None, None],
+        position_origin: protocol::ActorPositionOrigin::Feet,
+        pitch: None,
+        yaw: None,
+        head_yaw: None,
+        on_ground: None,
+        teleported: true,
+        force_local_move: false,
+        player_mode: None,
+        source_tick: None,
+        interpolation: Default::default(),
+    }))
+}
+
 #[test]
 fn repeated_actor_fluid_ticks_allocate_nothing() {
     let (mut stream, lookup) = crowd(32);
     let mut sampler = ActorFluidSampler::default();
     sampler.sample(&mut stream, &lookup);
+    let sampled = sampler.sampled;
     let (_, allocations) = test_alloc::count(|| {
         sampler.sample(&mut stream, &lookup);
     });
@@ -136,6 +156,84 @@ fn repeated_actor_fluid_ticks_allocate_nothing() {
         assert_eq!(actor.status.breathing_submerged, Some(true));
     }
     assert_eq!(allocations, 0);
+    assert_eq!(sampler.sampled, sampled);
+}
+
+#[test]
+fn only_moved_probes_read_terrain_and_cached_values_restore_changed_status() {
+    let (mut stream, lookup) = crowd(100);
+    let mut sampler = ActorFluidSampler::default();
+    sampler.sample(&mut stream, &lookup);
+    let sampled = sampler.sampled;
+    commit(&mut stream, 103, move_first(2.5));
+    stream.set_actor_fluids(&[(3, false, true)]);
+    stream.set_actor_breathing_liquids(&[(3, false)]);
+    sampler.sample(&mut stream, &lookup);
+    assert_eq!(sampler.sampled, sampled + 1);
+    for id in 2..102 {
+        let status = &stream.authority().actor(id).unwrap().status;
+        assert_eq!(status.fluid, Some((id != 2, false)));
+        assert_eq!(status.breathing_submerged, Some(id != 2));
+    }
+}
+
+#[test]
+fn stationary_probe_observes_a_block_edit() {
+    let (mut stream, lookup) = crowd(1);
+    let mut sampler = ActorFluidSampler::default();
+    sampler.sample(&mut stream, &lookup);
+    commit(
+        &mut stream,
+        4,
+        WorldEvent::BlockUpdates(vec![protocol::BlockUpdateEvent {
+            dimension: 0,
+            position: [0; 3],
+            layer: 0,
+            network_id: 0,
+        }]),
+    );
+    sampler.sample(&mut stream, &lookup);
+    let status = &stream.authority().actor(2).unwrap().status;
+    assert_eq!(status.fluid, Some((false, false)));
+    assert_eq!(status.breathing_submerged, Some(false));
+}
+
+#[test]
+fn unavailable_probe_retries_until_its_column_arrives() {
+    let (mut stream, lookup) = crowd(1);
+    let mut sampler = ActorFluidSampler::default();
+    sampler.sample(&mut stream, &lookup);
+    commit(&mut stream, 4, move_first(16.5));
+    sampler.sample(&mut stream, &lookup);
+    let sampled = sampler.sampled;
+    sampler.sample(&mut stream, &lookup);
+    assert_eq!(sampler.sampled, sampled + 1);
+    let status = &stream.authority().actor(2).unwrap().status;
+    assert_eq!(status.fluid, Some((true, false)));
+    assert_eq!(status.breathing_submerged, Some(true));
+    commit(&mut stream, 5, air_column(1));
+    sampler.sample(&mut stream, &lookup);
+    let status = &stream.authority().actor(2).unwrap().status;
+    assert_eq!(status.fluid, Some((false, false)));
+    assert_eq!(status.breathing_submerged, Some(false));
+}
+
+#[test]
+fn dimension_change_retires_the_previous_crowd() {
+    let (mut stream, lookup) = crowd(4);
+    let mut sampler = ActorFluidSampler::default();
+    sampler.sample(&mut stream, &lookup);
+    assert!(!sampler.samples.is_empty());
+    commit(
+        &mut stream,
+        7,
+        WorldEvent::ChangeDimension(protocol::ChangeDimensionEvent {
+            dimension: 1,
+            ..Default::default()
+        }),
+    );
+    sampler.sample(&mut stream, &lookup);
+    assert!(sampler.samples.is_empty());
 }
 
 /// Commits one test mutation after the fixture's actor spawn.

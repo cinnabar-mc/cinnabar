@@ -384,14 +384,24 @@ impl Emitter {
         boxes: &mut Vec<[f32; 6]>,
         output: &mut Outputs,
     ) {
-        let mut boxes = CollisionBoxes::new(boxes);
-        let def = Arc::clone(&self.def);
-        let local = def.emitter.local_position;
         // Actor-bound emitters keep the actor's water fact rather than their locator's cell.
-        if def.reads_in_water && self.actor_attachment.is_none() {
+        if self.def.reads_in_water && self.actor_attachment.is_none() {
             let fluid = world.fluid(cell(self.pos, self.remainder));
             self.queries.is_in_water = f32::from(fluid == Fluid::Water);
         }
+        if self.particles.is_empty() {
+            return;
+        }
+        let mut boxes = CollisionBoxes::new(boxes);
+        let def = Arc::clone(&self.def);
+        let local = def.emitter.local_position;
+        let checks_blocks =
+            !def.particle.expire_if_not_in.is_empty() || !def.particle.expire_if_in.is_empty();
+        let has_events = !def.particle.timeline.is_empty()
+            || !def.particle.travel_events.is_empty()
+            || !def.particle.looping_travel_events.is_empty()
+            || !def.particle.expiration_events.is_empty();
+        let mut last_block = None;
         let (origin, basis, queries) = (self.pos, self.basis, &self.queries);
         let origin_remainder = self.remainder;
         let mut particles = std::mem::take(&mut self.particles);
@@ -514,20 +524,6 @@ impl Emitter {
                     }
                 }
             }
-            let (position, remainder) = if local {
-                offset_exact(
-                    origin,
-                    origin_remainder,
-                    def.emitter.world_offset(&basis, p.pos),
-                )
-            } else {
-                (p.pos, p.remainder)
-            };
-            let source = EventSource {
-                position,
-                remainder,
-                velocity: def.emitter.world_velocity(&basis, p.vel),
-            };
             if let Some(plane) = def.particle.kill_plane {
                 let rel = if local {
                     p.pos
@@ -539,20 +535,44 @@ impl Emitter {
                     alive = false;
                 }
             }
-            if alive
-                && (!def.particle.expire_if_not_in.is_empty()
-                    || !def.particle.expire_if_in.is_empty())
-            {
-                let identity = world.block_identity(cell(position, remainder));
-                if !def.particle.expire_if_not_in.is_empty()
-                    && !identity.is_some_and(|id| def.particle.expire_if_not_in.contains(id))
-                {
-                    alive = false;
-                }
-                if identity.is_some_and(|id| def.particle.expire_if_in.contains(id)) {
-                    alive = false;
-                }
+            // Collision events are already queued. Plain particles need no world-space
+            // transform or event source until drawing.
+            if !has_events && !checks_blocks {
+                return alive;
             }
+            let (position, remainder) = if local {
+                offset_exact(
+                    origin,
+                    origin_remainder,
+                    def.emitter.world_offset(&basis, p.pos),
+                )
+            } else {
+                (p.pos, p.remainder)
+            };
+            if alive && checks_blocks {
+                // Siblings share one definition and an immutable world for just this step.
+                let block = cell(position, remainder);
+                alive = match last_block {
+                    Some((previous, survives)) if previous == block => survives,
+                    _ => {
+                        let identity = world.block_identity(block);
+                        let survives = (def.particle.expire_if_not_in.is_empty()
+                            || identity
+                                .is_some_and(|id| def.particle.expire_if_not_in.contains(id)))
+                            && !identity.is_some_and(|id| def.particle.expire_if_in.contains(id));
+                        last_block = Some((block, survives));
+                        survives
+                    }
+                };
+            }
+            if !has_events {
+                return alive;
+            }
+            let source = EventSource {
+                position,
+                remainder,
+                velocity: def.emitter.world_velocity(&basis, p.vel),
+            };
 
             // Only distance-triggered events consume the accumulated path length.
             if p.travel_next < def.particle.travel_events.len()
