@@ -3,6 +3,7 @@ use std::borrow::Cow;
 use crate::button_events::{button_edges, discard_button_edges};
 use crate::identity::{InputAuthorityGeneration, InputSequence};
 
+mod activity;
 mod admission;
 mod desktop_holds;
 mod ordered;
@@ -70,6 +71,8 @@ pub struct SemanticInputRouter {
     controller_activity_baselines: Vec<ControllerActivityBaseline>,
     pending_release_barrier: bool,
     pending_authority_release: bool,
+    /// A screen opened or closed since the last sample, so a held stick counts as new input.
+    pending_stick_resume: bool,
 }
 
 impl Default for SemanticInputRouter {
@@ -99,6 +102,7 @@ impl Default for SemanticInputRouter {
             controller_activity_baselines: Vec::new(),
             pending_release_barrier: false,
             pending_authority_release: false,
+            pending_stick_resume: false,
         }
     }
 }
@@ -116,16 +120,6 @@ impl SemanticInputRouter {
             touch_layout,
             ..Self::default()
         })
-    }
-
-    /// Reports whether the merged, deadzone-adjusted controller state changed.
-    pub fn controller_activity_changed<'a, 'b>(
-        &self,
-        previous: impl IntoIterator<Item = &'a ControllerFrame>,
-        current: impl IntoIterator<Item = &'b ControllerFrame>,
-    ) -> bool {
-        evaluate_controller_state(previous, &self.settings)
-            != evaluate_controller_state(current, &self.settings)
     }
 
     /// Returns the manual fallback mode used when no active input candidates exist.
@@ -345,6 +339,7 @@ impl SemanticInputRouter {
         self.physical_down = sample.active;
         self.pending_releases = [None; Action::COUNT];
         self.pending_release_barrier = false;
+        self.pending_stick_resume = false;
         let authority_released = std::mem::take(&mut self.pending_authority_release);
         self.pending_context = None;
         self.frame_sequence = next_sequence;
@@ -398,6 +393,7 @@ impl SemanticInputRouter {
 
     fn queue_held_releases(&mut self, reason: ReleaseReason) {
         self.pending_authority_release = true;
+        self.pending_stick_resume |= reason == ReleaseReason::UiFocusTaken;
         let previous_quarantine_len = self.quarantined_controls.len();
         quarantine_active_controls(
             &self.previous_frame,
@@ -415,6 +411,15 @@ impl SemanticInputRouter {
         self.pending_release_barrier |= self.physical_down.iter().any(|down| *down)
             || self.quarantined_controls.len() > previous_quarantine_len
             || pending_mouse_motion;
+        if reason == ReleaseReason::UiFocusTaken {
+            // Vanilla sends a held stick again when a screen closes. A stick already waiting for
+            // its center, as after a session or settings change, keeps waiting.
+            self.quarantined_controls
+                .extract_if(previous_quarantine_len.., |control| {
+                    control.is_gameplay_stick(&self.settings)
+                })
+                .for_each(drop);
+        }
         for action in Action::ALL {
             let index = action as usize;
             if self.physical_down[index] && !action.is_one_shot() {
@@ -459,9 +464,11 @@ impl SemanticInputRouter {
         {
             return (InputMode::Touch, self.input_activity_sequence);
         }
+        // Cursor capture returning after a screen stamps a desktop sample that holds no input.
         let keyboard = frame
             .keyboard_mouse
             .as_ref()
+            .filter(|_| !self.held_stick_owns_gameplay(frame))
             .map(|sample| (InputMode::KeyboardMouse, sample.activity_sequence));
         let gamepad = frame
             .controllers
