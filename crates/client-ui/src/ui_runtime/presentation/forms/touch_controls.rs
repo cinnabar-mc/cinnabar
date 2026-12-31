@@ -61,6 +61,7 @@ pub(in super::super) struct TouchControls {
     enabled: bool,
     opacity: TouchOpacityPercent,
     mode: TouchControlMode,
+    flying: bool,
     utilities_open: bool,
     debug_toggle_pending: bool,
     editor: Option<mod_ui::HudEditor>,
@@ -159,6 +160,11 @@ impl UiPresentationRuntime {
 
     pub fn touch_controls_enabled(&self) -> bool {
         self.screens.touch.enabled
+    }
+
+    /// Switches the vertical controls between walking and flight artwork.
+    pub fn set_touch_flying(&mut self, flying: bool) -> bool {
+        std::mem::replace(&mut self.screens.touch.flying, flying) != flying
     }
 
     /// Whether mods hide the gameplay touch controls.
@@ -400,6 +406,10 @@ impl UiPresentationRuntime {
                 ],
             );
         }
+        let gameplay = preview_safe_area.is_none() && state.editor.is_none();
+        let context = Context::default()
+            .with_flag("touch_flying", gameplay && state.flying)
+            .with_flag("touch_dpad", state.mode.uses_dpad());
         let mut data = DataSource::new();
         set_mode_bindings(&mut data, state.mode);
         if state.mode.uses_dpad() {
@@ -426,7 +436,7 @@ impl UiPresentationRuntime {
                 .any(|contact| contact.hit_id == Some(id));
             let toggled = match id {
                 touch::SPRINT => state.sprint_toggled,
-                touch::SNEAK => state.sneak_toggled,
+                touch::SNEAK => state.sneak_toggled && !state.flying,
                 _ => false,
             };
             data.set_global(
@@ -482,7 +492,7 @@ impl UiPresentationRuntime {
                 screen.render_with(
                     SCREEN,
                     &catalog,
-                    &Context::default(),
+                    &context,
                     base_data,
                     (root, px, language),
                     env,
@@ -516,7 +526,6 @@ impl UiPresentationRuntime {
         let screen = &mut state.screen;
         let opacity = f32::from(state.opacity.0) / 100.0;
         let element = ui::mod_hud::VanillaElement::TouchControls;
-        let gameplay = preview_safe_area.is_none() && state.editor.is_none();
         let hide = gameplay && self.screens.mod_ui.hidden_hud_elements().contains(element);
         let bounds = ui_engine::engine::PaintBounds::default();
         let mixed = gameplay && !state.mod_buttons.is_empty();
@@ -541,7 +550,7 @@ impl UiPresentationRuntime {
             let render = screen.render_with(
                 SCREEN,
                 &catalog,
-                &Context::default(),
+                &context,
                 data,
                 (root, px, language),
                 env,

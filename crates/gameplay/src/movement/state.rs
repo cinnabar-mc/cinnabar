@@ -77,6 +77,8 @@ pub struct ProcessedMovementState {
     pub sprinting: bool,
     /// Locomotion mode the simulator ran this tick; drives the mode start/stop edges.
     pub mode: sim::MovementMode,
+    /// Spectators can descend but do not have the ordinary flight toggle.
+    pub spectator: bool,
     /// Completed pose flags; absent in older externally constructed samples.
     pub pose_flags: Option<PoseFlags>,
     /// A low ceiling holds the sneak pose although the button is up.
@@ -120,6 +122,7 @@ impl ProcessedMovementState {
             sneaking,
             sprinting,
             mode: sim::MovementMode::Walking,
+            spectator: false,
             pose_flags: None,
             forced_sneak: false,
             ride: None,
