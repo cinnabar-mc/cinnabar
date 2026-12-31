@@ -18,14 +18,14 @@ fn hash(value: u32) -> u32 {
 @fragment fn samples(@builtin(position) position: vec4<f32>, @builtin(sample_index) sample: u32)
     -> @location(0) vec4<f32> {
     let pixel = vec2<u32>(position.xy);
-    if all(pixel == vec2(0u)) {
-        return select(vec4(0., 64., 255., 255.), vec4(255., 128., 0., 255.), sample == 1u) / 255.;
-    }
+    let edge = select(vec4(0., 64., 255., 255.), vec4(255., 128., 0., 255.), sample == 1u) / 255.;
     let seed = (pixel.y * 64u + pixel.x) * 2u + sample;
     // Many pixels hold equal samples, as covered interiors do.
     let uniform_pixel = (hash(pixel.y * 64u + pixel.x) & 3u) == 0u;
     let key = select(seed, (pixel.y * 64u + pixel.x) * 2u, uniform_pixel);
-    return vec4<f32>(vec4<u32>(hash(key) & 255u, hash(key + 9u) & 255u, hash(key + 17u) & 255u, hash(key + 31u) & 255u)) / 255.0;
+    let random = vec4<f32>(vec4<u32>(hash(key) & 255u, hash(key + 9u) & 255u, hash(key + 17u) & 255u, hash(key + 31u) & 255u)) / 255.0;
+    // FXC-compiled per-sample fragment shaders with an early return leave every pixel blank on DX12 WARP.
+    return select(random, edge, all(pixel == vec2(0u)));
 }";
 
 /// Two-sample scene contents and the device's render-pass resolve of them.
