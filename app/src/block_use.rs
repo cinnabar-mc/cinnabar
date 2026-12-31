@@ -6,7 +6,7 @@
 //! use lives in `item_use`.
 
 use client_interaction::block_use::{
-    BlockUseRuntime, FramePick, held_block_store_id, player_rotation, verified_use_selection,
+    BlockUseRuntime, FramePick, player_rotation, verified_use_selection,
 };
 
 use bevy::{
@@ -37,7 +37,7 @@ mod build;
 pub(crate) mod ordered;
 
 use gameplay::block_use::{
-    LocalUse, RepeatClock, UseFacts, UsePlan, UsePose, UseScene, use_packets,
+    LocalUse, RepeatClock, UseFacts, UsePlan, UsePose, UseScene, held_placement_block, use_packets,
 };
 
 /// Only a routed touch hold can reserve Use for eating. A mouse or controller may

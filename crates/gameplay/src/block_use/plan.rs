@@ -2,7 +2,7 @@
 
 use super::{
     HeldPlacementInventory, LocalUse, PlacementContext, UsePose, UseSurroundings, VesselUse,
-    VesselWorld, block_takes_use_press, candle_cake, eaten_cake, held_block_store_id,
+    VesselWorld, block_takes_use_press, candle_cake, eaten_cake, held_placement_block,
     paired_item_block, paired_item_fits, placement_cell, predicted_placement, predicted_toggle,
     repeats_while_held, seed_for_stack, seed_planting_cell, surroundings::placement_fact,
 };
@@ -179,8 +179,9 @@ impl UseScene<'_, '_> {
         let identifier = identifier.as_deref();
         let held =
             world.held_edit_item(item, protocol::ItemBlockList::CanPlaceOn, target.runtime_id);
+        let held_block = held_placement_block(world, collisions, item);
         let surroundings =
-            UseSurroundings::observe(world, collisions, palette, observed, facts.pose);
+            UseSurroundings::observe(world, collisions, palette, target, held_block, facts.pose);
         // Dragonfly includes the crop on the seed stack. Keep it on the wire, but let
         // the seed component decide whether the click plants, even on a refused face.
         let seed = seed_for_stack(facts.seed, item, world, collisions);
@@ -203,11 +204,7 @@ impl UseScene<'_, '_> {
         let paired = identifier
             .filter(|_| seed.is_none() && item.block_runtime_id() == 0)
             .and_then(|identifier| paired_item_block(collisions, mode, identifier));
-        let placed_block = paired.or_else(|| {
-            seed.is_none()
-                .then(|| held_block_store_id(world, item.block_runtime_id()))
-                .flatten()
-        });
+        let placed_block = paired.or(held_block.filter(|_| seed.is_none()));
         let build_height = self.build_height();
         // Stacking placements fill the clicked cell rather than `edit_cell`, so admission is
         // read again at the placement's own cell.

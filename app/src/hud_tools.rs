@@ -2,7 +2,7 @@
 //! report, plus the local worlds' menu thumbnails, which share the screenshot's frame capture.
 
 mod debug_overlay;
-mod performance_report;
+pub(crate) mod performance_report;
 mod screenshot;
 mod world_thumbnail;
 

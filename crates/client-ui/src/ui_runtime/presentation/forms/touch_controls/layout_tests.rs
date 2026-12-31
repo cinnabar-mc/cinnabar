@@ -26,7 +26,7 @@ fn paint(
     nodes
 }
 
-/// Utility buttons keep one centered row and use their painted bounds for input at both scales.
+/// The utility row keeps chat centered and uses the painted bounds for input at both scales.
 #[test]
 fn utility_row_keeps_chat_between_utilities_and_pause() {
     let Some(mut presentation) = pack_harness::engine_presentation() else {
@@ -41,6 +41,7 @@ fn utility_row_keeps_chat_between_utilities_and_pause() {
         let window = size.map(|value| value as f32);
         let px = TextMetrics::for_viewport(size, ui::DpiScale::new(1.0).unwrap(), None).gui_scale;
         for (id, offset) in [
+            (touch::PERSPECTIVE, -40.0),
             (touch::UTILITIES, -20.0),
             (touch::CHAT, 0.0),
             (touch::MENU, 20.0),
@@ -232,7 +233,7 @@ fn hit_center(p: &UiPresentationRuntime, id: u16, size: [u32; 2]) -> TouchContro
         .hits
         .iter()
         .find(|hit| control_id(hit.pressed.as_deref()) == Some(id))
-        .unwrap();
+        .unwrap_or_else(|| panic!("missing touch control {id}"));
     let window = size.map(|v| v as f32);
     let midpoint = [hit.rect.x + hit.rect.w / 2., hit.rect.y + hit.rect.h / 2.];
     let midpoint = hit.transform.map_or(midpoint, |map| map.apply(midpoint));
@@ -241,6 +242,36 @@ fn hit_center(p: &UiPresentationRuntime, id: u16, size: [u32; 2]) -> TouchContro
         (frame.origin[1] + midpoint[1] as f32 * frame.scale) / window[1],
     ];
     p.gameplay_touch_region(center, window).unwrap()
+}
+
+#[test]
+fn perspective_button_cycles_once_per_press_in_each_touch_mode() {
+    use launcher::menu::settings_options::touch_control_mode::TOUCH_CONTROL_MODES;
+    use semantic_input::{Action, DeviceFrame, SemanticInputRouter, TouchControlState};
+
+    let mut p = crate::test_support::mini_engine_presentation();
+    let runtime = UiRuntime::new(1);
+    let size = [854, 480];
+    p.enable_touch_controls(true);
+    for mode in TOUCH_CONTROL_MODES {
+        p.set_touch_control_mode(mode);
+        paint_touch(&mut p, &runtime, size);
+        let region = hit_center(&p, touch::PERSPECTIVE, size);
+        let center = std::array::from_fn(|i| (region.bounds.min[i] + region.bounds.max[i]) / 2.);
+        let mut contacts = TouchControlState::default();
+        assert!(contacts.begin(1, center, 1, Some(region)));
+        let mut router = SemanticInputRouter::default();
+        for pressed in [true, false] {
+            router
+                .route(DeviceFrame {
+                    touches: contacts.sample(),
+                    ..Default::default()
+                })
+                .unwrap();
+            let phase = router.finalize().unwrap().phases[Action::CyclePerspective as usize];
+            assert_eq!(phase.pressed, pressed, "{mode:?}");
+        }
+    }
 }
 
 #[test]
@@ -266,12 +297,7 @@ fn dropdown_choices_are_reachable_and_outside_taps_cannot_drive_gameplay() {
         );
         p.toggle_touch_utilities();
         paint_touch(&mut p, &runtime, size);
-        for id in [
-            touch::DEBUG_OVERLAY,
-            touch::PLAYER_LIST,
-            touch::EMOTE,
-            touch::UTILITIES,
-        ] {
+        for id in touch::UTILITY_CHOICES.into_iter().chain([touch::UTILITIES]) {
             assert_eq!(hit_center(&p, id, size).hit_id, id);
         }
         assert_eq!(
@@ -295,20 +321,21 @@ fn dropdown_choices_are_reachable_and_outside_taps_cannot_drive_gameplay() {
 fn dropdown_follows_saved_trigger_and_fits_safe_area_at_screen_edges() {
     let mut p = crate::test_support::mini_engine_presentation();
     let runtime = UiRuntime::new(1);
-    let size = [854, 480];
     p.set_safe_area(ui::SafeArea::new(25., 12., 30., 18.).unwrap());
     p.enable_touch_controls(true);
     p.toggle_touch_utilities();
-    for at in [[0., 0.], [1., 0.], [0., 1.], [1., 1.]] {
-        p.screens.touch.saved.set("utilities", at);
-        paint_touch(&mut p, &runtime, size);
-        for id in [touch::DEBUG_OVERLAY, touch::PLAYER_LIST, touch::EMOTE] {
-            let hit = hit_center(&p, id, size);
-            assert_eq!(hit.hit_id, id);
-            assert!(hit.bounds.min[0] * size[0] as f32 >= 24.99);
-            assert!(hit.bounds.max[0] * size[0] as f32 <= size[0] as f32 - 29.99);
-            assert!(hit.bounds.min[1] * size[1] as f32 >= 11.99);
-            assert!(hit.bounds.max[1] * size[1] as f32 <= size[1] as f32 - 17.99);
+    for size in [[854, 480], [720, 1600]] {
+        for at in [[0., 0.], [1., 0.], [0., 1.], [1., 1.]] {
+            p.screens.touch.saved.set("utilities", at);
+            paint_touch(&mut p, &runtime, size);
+            for id in touch::UTILITY_CHOICES {
+                let hit = hit_center(&p, id, size);
+                assert_eq!(hit.hit_id, id);
+                assert!(hit.bounds.min[0] * size[0] as f32 >= 24.99);
+                assert!(hit.bounds.max[0] * size[0] as f32 <= size[0] as f32 - 29.99);
+                assert!(hit.bounds.min[1] * size[1] as f32 >= 11.99);
+                assert!(hit.bounds.max[1] * size[1] as f32 <= size[1] as f32 - 17.99);
+            }
         }
     }
 }

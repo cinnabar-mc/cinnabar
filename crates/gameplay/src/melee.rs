@@ -169,6 +169,14 @@ impl MeleeRuntime {
         })
     }
 
+    /// Whether an accepted block press still waits for the tick that starts mining.
+    pub fn start_waiting(&self) -> bool {
+        self.queue
+            .entries
+            .iter()
+            .any(|entry| matches!(entry.work, queue::Work::Start { .. }))
+    }
+
     /// Latest successfully queued local actor attack in the current position authority.
     pub const fn admitted_attack(&self) -> Option<AdmittedActorAttack> {
         self.admitted_attack

@@ -50,31 +50,29 @@ closes_when = "One owner captures and each device passes."
 id = "platform-android-gestures"
 kind = "defect"
 paths = ["crates/client-shell/src/touch_travel.rs", "app/src/ui_runtime/gameplay_touch.rs", "docs/android.md"]
-summary = "Android lacks touch scrolling in some menus, item drop, pick block and perspective by touch, text field clipboard access, links and background sign-in; the touch emote and player-list controls lack device acceptance, and finger-drag scrolling is uncalibrated."
+summary = "Android lacks touch scrolling in some menus, item drop and pick block by touch, text field clipboard access, links and background sign-in, while the touch emote and player-list controls lack device acceptance and finger-drag scrolling is uncalibrated."
 closes_when = "Each works on a phone."
+
+[[gap]]
+id = "platform-touch-perspective"
+kind = "unverified"
+paths = ["assets/touch-controls.json", "crates/client-ui/src/ui_runtime/presentation/forms/touch_controls.rs"]
+summary = "The touch perspective button lacks a device check and a comparison with retail Bedrock."
+closes_when = "A phone test confirms one view change per tap through first person, third person back and third person front, with a matched retail comparison."
 
 [[gap]]
 id = "platform-ios-support"
 kind = "defect"
 paths = ["docs/ios.md"]
-summary = "iOS lacks crash capture, text field clipboard access, an in-game file picker, local worlds, mods (no JIT), render scaling, recovery from shader faults and device evidence for 120 Hz, Game Mode, input and the device-code page."
+summary = "iOS lacks crash capture, text field clipboard access, local worlds, mods (no JIT), render scaling, recovery from shader faults and device evidence for 120 Hz, Game Mode, input and the device-code page."
 closes_when = "Each works on a device."
 
 [[gap]]
 id = "platform-ios-imports"
 kind = "unverified"
-paths = [
-    "crates/launcher-host/src/desktop/picker.rs",
-    "crates/oreui/src/play.rs",
-    "crates/oreui/src/dressing_room/library.rs",
-    "crates/client-shell/src/menu/focus.rs",
-    "crates/client-shell/src/menu/dressing_room.rs",
-    "app/src/app.rs",
-    "app/src/modding.rs",
-    "docs/ios.md",
-]
-summary = "The iOS picker fallback, world and wardrobe import controls, shader selection from Files and startup with previously enabled personal mods lack device verification."
-closes_when = "An iPhone or iPad skips those mods, offers no desktop picker, omits world, skin and cape imports from touch and focus navigation and lists shader packs copied through Files."
+paths = ["crates/launcher-host/src/desktop/ios.rs", "app/src/app.rs", "app/src/modding.rs", "docs/ios.md"]
+summary = "The Files picker and startup with previously enabled personal mods lack device verification."
+closes_when = "An iPhone or iPad skips those mods and imports a skin, a cape, a resource pack and a shader through Files, also after cancelling once."
 
 [[gap]]
 id = "platform-ios-first-run"
@@ -107,9 +105,9 @@ closes_when = "Phone captures show inset controls and edge-to-edge backdrops at 
 [[gap]]
 id = "platform-mobile-diagnostics"
 kind = "unverified"
-paths = ["app/src/hud_tools/debug_overlay/details.rs", "app/src/hud_tools/performance_report.rs", "crates/client-shell/src/menu/input/clipboard.rs"]
-summary = "The F3 driver line on OpenGL and GLES and copying performance reports from Settings on Android and iOS lack device verification."
-closes_when = "F3 shows the GL version when the driver name is missing and one tap on each phone copies a report that pastes into another app."
+paths = ["app/src/hud_tools/debug_overlay/details.rs", "app/src/hud_tools/performance_report.rs", "app/src/ui_runtime/gameplay_touch.rs", "crates/client-shell/src/menu/input/clipboard.rs"]
+summary = "The F3 driver line on OpenGL and GLES and copying performance reports from Settings and the touch gem menu on Android and iOS lack device verification."
+closes_when = "F3 shows the GL version when the driver name is missing and each copy action on both phones produces a report that pastes into another app."
 
 [[gap]]
 id = "platform-touch-layout-sharing"
