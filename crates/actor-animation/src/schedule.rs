@@ -11,8 +11,7 @@ use std::sync::{
 use super::store::recycle;
 use super::*;
 
-mod deferred;
-pub(super) use deferred::Pending;
+pub(super) mod deferred;
 mod limits;
 #[cfg(any(test, feature = "test-support"))]
 pub(super) use limits::TestSchedule;

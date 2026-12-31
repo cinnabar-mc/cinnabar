@@ -56,6 +56,13 @@ pub struct ActorFrameState {
     ),
 }
 
+impl session_scope::SessionScoped for ActorFrameState {
+    /// Retained actor publication state belongs to one session.
+    fn next_session(&mut self) -> Self {
+        Self::default()
+    }
+}
+
 impl ActorFrameState {
     /// Cosmetic motion shared by the world attachment and the HUD paperdoll for this frame.
     pub fn cosmetic_motion(&mut self) -> &[(cosmetics::Item, render_model::hats::Motion)] {
