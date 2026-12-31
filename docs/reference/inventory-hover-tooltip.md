@@ -80,12 +80,11 @@ below were read from the native 1.26.70 controller.
 | `#bundle_weight_bar_ratio` | The free share, (limit − held) / limit, which the bar clips away |
 | `#is_selected_bundle_full` | The held weight equals the limit |
 | `#is_selected_bundle_empty` | Nothing is held, or the bundle has no contents |
-| `#bundle_empty_description` | `item.<name>.empty.description`, else one shared default |
+| `#bundle_empty_description` | `item.<name>.empty.description`, else `item.bundle.empty.description` |
 
 `bundle_tooltip_renderer` places the control at the pointer in GUI pixels, with none of the hover
 text's offset. Cinnabar draws it there and moves it back inside the screen where it would leave it;
-native handling of the edges is unread. The default description key was not read either: Cinnabar
-uses `item.bundle.empty.description`. Tooltip lines that mods add join the box above the tooltip.
+native handling of the edges is unread. Tooltip lines that mods add join the box above the tooltip.
 
 ## Equipment attributes
 

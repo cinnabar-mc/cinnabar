@@ -460,14 +460,6 @@ summary = "Slots do not draw the open bundle with its selected item."
 closes_when = "The slot shows the open bundle as native."
 
 [[gap]]
-id = "gameplay-bundle-empty-description"
-kind = "provisional"
-gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
-paths = ["crates/client-ui/src/ui_runtime/presentation/publish/container.rs"]
-summary = "An empty bundle without its own description uses `item.bundle.empty.description`; native's default key is unread."
-closes_when = "The default key is read from native."
-
-[[gap]]
 id = "gameplay-bundle-requests"
 kind = "unverified"
 gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
