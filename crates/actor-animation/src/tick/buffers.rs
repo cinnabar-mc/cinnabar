@@ -20,6 +20,8 @@ impl Scratch {
 
 #[derive(Default)]
 pub(crate) struct Buffers {
+    /// The last distant candidate's actor facts and camera, scoped to this rig.
+    pub(crate) idle: Option<(u64, Arc<dyn AnimatedActor>, [f32; 3])>,
     pub pose: Vec<BoneTransform>,
     pub render: Vec<RenderTextureLayer>,
     pub pass: crate::render::Pass,

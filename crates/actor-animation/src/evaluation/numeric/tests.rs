@@ -869,3 +869,43 @@ fn loop_statements_stay_on_the_bounded_stack_machine() {
         harness.compare(MolangValue::Number(7.0), 0.0, count, true);
     }
 }
+
+#[test]
+fn direct_unary_loads_preserve_dynamic_types_and_partial_charges() {
+    for source in [
+        MolangOp::LoadQuery(QUERY),
+        MolangOp::LoadVariable(VARIABLE),
+        MolangOp::LoadThis,
+    ] {
+        for function in [
+            MolangFunction::Sin,
+            MolangFunction::Cos,
+            MolangFunction::Abs,
+        ] {
+            let harness = Harness::new(vec![source, MolangOp::Call(function)]);
+            assert_eq!(
+                harness.fast.numeric[0].as_ref().unwrap().instructions.len(),
+                1
+            );
+            harness.compare(MolangValue::Number(-0.0), 90.0, -17.0, true);
+            harness.compare(MolangValue::String("text".into()), -45.0, 0.0, true);
+        }
+    }
+}
+
+#[test]
+fn direct_clamp_keeps_reversed_bounds_and_partial_budget_stops() {
+    let harness = Harness::new(vec![
+        MolangOp::LoadVariable(VARIABLE),
+        MolangOp::Push(scalar(3.0)),
+        MolangOp::Push(scalar(1.0)),
+        MolangOp::Call(MolangFunction::Clamp),
+    ]);
+    assert_eq!(
+        harness.fast.numeric[0].as_ref().unwrap().instructions.len(),
+        1
+    );
+    for value in [f32::NAN, -0.0, 5.0] {
+        harness.compare(MolangValue::Number(value), 0., 0., true);
+    }
+}

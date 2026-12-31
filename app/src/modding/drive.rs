@@ -405,7 +405,7 @@ pub(super) fn drive_mod(
         .filter(|&owner| extension.hosts.host(owner).is_recovering());
     let mut callback_failures = Vec::new();
     if let Some(input_settings) = input_settings.as_ref() {
-        let bindings = bindings.sample(input_settings.controls_update().1);
+        let bindings = bindings.sample_runtime(input_settings);
         for index in 0..extension.hosts.host_count() {
             if let Err(error) = extension
                 .hosts

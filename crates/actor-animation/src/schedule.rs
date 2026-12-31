@@ -12,7 +12,7 @@ use super::store::recycle;
 use super::*;
 
 mod offscreen;
-use offscreen::{hold_culled, initially_admitted, out_of_view};
+use offscreen::{hold_culled, hold_pose_history, initially_admitted, out_of_view};
 mod warmups;
 
 /// What a rig does this tick once its motion has advanced.
@@ -291,6 +291,7 @@ impl ActorAnimationStore {
                 .view_context
                 .is_some_and(|old| old != context.is_local_first_person);
             let mut queue = &mut jobs;
+            let mut visible = None;
             let step = if !evaluate || context.appearance_pending {
                 Step::Hold
             } else if state.fallback == EntityRigFallback::GeometryOnly {
@@ -318,17 +319,27 @@ impl ActorAnimationStore {
                             }
                         }
                     }
-                    Some(_) => {
+                    Some(catalog) => {
+                        visible = Some(catalog);
                         returning |= state.culled;
                         Step::Evaluate { pack: state.pack }
                     }
                 }
             };
+            let context = complete(owned, context, found);
+            if !refresh_view
+                && exempt != Some(lifetime.runtime_id)
+                && let Some((view, catalog)) = view.zip(visible)
+                && offscreen::pace(state, actor, &context, view, completed_tick, catalog)
+            {
+                state.query_context = context;
+                continue;
+            }
             queue.push(TickJob {
                 lifetime,
                 state,
                 actor,
-                context: complete(owned, context, found),
+                context,
                 view_changed,
                 refresh_view: refresh_view && !initial,
                 step,
@@ -815,16 +826,6 @@ struct Ledger<'a> {
     stats: &'a mut ActorAnimationStats,
     starved: Option<ActorLifetimeId>,
     clip_effects: Vec<clip_events::PendingSpan>,
-}
-
-fn hold_pose_history(state: &mut ActorRigState) {
-    state.previous.clone_from(&state.current);
-    if let Some(head) = state.head_rotation.as_mut() {
-        head.previous = head.current;
-    }
-    if let Some(frame) = state.render_frame.as_mut() {
-        frame.hold_motion();
-    }
 }
 
 impl Ledger<'_> {

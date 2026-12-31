@@ -65,6 +65,9 @@ impl CosmeticEmitters {
             self.draining.clear();
             self.rejected.clear();
         }
+        if placements.is_empty() && self.occupied() == 0 {
+            return;
+        }
         self.draining.retain(|(_, id)| system.contains_emitter(*id));
         self.pass = self.pass.wrapping_add(1);
         let pass = self.pass;

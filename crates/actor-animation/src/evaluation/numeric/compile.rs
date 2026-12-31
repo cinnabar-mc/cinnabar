@@ -204,16 +204,32 @@ fn compile_expression(
                 Source::Query(symbol, _) => queries.push(symbol),
                 _ => {}
             }
-            match ops.get(pc + 1).copied().filter(|_| !targets[pc + 1]) {
-                Some(next) if unary(next).is_some() => {
-                    cost = 2;
-                    (height, Op::Unary(unary(next)?, source))
+            if let Some(
+                [
+                    MolangOp::Push(low),
+                    MolangOp::Push(high),
+                    MolangOp::Call(MolangFunction::Clamp),
+                ],
+            ) = ops.get(pc + 1..pc + 4)
+                && !targets[pc + 1..pc + 4].contains(&true)
+            {
+                cost = 4;
+                (
+                    height,
+                    Op::Unary(Unary::Clamp(low.get(), high.get()), source),
+                )
+            } else {
+                match ops.get(pc + 1).copied().filter(|_| !targets[pc + 1]) {
+                    Some(next) if unary(next).is_some() => {
+                        cost = 2;
+                        (height, Op::Unary(unary(next)?, source))
+                    }
+                    Some(next) if binary(next) => {
+                        cost = 2;
+                        (height.checked_sub(1)?, Op::Binary(next, source))
+                    }
+                    _ => (height, Op::Load(source)),
                 }
-                Some(next) if binary(next) => {
-                    cost = 2;
-                    (height.checked_sub(1)?, Op::Binary(next, source))
-                }
-                _ => (height, Op::Load(source)),
             }
         } else if let Some(operation) = unary(op) {
             let lane = height.checked_sub(1)?;

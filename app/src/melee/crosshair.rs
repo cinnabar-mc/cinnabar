@@ -65,6 +65,25 @@ struct GeometryKey {
     local: u64,
 }
 
+/// Only a ray that intersected no published box can bypass live admission.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct EmptyRay {
+    origin: [u32; 3],
+    direction: [u32; 3],
+    reach: u64,
+}
+
+impl EmptyRay {
+    /// Exact input bits keep even signed zero distinct at the slab boundary.
+    fn new(origin: [f32; 3], direction: [f32; 3], reach: f64) -> Self {
+        Self {
+            origin: origin.map(f32::to_bits),
+            direction: direction.map(f32::to_bits),
+            reach: reach.to_bits(),
+        }
+    }
+}
+
 /// Published picking inputs contain no hit, classification or admission result.
 #[derive(Default, Clone)]
 struct Frame {
@@ -74,6 +93,7 @@ struct Frame {
     position_authority: PositionAuthorityGeneration,
     completed: bool,
     geometry: Option<GeometryKey>,
+    empty_ray: std::sync::OnceLock<EmptyRay>,
     actors: Vec<FrameActor>,
     /// Indexed like `actors` only while tracing. Ordinary picks never copy diagnostic payloads.
     actor_captures: Vec<protocol::capture::PickState>,
@@ -84,6 +104,24 @@ struct Frame {
 }
 
 impl Frame {
+    /// The picker calls lookup after intersection, before live eligibility. A rejected
+    /// candidate still forces the next scan because eligibility can change independently.
+    fn scan_boxes(
+        &self,
+        key: EmptyRay,
+        scan: impl FnOnce(&std::cell::Cell<bool>) -> Option<ActorHit>,
+    ) -> Option<ActorHit> {
+        if self.empty_ray.get() == Some(&key) {
+            return None;
+        }
+        let intersected = std::cell::Cell::new(false);
+        let hit = scan(&intersected);
+        if hit.is_none() && !intersected.get() {
+            let _ = self.empty_ray.set(key);
+        }
+        hit
+    }
+
     /// Retains the action ray independently of the remote actor step.
     fn publish_ray(
         &mut self,
@@ -92,6 +130,13 @@ impl Frame {
     ) {
         self.completed = false;
         self.origin.clone_from(&context.origin);
+        if let Some(saved) = self.empty_ray.get()
+            && let Some(ray) = self.origin.outbound_ray()
+            && (saved.origin != ray.origin().to_array().map(f32::to_bits)
+                || saved.direction != ray.direction().to_array().map(f32::to_bits))
+        {
+            self.empty_ray.take();
+        }
         self.pick_position = context
             .physics
             .as_deref()
@@ -155,6 +200,7 @@ impl Frame {
         if trace.is_none() && self.geometry == Some(key) {
             return;
         }
+        self.empty_ray.take();
         self.geometry = Some(key);
         self.boxes.clear();
         let mut count = 0;
@@ -463,20 +509,29 @@ fn resolve_frame(
             .geometry
             .is_some_and(|key| key.revision == world.actor_store_revision())
         {
-            return gameplay::melee::pick_observed_geometry(
-                frame.actors.iter().map(|saved| {
-                    (
-                        saved.identity.runtime_id,
-                        saved.pick_radius,
-                        frame.boxes[saved.boxes.clone()].iter().copied(),
-                    )
-                }),
-                |id| world.actor(id),
-                admit,
-                origin,
-                ray.direction().to_array(),
-                actor_reach,
-            );
+            if frame.boxes.is_empty() {
+                return None;
+            }
+            let key = EmptyRay::new(origin, ray.direction().to_array(), actor_reach);
+            return frame.scan_boxes(key, |intersected| {
+                gameplay::melee::pick_observed_geometry(
+                    frame.actors.iter().map(|saved| {
+                        (
+                            saved.identity.runtime_id,
+                            saved.pick_radius,
+                            frame.boxes[saved.boxes.clone()].iter().copied(),
+                        )
+                    }),
+                    |id| {
+                        intersected.set(true);
+                        world.actor(id)
+                    },
+                    admit,
+                    origin,
+                    ray.direction().to_array(),
+                    actor_reach,
+                )
+            });
         }
         pick_observed_actors(
             frame.actors.iter().filter_map(|saved| {
@@ -648,3 +703,37 @@ mod index_tests;
 #[cfg(test)]
 #[path = "crosshair/interaction_traits_tests.rs"]
 mod interaction_traits_tests;
+
+#[cfg(test)]
+mod ray_tests {
+    use super::{EmptyRay, Frame};
+
+    #[test]
+    fn rejected_candidates_are_rechecked_but_empty_space_is_reused() {
+        let frame = Frame::default();
+        let key = EmptyRay::new([0.; 3], [0., 0., 1.], 4.);
+        let scans = std::cell::Cell::new(0);
+        for intersects in [true, false, false] {
+            let _ = frame.scan_boxes(key, |found| {
+                scans.set(scans.get() + 1);
+                found.set(intersects);
+                None
+            });
+        }
+        assert_eq!(scans.get(), 2);
+        let _ = frame.scan_boxes(EmptyRay::new([0.; 3], [1., 0., 0.], 4.), |_| {
+            scans.set(scans.get() + 1);
+            None
+        });
+        assert_eq!(scans.get(), 3);
+    }
+
+    #[test]
+    fn empty_ray_requires_identical_aim_position_and_reach() {
+        let key = EmptyRay::new([0.; 3], [0., 0., 1.], 4.);
+        assert!(key == EmptyRay::new([0.; 3], [0., 0., 1.], 4.));
+        assert!(key != EmptyRay::new([0.; 3], [0., f32::EPSILON, 1.], 4.));
+        assert!(key != EmptyRay::new([f32::EPSILON; 3], [0., 0., 1.], 4.));
+        assert!(key != EmptyRay::new([0.; 3], [0., 0., 1.], 5.));
+    }
+}

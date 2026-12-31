@@ -225,3 +225,27 @@ fn opting_out_silences_only_the_wheel() {
     tap_key(&mut app, KeyCode::Equal);
     assert_eq!(frame(&mut app), Some(2), "bound next slot");
 }
+
+#[test]
+fn motion_only_batch_preserves_look_without_replaying_wheel_edges() {
+    let mut app = wheel_app(true);
+    turn_wheel(&mut app, MouseScrollUnit::Line, -1.);
+    let slot = frame(&mut app);
+    let delta = Vec2::new(2., -1.);
+    app.world_mut()
+        .resource_mut::<AccumulatedMouseMotion>()
+        .delta = delta;
+    app.world_mut()
+        .write_message(WindowEvent::MouseMotion(bevy::input::mouse::MouseMotion {
+            delta,
+        }));
+    app.update();
+    let pending = app.world().resource::<PendingDeviceFrame>();
+    let sample = pending.frame.as_ref().unwrap();
+    assert_eq!(
+        sample.keyboard_mouse.as_ref().unwrap().mouse_motion,
+        delta.to_array()
+    );
+    assert!(sample.desktop_events.as_ref().unwrap().events().is_empty());
+    assert_eq!(selected_slot(&app), slot);
+}

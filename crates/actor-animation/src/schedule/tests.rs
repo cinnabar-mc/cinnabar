@@ -758,3 +758,56 @@ fn four_rigs_match_serial_variable_and_pose_bits_across_refreshes() {
         assert_eq!(parallel.stats().frozen_actors, 0);
     });
 }
+
+#[test]
+fn distant_direct_clips_stagger_and_wake_on_changed_inputs() {
+    for id in [1, 2] {
+        let mut compiled = crate::test_support::counting_random_compiled("minecraft:test");
+        compiled.rig_bindings[0].pre_animation = None;
+        compiled.rig_bindings[0].initialize = None;
+        let assets =
+            RuntimeEntityAssets::from_compiled(compiled.with_unresolved_admissions()).unwrap();
+        let mut store = ActorAnimationStore::with_assets(Arc::new(assets));
+        let actor = TestActor {
+            runtime_id: id,
+            position: [0., 0., 32.],
+            previous_position: [0., 0., 32.],
+            ..Default::default()
+        };
+        store.insert(1, 0, &actor);
+        let mut actors = HashMap::from([(id, actor)]);
+        let view = near_view();
+        let mut advance = |actors: &HashMap<u64, TestActor>,
+                           view: Option<&ActorAnimationView>,
+                           context: ActorTickContext| {
+            let before = store.stats.evaluated_molang_ops;
+            store.advance_tick(actors, view, None, true, true, |_| context.clone());
+            store.stats.evaluated_molang_ops > before
+        };
+        for tick in 1..=8 + id {
+            let ran = advance(&actors, Some(&view), Default::default());
+            if tick >= 5 {
+                assert_eq!(ran, tick & 1 == id & 1);
+            }
+        }
+        actors
+            .get_mut(&id)
+            .unwrap()
+            .metadata
+            .insert(0, ActorMetadataValue::Flags(2));
+        assert!(advance(&actors, Some(&view), Default::default()));
+        assert!(advance(&actors, Some(&view), Default::default()));
+        assert!(advance(
+            &actors,
+            Some(&view),
+            ActorTickContext {
+                main_hand: Some("minecraft:stick".into()),
+                ..Default::default()
+            }
+        ));
+        actors.get_mut(&id).unwrap().velocity[0] = 1.;
+        assert!(advance(&actors, Some(&view), Default::default()));
+        assert!(advance(&actors, Some(&view), Default::default()));
+        assert!(advance(&actors, None, Default::default()));
+    }
+}

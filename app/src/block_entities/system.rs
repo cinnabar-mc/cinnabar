@@ -367,8 +367,22 @@ pub(crate) fn update_block_entity_scene(
     let eye = view.eye_translation();
     let delta = time.delta_secs();
     let camera_position = camera.map(|(transform, ..)| transform.translation);
+    let eye_column = [eye.x, eye.z].map(|axis| (axis / SUB_CHUNK_SIDE as f32).floor() as i32);
+    let chunk_range = |center: f32| {
+        ((center - SCAN_RADIUS_BLOCKS) / SUB_CHUNK_SIDE as f32).floor() as i32
+            ..=((center + SCAN_RADIUS_BLOCKS) / SUB_CHUNK_SIDE as f32).floor() as i32
+    };
+    let window = columns::ColumnWindow {
+        terrain: store.content_revision(),
+        columns: [chunk_range(eye.x), chunk_range(eye.z)],
+        eye_column,
+    };
+    // A settled window has no stale column to select, so selecting would change nothing.
+    let reuse = runtime.settled.as_ref() == Some(&window);
     // A shader pack draws the same models into its shadow map, where unseen ones still cast.
-    let culled_camera = camera.filter(|&(.., shader_pack)| !shader_pack);
+    let culled_camera = camera.filter(|&(.., shader_pack)| {
+        !shader_pack && (!reuse || !runtime.active_columns.is_empty())
+    });
     let clip_from_world = culled_camera.map(|(transform, projection, _)| {
         projection.get_clip_from_view() * transform.to_matrix().inverse()
     });
@@ -455,18 +469,6 @@ pub(crate) fn update_block_entity_scene(
     culled_placements.begin(clip_from_world);
     runtime.lids.begin();
     let mut rescans_left = columns::MAX_COLUMN_RESCANS_PER_FRAME;
-    let eye_column = [eye.x, eye.z].map(|axis| (axis / SUB_CHUNK_SIDE as f32).floor() as i32);
-    let chunk_range = |center: f32| {
-        ((center - SCAN_RADIUS_BLOCKS) / SUB_CHUNK_SIDE as f32).floor() as i32
-            ..=((center + SCAN_RADIUS_BLOCKS) / SUB_CHUNK_SIDE as f32).floor() as i32
-    };
-    let window = columns::ColumnWindow {
-        terrain: store.content_revision(),
-        columns: [chunk_range(eye.x), chunk_range(eye.z)],
-        eye_column,
-    };
-    // A settled window has no stale column to select, so selecting would change nothing.
-    let reuse = runtime.settled.as_ref() == Some(&window);
     let selected = if reuse {
         Default::default()
     } else {

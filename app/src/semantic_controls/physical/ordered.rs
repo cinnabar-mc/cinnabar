@@ -35,13 +35,15 @@ pub(super) fn collect(
         return Some((output, false));
     }
     let window = inputs.window.0;
-    let wheel_enabled = inputs.settings.as_ref().is_none_or(|settings| {
-        settings
-            .user_settings_update()
-            .1
-            .gameplay
-            .mouse_wheel_hotbar_scrolling
-    });
+    let wheel_enabled = || {
+        inputs.settings.as_ref().is_none_or(|settings| {
+            settings
+                .user_settings_update()
+                .1
+                .gameplay
+                .mouse_wheel_hotbar_scrolling
+        })
+    };
     let now = inputs
         .time
         .as_ref()
@@ -107,6 +109,10 @@ pub(super) fn collect(
             _ => {}
         }
     }
+    if batch.is_empty() {
+        output.set_initial_modifiers(keys.chord());
+        return Some((output, lost));
+    }
     for edge in batch.iter().rev() {
         if let Edge::Key(key, pressed) = edge {
             keys.set(*key, !*pressed);
@@ -126,8 +132,8 @@ pub(super) fn collect(
             }
             Edge::Wheel(y, unit) => {
                 if let Some(step) = wheel.step(y, unit, now)
-                    && wheel_enabled
                     && !wheel_stepped
+                    && wheel_enabled()
                 {
                     wheel_stepped = true;
                     output.push(DesktopEvent::Scroll {

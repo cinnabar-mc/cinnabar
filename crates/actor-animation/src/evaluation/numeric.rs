@@ -33,6 +33,7 @@ enum Unary {
     Not,
     Truthy,
     Math(MolangFunction),
+    Clamp(f32, f32),
 }
 
 /// Operations address lanes directly; fusion preserves the original f32 operations.
@@ -85,6 +86,7 @@ impl Unary {
             Self::Negate => -value,
             Self::Not => (value == 0.0) as u8 as f32,
             Self::Truthy => (value != 0.0) as u8 as f32,
+            Self::Clamp(low, high) => pure_call(MolangFunction::Clamp, &[value, low, high]),
             Self::Math(function) => pure_call(function, &[value]),
         }
     }
@@ -110,17 +112,27 @@ impl Program {
         budget: &mut EvalBudget<'_>,
         validated: Option<&Inputs>,
     ) -> Option<MolangValue> {
-        let [
-            Instruction {
-                op: Op::Load(source),
-                cost,
-                ..
-            },
-        ] = &*self.instructions
-        else {
-            return None;
+        let (source, transform, cost) = match &*self.instructions {
+            [
+                Instruction {
+                    op: Op::Load(source),
+                    cost,
+                    ..
+                },
+            ] => (*source, None, usize::from(*cost)),
+            [
+                Instruction {
+                    op: Op::Unary(op, source),
+                    cost,
+                    ..
+                },
+            ] if !matches!(source, Source::Lane(_)) => (*source, Some(*op), usize::from(*cost)),
+            _ => return None,
         };
-        let cost = usize::from(*cost);
+        // Bare reads preserve dynamic types. Arithmetic needs the numeric VM's guards.
+        if transform.is_some() && !self.accepts(evaluator, variables) {
+            return None;
+        }
         if budget.actor_left < cost || *budget.world_left < cost {
             return None;
         }
@@ -128,7 +140,7 @@ impl Program {
         budget.actor_left -= cost;
         *budget.world_left -= cost;
         budget.used += cost;
-        Some(match *source {
+        let value = match source {
             Source::Constant(value) => MolangValue::Number(value),
             Source::Variable(slot) => variables
                 .variable(slot as usize)
@@ -139,6 +151,10 @@ impl Program {
             Source::This => MolangValue::Number(this),
             Source::LoadTemp(_) => MolangValue::Number(0.0),
             Source::Lane(_) => unreachable!("a load has no input lane"),
+        };
+        Some(match transform {
+            Some(op) => MolangValue::Number(op.apply(value.number())),
+            None => value,
         })
     }
 

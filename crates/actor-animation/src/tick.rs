@@ -617,7 +617,8 @@ pub(super) fn evaluate_state(
         replay.map_or(&state.server_animations, |replay| &replay.server_animations),
         &mut server_animations,
     );
-    let server_capture = retain_selection.then(|| variables.begin_effects());
+    let server_capture =
+        (retain_selection && !server_animations.is_empty()).then(|| variables.begin_effects());
     super::server_animation::select(
         &evaluator,
         &mut variables,

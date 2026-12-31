@@ -28,7 +28,7 @@ pub(super) enum ActorParticleCommand {
 pub(super) struct ActorParticleFrame<'a> {
     stream: &'a WorldStream,
     alpha: f32,
-    render: ActorRenderFrame<'a>,
+    render: Option<ActorRenderFrame<'a>>,
     hand: Option<HandPlacement<'a>>,
     samples: HashMap<u64, ActorParticleSample<'a>>,
 }
@@ -44,7 +44,7 @@ impl<'a> ActorParticleFrame<'a> {
         Self {
             stream,
             alpha,
-            render: stream.authority().actor_render_frame(alpha),
+            render: None,
             hand: None,
             samples: HashMap::new(),
         }
@@ -53,12 +53,15 @@ impl<'a> ActorParticleFrame<'a> {
     /// Evaluates an actor's placement inputs once, only when a particle needs them.
     fn sample(&mut self, runtime_id: u64) -> &ActorParticleSample<'a> {
         self.samples.entry(runtime_id).or_insert_with(|| {
+            let render = self
+                .render
+                .get_or_insert_with(|| self.stream.authority().actor_render_frame(self.alpha));
             let rig = self
                 .stream
                 .authority()
                 .actor_rig(runtime_id)
-                .map(|rig| self.render.sample_rig_scale(rig));
-            let layers = self.render.layers(runtime_id).unwrap_or_default();
+                .map(|rig| render.sample_rig_scale(rig));
+            let layers = render.layers(runtime_id).unwrap_or_default();
             ActorParticleSample { rig, layers }
         })
     }
