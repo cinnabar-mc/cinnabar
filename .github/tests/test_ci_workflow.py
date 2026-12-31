@@ -129,11 +129,88 @@ class GuardrailTests(unittest.TestCase):
     def test_budget_runner_build_skips_client_tools(self):
         """A client change should not force the budget runner to rebuild client dependencies."""
         build = step("perf-budgets", "Build the budget runner")
-        [flags] = re.findall(r"^        run: cargo build (.+)$", build, re.MULTILINE)
-        self.assertCountEqual(flags.split(), ["-p", "devtool", "--no-default-features", "--locked"])
+        [flags] = re.findall(r"^          cargo build (.+)$", build, re.MULTILINE)
+        self.assertCountEqual(flags.split(), ["-p", "devtool", "--no-default-features", "--locked",
+                                             "--message-format", "json-render-diagnostics"])
+
+    def test_perf_cache_uses_complete_build_messages(self):
+        """Pruning needs both builds, and cache bookkeeping preserves the budget command's exit status."""
         check = step("perf-budgets", "Check performance budgets")
-        [command] = [line.strip() for line in check.splitlines() if "instruction-budgets" in line]
-        self.assertEqual(command, 'target/debug/devtool instruction-budgets "${args[@]}"')
+        script = textwrap.dedent(check.split("        run: |\n")[1])
+        finished = '{"reason":"build-finished","success":true}\n'
+        debug_unit = ('{"reason":"compiler-artifact","fresh":true,'
+                      '"filenames":["/target/debug/deps/libdemo-0123456789abcdef.rlib"]}\n')
+        perf_unit = ('{"reason":"build-script-executed",'
+                     '"out_dir":"/target/perf/build/demo/fedcba9876543210/run/out"}\n')
+        debug, perf = debug_unit + finished, perf_unit + finished
+        cases = (
+            ("complete", debug, perf, 0, True, False),
+            ("budget failure", debug, perf, 7, True, False),
+            ("debug missing", None, perf, 0, False, False),
+            ("perf missing", debug, None, 7, False, False),
+            ("debug terminator only", finished, perf, 0, False, False),
+            ("perf terminator only", debug, finished, 7, False, False),
+            ("perf without a unit hash", debug, perf.replace("fedcba9876543210", "unhashed"), 0, False, False),
+            ("debug truncated", debug_unit, perf, 7, False, False),
+            ("perf truncated", debug, perf_unit, 0, False, False),
+            ("debug malformed", debug_unit + "invalid\n" + finished, perf, 0, False, False),
+            ("perf failed", debug, perf.replace('"success":true', '"success":false'), 7, False, False),
+            ("malformed filenames", debug_unit + '{"reason":"compiler-artifact","filenames":[1]}\n' + finished,
+             perf, 7, False, False),
+            ("missing script output", debug,
+             perf_unit + '{"reason":"build-script-executed"}\n' + finished, 0, False, False),
+            ("unidentified script output", debug,
+             perf_unit + '{"reason":"build-script-executed","out_dir":"."}\n' + finished, 0, False, False),
+            ("irrelevant diagnostic fields", debug_unit + '{"reason":"compiler-message","filenames":[1]}\n' + finished,
+             perf, 0, True, False),
+            ("Unicode separator", debug.replace("libdemo", "libdemo\u2028"), perf, 0, True, False),
+            ("GitHub output error", debug, perf, 0, True, True),
+            ("GitHub output error with budget failure", debug, perf, 7, True, True),
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            cache_script = Path(".github/actions/build-cache/cache.py")
+            (root / cache_script).parent.mkdir(parents=True)
+            (root / cache_script).write_bytes((WORKFLOW.parents[2] / cache_script).read_bytes())
+            runner = root / "target/debug/devtool"
+            runner.parent.mkdir(parents=True)
+            runner.write_text(
+                '#!/bin/bash\n'
+                '[[ "$1" == instruction-budgets && "$2" == --out ]] || exit 99\n'
+                'if [ -f "$RUNNER_TEMP/perf-fixture.jsonl" ]; then\n'
+                '  cp "$RUNNER_TEMP/perf-fixture.jsonl" "$CINNABAR_PERF_CARGO_MESSAGES"\n'
+                'fi\n'
+                'exit "$CHECK_STATUS"\n'
+            )
+            runner.chmod(0o755)
+            debug_file, perf_fixture, perf_file, combined = (
+                root / name
+                for name in ("cargo-units.jsonl", "perf-fixture.jsonl", "perf.jsonl", "complete-cargo-units.jsonl")
+            )
+            output, blocked_output = root / "output", root / "blocked-output"
+            blocked_output.mkdir()
+            for label, debug_messages, perf_messages, status, complete, blocked in cases:
+                with self.subTest(case=label):
+                    for path, messages in ((debug_file, debug_messages), (perf_fixture, perf_messages)):
+                        path.unlink(missing_ok=True)
+                        if messages is not None:
+                            path.write_text(messages)
+                    perf_file.unlink(missing_ok=True)
+                    output.write_text("")
+                    combined.write_text("old pruning input")
+                    env = {**os.environ, "RUNNER_TEMP": directory, "GITHUB_OUTPUT": str(blocked_output if blocked else output),
+                           "PULL_REQUEST": "", "CINNABAR_PERF_CARGO_MESSAGES": str(perf_file), "CHECK_STATUS": str(status)}
+                    result = subprocess.run(["bash", "-e", "-c", script], cwd=root, env=env, capture_output=True, text=True)
+                    self.assertEqual(result.returncode, status, result.stderr)
+                    self.assertEqual(output.read_text(), "")
+                    self.assertEqual(combined.exists(), complete)
+                    if complete:
+                        debug_artifact, perf_artifact = map(json.loads, combined.read_text().splitlines())
+                        self.assertEqual(debug_artifact["filenames"], json.loads(debug_messages.split("\n", 1)[0])["filenames"])
+                        self.assertEqual(perf_artifact["out_dir"], json.loads(perf_messages.split("\n", 1)[0])["out_dir"])
+                    self.assertEqual("Keeping every Cargo unit" in result.stdout, not complete)
+        save = step("perf-budgets", "Save Rust build cache")
+        self.assertIn("cargo-messages: ${{ runner.temp }}/complete-cargo-units.jsonl", save)
 
     def test_linux_go_tests_always_use_the_race_detector(self):
         """A race found only after a merge would reach main first."""

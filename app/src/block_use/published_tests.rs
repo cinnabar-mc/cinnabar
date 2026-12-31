@@ -824,7 +824,13 @@ fn set_hotbar_stack(world: &mut World, slot: u16, block: Option<&str>) {
             .unwrap()
             .sequential_id;
         protocol::NetworkItemStack {
-            network_id: i32::from(slot) + 1,
+            network_id: world
+                .resource::<session_world::ClientWorld>()
+                .stream()
+                .unwrap()
+                .authority()
+                .item_network_id(name)
+                .unwrap(),
             count: 64,
             stack_network_id: i32::from(slot) + 41,
             block_runtime_id: i32::from_ne_bytes(block_runtime_id.to_ne_bytes()),

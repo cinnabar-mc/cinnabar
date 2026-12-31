@@ -5,7 +5,7 @@ use anyhow::{Result, bail};
 use gameplay::{
     block_use::{
         LocalUse, MainMiss, PlacementTarget, RepeatClock, UseFacts, UsePlan, UsePose, UseScene,
-        held_block_store_id, item_seed, use_packets,
+        held_placement_block, item_seed, use_packets,
     },
     interaction_authority::FrozenBlockObservation,
     melee::ActorHit,
@@ -426,7 +426,7 @@ fn takes_use(
 ) -> bool {
     let (world, collisions) = (&*scene.world, scene.collisions);
     let mode = world.network_id_mode();
-    let held = held_block_store_id(world, selection.item.block_runtime_id())
+    let held = held_placement_block(world, collisions, &selection.item)
         .map(|block| collisions.block_facts(mode, block));
     let facts = &scene.items.player.facts;
     facts.game_mode_capabilities().is_some_and(|caps| {

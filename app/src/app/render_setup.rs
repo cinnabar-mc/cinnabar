@@ -29,6 +29,12 @@ pub(super) fn primary_window(
     windows_output::configure();
     Window {
         title,
+        // Crostini needs a Wayland app ID to grant pointer lock. Leave X11's WM_CLASS alone.
+        #[cfg(target_os = "linux")]
+        name: ["WAYLAND_DISPLAY", "WAYLAND_SOCKET"]
+            .into_iter()
+            .any(|key| std::env::var(key).is_ok_and(|value| !value.is_empty()))
+            .then(|| env!("CARGO_PKG_NAME").to_owned()),
         present_mode,
         mode: client_shell::fullscreen::window_mode(false),
         desired_maximum_frame_latency: Some(frame_latency),
@@ -122,6 +128,40 @@ pub(super) fn finish_prerequisite<T>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn wayland_window_identifies_itself_for_pointer_lock() {
+        const CHILD: &str = "CINNABAR_TEST_WINDOW_ID";
+        if let Ok(expected) = std::env::var(CHILD) {
+            let title = "Custom title";
+            let window = primary_window(
+                title.into(),
+                PresentMode::Fifo,
+                render::frame_latency_for_vsync(true),
+            );
+            let app_id = (expected == "wayland").then_some(env!("CARGO_PKG_NAME"));
+            assert_eq!(window.name.as_deref(), app_id);
+            assert_eq!(window.title, title);
+            return;
+        }
+        // Isolate the display variables from other tests in this process.
+        for (display, socket, backend) in [
+            ("wayland-0", "", "wayland"),
+            ("", "3", "wayland"),
+            ("", "", "x11"),
+        ] {
+            let status = std::process::Command::new(std::env::current_exe().unwrap())
+                .arg("wayland_window_identifies_itself_for_pointer_lock")
+                .env(CHILD, backend)
+                .env("DISPLAY", ":0")
+                .env("WAYLAND_DISPLAY", display)
+                .env("WAYLAND_SOCKET", socket)
+                .status()
+                .unwrap();
+            assert!(status.success(), "{backend}");
+        }
+    }
 
     #[test]
     fn no_candidate_returns_a_startup_error_without_panicking() {

@@ -16,6 +16,7 @@ use diagnostics::performance_report::{
     Adapter, Build, Display, FrameMap, FrameTimes, HardHitchMeans, Hardware, LaneStages,
     MenuFrames, Percentiles, PerformanceReport, Recent, Settings, StageRow,
 };
+use launcher::menu::settings_options::SettingId;
 use render_scene::{
     ChunkOcclusionCulling, FrameLane, GpuFrameTimes, RecentPerformance, RuntimeStage,
     RuntimeStageProfiler, TerrainCulling, TerrainDrawPath, device_memory::GraphicsMemory,
@@ -26,13 +27,18 @@ use std::{sync::Arc, time::Duration};
 const COPIED: &str = "Performance report copied to the clipboard";
 const NOT_COPIED: &str = "Could not copy the performance report to the clipboard";
 
-/// Set by the F3 chord; the settings button asks through the menu.
-#[derive(Resource, Default)]
-pub(super) struct ReportRequest(pub bool);
+/// F3+P and the touch utilities request a copy during gameplay. Settings asks through the menu.
+#[derive(Resource, Default, Debug, PartialEq, Eq)]
+pub(crate) enum ReportRequest {
+    #[default]
+    Idle,
+    Keyboard,
+    Touch,
+}
 
 impl session_scope::ProcessScoped for ReportRequest {}
 
-pub(super) fn configure(app: &mut App) {
+pub(crate) fn configure(app: &mut App) {
     app.init_resource::<ReportRequest>()
         .add_systems(Last, answer_requests);
 }
@@ -47,13 +53,13 @@ fn answer_requests(
         menu.bypass_change_detection()
             .take_performance_report_request()
     });
-    if pressed || request.0 {
-        request.0 = false;
-        commands.queue(copy_report);
+    if pressed || *request != ReportRequest::Idle {
+        let source = std::mem::take(&mut *request);
+        commands.queue(move |world: &mut World| copy_report(world, source));
     }
 }
 
-fn copy_report(world: &mut World) {
+fn copy_report(world: &mut World, source: ReportRequest) {
     let text = sample(world).text(crash_report::redact::home().as_deref());
     let copied = world
         .get_resource_mut::<MenuClipboard>()
@@ -70,8 +76,18 @@ fn copy_report(world: &mut World) {
     let now = world.get_resource::<Time<Real>>().map_or(0, |time| {
         u64::try_from(time.elapsed().as_millis()).unwrap_or(u64::MAX)
     });
+    let touch_chat_hidden = source == ReportRequest::Touch
+        && world.get_resource::<MenuRuntime>().is_some_and(|menu| {
+            let settings = menu.settings_snapshot().0;
+            settings.value(SettingId::HideChat) != 0
+                || settings.value(SettingId::HideHud) != 0
+                || settings.value(SettingId::InterfaceOpacity) == 0
+        });
     if let Some(mut ui) = world.get_resource_mut::<UiRuntimeResource>() {
         ui.push_local_chat_line(Arc::from(format!("[Debug] {outcome}")), now);
+        if touch_chat_hidden {
+            ui.push_client_toast(launcher::PRODUCT_NAME.into(), outcome.into(), now);
+        }
     }
 }
 
@@ -405,7 +421,7 @@ mod tests {
         let (mut app, copied) = report_app(None);
         app.update();
         assert!(copied.lock().unwrap().is_empty());
-        app.world_mut().resource_mut::<ReportRequest>().0 = true;
+        *app.world_mut().resource_mut::<ReportRequest>() = ReportRequest::Keyboard;
         app.update();
         app.update();
         let copied = copied.lock().unwrap();
@@ -418,6 +434,24 @@ mod tests {
             messages[0].message.as_ref(),
             "[Debug] Performance report copied to the clipboard"
         );
+    }
+
+    /// A keyboard copy on a touch device still uses the debug chat line alone.
+    #[test]
+    fn keyboard_copy_does_not_trigger_the_gem_toast() {
+        use client_shell::ui_resources::UiPresentationResource;
+
+        let mut menu = MenuRuntime::new(false, 2, "Player".into());
+        menu.set_session_option(SettingId::HideChat, Some(1));
+        let (mut app, _) = report_app(Some(menu));
+        let mut view = client_ui::test_support::mini_hud_presentation();
+        view.enable_touch_controls(true);
+        app.insert_resource(UiPresentationResource(Box::new(view)));
+        *app.world_mut().resource_mut::<ReportRequest>() = ReportRequest::Keyboard;
+        app.update();
+        let ui = app.world().resource::<UiRuntimeResource>();
+        assert_eq!(ui.chat().messages().len(), 1);
+        assert!(ui.hud().toasts().is_empty());
     }
 
     /// Bevy's mode alone mislabels both macOS fullscreen settings.
@@ -529,7 +563,7 @@ mod tests {
     fn a_failed_copy_is_reported_as_a_failure() {
         let (mut app, _) = report_app(None);
         app.insert_resource(MenuClipboard::with_access(|_| None, |_| false));
-        app.world_mut().resource_mut::<ReportRequest>().0 = true;
+        *app.world_mut().resource_mut::<ReportRequest>() = ReportRequest::Keyboard;
         app.update();
         let ui = app.world().resource::<UiRuntimeResource>();
         let messages = ui.chat().messages();

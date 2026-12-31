@@ -40,7 +40,7 @@ impl UiPresentationRuntime {
             for hit in frame.hits.iter() {
                 if !matches!(
                     control_id(hit.pressed.as_deref()),
-                    Some(touch::UTILITIES | touch::CHAT | touch::MENU)
+                    Some(touch::PERSPECTIVE | touch::UTILITIES | touch::CHAT | touch::MENU)
                 ) {
                     continue;
                 }
@@ -204,31 +204,6 @@ pub(super) fn place_dropdown(
     else {
         return;
     };
-    let Some(first) = base
-        .hits
-        .iter()
-        .find(|hit| control_id(hit.pressed.as_deref()) == Some(touch::DEBUG_OVERLAY))
-    else {
-        return;
-    };
-    let Some(last) = base
-        .hits
-        .iter()
-        .find(|hit| control_id(hit.pressed.as_deref()) == Some(touch::EMOTE))
-    else {
-        return;
-    };
-    let shift = view.drags.get(&trigger.key).copied().unwrap_or_default();
-    let viewport = content.map(|size| f64::from(size / px));
-    let width = first.rect.w;
-    let height = last.rect.y + last.rect.h - first.rect.y;
-    let x = (trigger.rect.x + shift[0]).clamp(0., (viewport[0] - width).max(0.));
-    let below = trigger.rect.y + shift[1] + trigger.rect.h * scale_of(scales, trigger) + 2.;
-    let y = if below + height <= viewport[1] {
-        below
-    } else {
-        (trigger.rect.y + shift[1] - height - 2.).max(0.)
-    };
     let Some(dropdown) = base
         .hits
         .iter()
@@ -236,7 +211,17 @@ pub(super) fn place_dropdown(
     else {
         return;
     };
+    let shift = view.drags.get(&trigger.key).copied().unwrap_or_default();
+    let viewport = content.map(|size| f64::from(size / px));
+    let rect = dropdown.rect;
+    let x = (trigger.rect.x + shift[0]).clamp(0., (viewport[0] - rect.w).max(0.));
+    let below = trigger.rect.y + shift[1] + trigger.rect.h * scale_of(scales, trigger) + 2.;
+    let y = if below + rect.h <= viewport[1] {
+        below
+    } else {
+        (trigger.rect.y + shift[1] - rect.h - 2.).max(0.)
+    };
     // A stack's children are packed; translate the whole surface.
     view.drags
-        .insert(dropdown.key.clone(), [x - first.rect.x, y - first.rect.y]);
+        .insert(dropdown.key.clone(), [x - rect.x, y - rect.y]);
 }

@@ -70,15 +70,22 @@ assets that another commit's compiler made and runs setup instead.
 
 ## Logs and configuration
 
-For frame drops, open **Settings > General** and scroll to **Advanced**. Tap **Copy** beside
-**Copy performance report**, then paste the result into your bug report.
+For frame drops during play, tap the gem beside chat and choose **Copy Performance Report**.
+Check chat for the result, or look for a notification if chat is hidden. Paste the report into
+your bug report.
+You can also tap **Copy** beside **Copy performance report** in **Settings > General > Advanced**.
 
 The app's `Documents` folder appears in the Files app under **On My iPhone > Cinnabar**. Logs are
 in `data/logs`, settings and `servers.json` in `config`. Include the newest log when reporting a
-problem. To use the experimental Java shader-pack renderer, copy a pack's zip to
-`data/shaderpacks` in Files. Create the folder if needed, then open **Settings > Shaders** and
-select the pack. Packs render at the screen's native 3× resolution, so a heavy pack is GPU-bound
-on a phone. Its lower quality profiles cost less.
+problem.
+
+Import buttons for skins, capes, resource packs and shaders open the Files picker. It shows every
+file, because iOS doesn't know most of these formats, and Cinnabar refuses the wrong kind. Importing
+a world ends in an error for now, because iOS has no local worlds.
+
+The experimental Java shader-pack renderer takes a pack's zip through **Settings > Shaders**. Packs
+render at the screen's native 3× resolution, so a heavy pack is GPU-bound on a phone. Its lower
+quality profiles cost less.
 
 ## Controls
 
@@ -108,6 +115,6 @@ code with the keyboard, then tap **Preview** and **Apply**.
 ## Not supported
 
 - Local worlds, mods and anything that needs JIT or a second process.
-- In-game file pickers, including resource pack imports in Global Resources.
+- Saving files through the picker, such as exports.
 - The crash monitor and native crash dumps; Rust panics still write crash folders.
 - Clipboard access in text fields.
