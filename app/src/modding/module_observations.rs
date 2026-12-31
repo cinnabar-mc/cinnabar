@@ -24,6 +24,7 @@ pub(super) struct ModuleObserver {
     attack_revision: u64,
     sequence: u64,
     history: VecDeque<RecordedCombatObservation>,
+    published_combat: Option<Arc<[RecordedCombatObservation]>>,
     ping: PingPoll,
 }
 
@@ -284,7 +285,7 @@ fn capture_actors(
     partial: f32,
     target: impl FnOnce() -> Option<Option<u64>>,
 ) -> Arc<[ObservedActor]> {
-    if !actor_reads {
+    if !actor_reads || authority.remote_actors().next().is_none() {
         return Arc::default();
     }
     observed_actors(authority, world, partial, target()).into()
@@ -413,6 +414,7 @@ impl ModuleObserver {
         }
         self.history
             .push_back(RecordedCombatObservation { event, life });
+        self.published_combat = None;
     }
     /// Copies the authority's recorded lives without reading the actor's later state.
     fn collect_combat(
@@ -420,11 +422,10 @@ impl ModuleObserver {
         authority: &client_world::WorldAuthority,
         world: &WorldObservation,
     ) {
+        let previous = self.server_revision;
         for event in authority
             .combat_evidence()
-            .filter(|event| event.revision > self.server_revision)
-            .copied()
-            .collect::<Vec<_>>()
+            .filter(|event| event.revision > previous)
         {
             self.server_revision = event.revision;
             if event.dimension == world.dimension {
@@ -450,11 +451,19 @@ impl ModuleObserver {
         }
     }
 
+    /// Shares one bounded copy per changed batch, including bursts of received events.
+    fn combat_snapshot(&mut self) -> Arc<[RecordedCombatObservation]> {
+        self.published_combat
+            .get_or_insert_with(|| self.history.iter().copied().collect())
+            .clone()
+    }
+
     /// Fences retained evidence to one session and dimension while keeping cursors unique.
     fn bind_scope(&mut self, scope: (u64, i32), server_revision: u64, attack_revision: u64) {
         if self.scope != Some(scope) {
             self.scope = Some(scope);
             self.history.clear();
+            self.published_combat = None;
             self.server_revision = server_revision;
             self.attack_revision = attack_revision;
         }
@@ -512,6 +521,7 @@ impl ModuleObserver {
         let Some(world) = world else {
             self.scope = None;
             self.history.clear();
+            self.published_combat = None;
             self.ping.sample(0, 0, None, Instant::now());
             return (actors, BlockPick::Fresh);
         };
@@ -524,12 +534,13 @@ impl ModuleObserver {
             return (actors, BlockPick::Fresh);
         };
         let scope = (world.session, world.dimension);
+        let latest = authority
+            .combat_evidence()
+            .last()
+            .map_or(0, |event| event.revision);
         self.bind_scope(
             scope,
-            authority
-                .combat_evidence()
-                .last()
-                .map_or(0, |event| event.revision),
+            latest,
             gameplay
                 .melee
                 .as_ref()
@@ -606,7 +617,9 @@ impl ModuleObserver {
                 attack.life,
             );
         }
-        self.collect_combat(authority, world);
+        if latest > self.server_revision {
+            self.collect_combat(authority, world);
+        }
         let ping_ms = self.ping.sample(
             world.session,
             authority.local_player_runtime_id(),
@@ -620,7 +633,7 @@ impl ModuleObserver {
             vitals,
             ping_ms,
             actors: nearby,
-            combat: self.history.iter().cloned().collect(),
+            combat: self.combat_snapshot(),
             ..actors
         };
         (modules, block_pick)

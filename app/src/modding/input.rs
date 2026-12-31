@@ -750,12 +750,9 @@ pub(super) fn prepare_mod_input(
         focus.authorize_screen_return();
     }
     extension.hosts.host_mut(owner).set_panel_open(open);
-    let restore = physical.finish_panel(
-        open,
-        focused,
-        absorbed,
-        crate::camera::mouse_input_active(&window, &cursor, focus.as_deref(), driven.is_some()),
-    );
+    let captured =
+        crate::camera::mouse_input_active(&window, &cursor, focus.as_deref(), driven.is_some());
+    let restore = physical.finish_panel(open, focused, absorbed, captured);
     // The editor state in which this frame's keys were routed, before Escape or a commit
     // could end the edit.
     extension.native_editing = (editing && focused && !absorbed).then_some(owner);
@@ -783,9 +780,9 @@ pub(super) fn prepare_mod_input(
         },
         keys_admitted: Vec::new(),
         events,
-        pointer: window
-            .cursor_position()
-            .filter(|_| open && focused && !absorbed)
+        pointer: (open && focused && !absorbed)
+            .then(|| window.cursor_position())
+            .flatten()
             .and_then(|position| {
                 presentation.hud_gui_point(
                     position.to_array(),
@@ -799,12 +796,7 @@ pub(super) fn prepare_mod_input(
             .filter(|_| open && focused && !absorbed)
             .map_or(0.0, wheel_notches),
     };
-    let gameplay_scroll = focused
-        && !absorbed
-        && !open
-        && !was_open
-        && !editing
-        && crate::camera::mouse_input_active(&window, &cursor, focus.as_deref(), driven.is_some());
+    let gameplay_scroll = focused && !absorbed && !open && !was_open && !editing && captured;
     if gameplay_scroll && wheel_received {
         let runtime = &mut *extension;
         if runtime

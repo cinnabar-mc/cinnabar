@@ -29,6 +29,7 @@ pub(super) struct ModObservation<'w, 's> {
     bindings: Local<'s, bindings::Bindings>,
     input_settings: Option<Res<'w, client_state::RuntimeSettings>>,
     local_worlds: Option<Res<'w, client_shell::local_worlds::LocalWorlds>>,
+    profiler: Option<Res<'w, render_scene::RuntimeStageProfiler>>,
     #[cfg(all(feature = "developer-control", not(target_arch = "wasm32")))]
     pointer_isolation: Option<ResMut<'w, crate::developer_control::cursor_isolation::Isolation>>,
 }
@@ -79,9 +80,13 @@ pub(super) fn drive_mod(
         mut bindings,
         input_settings,
         local_worlds,
+        profiler,
         #[cfg(all(feature = "developer-control", not(target_arch = "wasm32")))]
         mut pointer_isolation,
     } = observation;
+    let _mod_timer = profiler
+        .as_deref()
+        .map(|profiler| profiler.time(render_scene::RuntimeStage::ModFrame));
     let now = time.elapsed_secs_f64();
     let (network, mut camera, cues, mut item_use) = outputs;
     if let Some(interaction) = interaction.as_deref_mut() {
@@ -344,7 +349,7 @@ pub(super) fn drive_mod(
         captured && !absorbed,
     );
     let chat_events = std::mem::take(&mut extension.chat_events);
-    let player_state = gameplay.player_state(readers.player, &player_runtime, &ui);
+    let player_state = snapshots.player_state(readers.player, &gameplay, &player_runtime, &ui);
     extension.hosts.set_food_catalog(ui.food_catalog());
     let (mut modules, block_pick) = module_observer.capture(
         &gameplay,
@@ -356,7 +361,7 @@ pub(super) fn drive_mod(
         actors,
     );
     modules.display = display;
-    let (chat, sidebar) = snapshots.hud(
+    let hud_presentation = snapshots.hud_presentation(
         &ui,
         &mut presentation,
         readers.player && world_observation.is_some(),
@@ -400,7 +405,7 @@ pub(super) fn drive_mod(
         .filter(|&owner| extension.hosts.host(owner).is_recovering());
     let mut callback_failures = Vec::new();
     if let Some(input_settings) = input_settings.as_ref() {
-        let bindings = bindings.sample(input_settings.controls_update().1);
+        let bindings = bindings.sample_runtime(input_settings);
         for index in 0..extension.hosts.host_count() {
             if let Err(error) = extension
                 .hosts
@@ -416,26 +421,26 @@ pub(super) fn drive_mod(
         local_worlds.as_deref(),
         gameplay.session.as_deref(),
     );
+    let block_scope = world_observation
+        .as_ref()
+        .map(|world| (world.session, world.dimension));
+    let observations = hud_presentation
+        .and_then(|hud| mod_host::FrameObservations::new(world_observation, fps, hud, modules));
     multi::run_frame_callbacks(
         &mut extension.hosts,
         multi::FrameInput {
             pressed,
-            controls: &controls,
+            controls,
             native_editing,
             previous_cues: cues.as_ref().map_or(&[], |feed| feed.0.as_slice()),
-            player_state: player_state.as_ref(),
-            world_observation: world_observation.as_ref(),
-            fps,
-            modules: Some(&modules),
-            sidebar,
-            chat,
+            player_state,
+            observations,
             chat_events: &chat_events,
             gameplay_facts: gameplay.facts(
                 captured && !absorbed,
                 readers.terrain.then_some(block_pick),
                 presented_camera.as_deref(),
-                world_observation
-                    .as_ref()
+                block_scope
                     .and(damage_shake.as_deref())
                     .and_then(|shake| shake.0),
                 camera
@@ -480,9 +485,6 @@ pub(super) fn drive_mod(
     }
 
     // Attach newly committed subscriptions before releasing the stream to the next edit.
-    let block_scope = world_observation
-        .as_ref()
-        .map(|world| (world.session, world.dimension));
     if let Some(stream) = gameplay.world.as_ref().and_then(|world| world.stream()) {
         if terrain.watching_blocks {
             stream.set_block_observers(|register| {
@@ -517,7 +519,7 @@ pub(super) fn drive_mod(
         action_filter.reset();
     }
     let gameplay_input = source_admitted && !absorbed;
-    let enabled = gameplay_input && world_observation.is_some();
+    let enabled = gameplay_input && block_scope.is_some();
     let attack_requested = extension
         .hosts
         .iter_mut()

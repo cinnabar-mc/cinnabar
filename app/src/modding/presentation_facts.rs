@@ -37,6 +37,23 @@ impl Readers {
 
 type Snapshot<K, V> = Option<(K, V)>;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct PlayerKey {
+    session: u64,
+    dimension: i32,
+    player_tick: Tick,
+    selected_slot: Option<u8>,
+    effects: Option<(Tick, Option<u64>)>,
+}
+
+struct PlayerSnapshot {
+    key: PlayerKey,
+    items: Weak<()>,
+    value: Arc<mod_host::PlayerStateSnapshot>,
+}
+
+type HudKey = (u64, Option<u64>, u64, Tick);
+
 /// One projection per source. A new session cannot inherit the previous session's rows.
 #[derive(Default)]
 pub(super) struct Snapshots {
@@ -46,6 +63,8 @@ pub(super) struct Snapshots {
     icons: Option<Weak<client_ui::ui_runtime::presentation::ServerUiPack>>,
     chat: Snapshot<(u64, Option<u64>), Vec<mod_host::ObservedChatMessage>>,
     sidebar: Snapshot<(u64, u64, Tick), Option<mod_host::SidebarSnapshot>>,
+    hud_presentation: Snapshot<HudKey, mod_host::ValidatedHudPresentation>,
+    player_state: Option<PlayerSnapshot>,
 }
 
 /// Remembers empty results as well as successful projections.
@@ -76,7 +95,10 @@ impl Snapshots {
         }
         let key = (ui.session_id(), ui.item_name_generation());
         cached(&mut self.effects, key, || {
-            ui.invisible_effects(presentation).collect()
+            let mut effects: Vec<_> = ui.invisible_effects(presentation).collect();
+            effects.sort_unstable();
+            effects.dedup();
+            effects
         })
     }
 
@@ -102,31 +124,94 @@ impl Snapshots {
         )
     }
 
-    /// The presentation change tick also covers scoreboard owner renames.
-    pub(super) fn hud(
+    /// Rechecks session ownership before reusing the last immutable projection.
+    pub(super) fn player_state(
+        &mut self,
+        enabled: bool,
+        gameplay: &super::gameplay::GameplayContext<'_>,
+        player: &Res<'_, client_state::PlayerRuntime>,
+        ui: &ResMut<'_, UiRuntimeResource>,
+    ) -> Option<Arc<mod_host::PlayerStateSnapshot>> {
+        let Some((session, authority)) = gameplay
+            .live_authority(ui)
+            .filter(|(session, _)| enabled && player.facts.session_id() == *session)
+        else {
+            self.player_state = None;
+            return None;
+        };
+        // Effect anchors advance in real time, even when the simulation pauses.
+        let now = gameplay.real_time.as_ref().map_or(0, |time| {
+            u64::try_from(time.elapsed().as_millis()).unwrap_or(u64::MAX)
+        });
+        let key = PlayerKey {
+            session,
+            dimension: authority.current_dimension(),
+            player_tick: player.last_changed(),
+            selected_slot: player.selected_hotbar_slot(),
+            effects: (!ui.gameplay_hud().effects().is_empty())
+                .then(|| (ui.last_changed(), ui.estimated_server_tick(now))),
+        };
+        let items = authority.item_presentation_generation();
+        if let Some(previous) = &self.player_state
+            && previous.key == key
+            && previous.items.as_ptr() == Arc::as_ptr(items)
+        {
+            return Some(previous.value.clone());
+        }
+        let value = Arc::new(client_extensions::modding::player_state::snapshot(
+            authority, session, player, ui, now,
+        )?);
+        self.player_state = Some(PlayerSnapshot {
+            key,
+            items: Arc::downgrade(items),
+            value: value.clone(),
+        });
+        Some(value)
+    }
+
+    /// Reuses validated rows while preserving the host's validation errors on a miss.
+    pub(super) fn hud_presentation(
         &mut self,
         ui: &UiRuntimeResource,
         presentation: &mut ResMut<UiPresentationResource>,
         enabled: bool,
+    ) -> anyhow::Result<mod_host::ValidatedHudPresentation> {
+        if !enabled {
+            self.chat = None;
+            self.sidebar = None;
+            self.hud_presentation = None;
+            return Ok(Default::default());
+        }
+        let latest = ui.chat().observed_rows().next_back().map(|(id, _)| id);
+        let key = (
+            ui.session_id(),
+            latest,
+            ui.scoreboards().revision(),
+            presentation.last_changed(),
+        );
+        if let Some((previous, hud)) = &self.hud_presentation
+            && *previous == key
+        {
+            return Ok(hud.clone());
+        }
+        let (chat, sidebar) = self.hud(ui, presentation, key);
+        let hud = mod_host::ValidatedHudPresentation::new(sidebar, chat)?;
+        self.hud_presentation = Some((key, hud.clone()));
+        Ok(hud)
+    }
+
+    /// The presentation change tick also covers scoreboard owner renames.
+    fn hud(
+        &mut self,
+        ui: &UiRuntimeResource,
+        presentation: &mut ResMut<UiPresentationResource>,
+        (session, latest, revision, tick): HudKey,
     ) -> (
         &[mod_host::ObservedChatMessage],
         Option<&mod_host::SidebarSnapshot>,
     ) {
-        if !enabled {
-            self.chat = None;
-            self.sidebar = None;
-            return (&[], None);
-        }
-        let key = (
-            ui.session_id(),
-            ui.scoreboards().revision(),
-            presentation.last_changed(),
-        );
-        // The row sequence includes local messages and becomes absent on clear.
-        let latest = ui.chat().observed_rows().next_back().map(|(id, _)| id);
-        let messages = cached(&mut self.chat, (ui.session_id(), latest), || {
-            chat_snapshot(ui)
-        });
+        let key = (session, revision, tick);
+        let messages = cached(&mut self.chat, (session, latest), || chat_snapshot(ui));
         let sidebar = cached(&mut self.sidebar, key, || {
             presentation
                 .bypass_change_detection()
@@ -208,27 +293,37 @@ mod tests {
                     let mut snapshots = Snapshots::default();
                     ui.push_local_chat_line("one".into(), 1);
                     snapshots.invisible(&ui, &presentation);
-                    let (chat, _) = snapshots.hud(&ui, &mut presentation, true);
-                    assert_eq!(chat[0].text, "one");
+                    snapshots
+                        .hud_presentation(&ui, &mut presentation, true)
+                        .unwrap();
+                    assert_eq!(snapshots.chat.as_ref().unwrap().1[0].text, "one");
                     let (_, allocations) = test_alloc::count(|| {
                         snapshots.invisible(&ui, &presentation);
-                        let (chat, sidebar) = snapshots.hud(&ui, &mut presentation, true);
-                        assert_eq!(chat.len(), 1);
-                        assert!(sidebar.is_none());
+                        snapshots
+                            .hud_presentation(&ui, &mut presentation, true)
+                            .unwrap();
                     });
                     assert_eq!(allocations, 0);
 
                     ui.push_local_chat_line("two".into(), 2);
-                    assert_eq!(snapshots.hud(&ui, &mut presentation, true).0[1].text, "two");
+                    snapshots
+                        .hud_presentation(&ui, &mut presentation, true)
+                        .unwrap();
+                    assert_eq!(snapshots.chat.as_ref().unwrap().1[1].text, "two");
                     ui.clear_chat_messages();
-                    assert!(snapshots.hud(&ui, &mut presentation, true).0.is_empty());
+                    snapshots
+                        .hud_presentation(&ui, &mut presentation, true)
+                        .unwrap();
+                    assert!(snapshots.chat.as_ref().unwrap().1.is_empty());
                     ui.push_local_chat_line("three".into(), 3);
-                    assert!(snapshots.hud(&ui, &mut presentation, false).0.is_empty());
+                    snapshots
+                        .hud_presentation(&ui, &mut presentation, false)
+                        .unwrap();
                     assert!(snapshots.chat.is_none() && snapshots.sidebar.is_none());
-                    assert_eq!(
-                        snapshots.hud(&ui, &mut presentation, true).0[0].text,
-                        "three"
-                    );
+                    snapshots
+                        .hud_presentation(&ui, &mut presentation, true)
+                        .unwrap();
+                    assert_eq!(snapshots.chat.as_ref().unwrap().1[0].text, "three");
                 },
             )
             .unwrap();
