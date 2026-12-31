@@ -31,6 +31,52 @@ reasons!(RawHalMiss {
     PendingCommandsOrStaging => "pending_commands_or_staging",
     SurfaceUnavailable => "surface_unavailable",
     NotDirectOutput => "not_direct_output",
+    DirectAdapter => "direct_adapter",
+    DirectCameraCount => "direct_camera_count",
+    DirectDepthCopy => "direct_depth_copy",
+    DirectDepthHistory => "direct_depth_history",
+    DirectDepthMissing => "direct_depth_missing",
+    DirectEncodedView => "direct_encoded_view",
+    DirectExtent => "direct_extent",
+    DirectFormatOrUsage => "direct_format_or_usage",
+    DirectHand => "direct_hand",
+    DirectModColor => "direct_mod_color",
+    DirectNoClear => "direct_no_clear",
+    DirectOpaquePass => "direct_opaque_pass",
+    DirectOverlay => "direct_overlay",
+    DirectPanorama => "direct_panorama",
+    DirectResolveFormat => "direct_resolve_format",
+    DirectResolveLut => "direct_resolve_lut",
+    DirectSamples => "direct_samples",
+    DirectScale => "direct_scale",
+    DirectSchedule => "direct_schedule",
+    DirectScreenshot => "direct_screenshot",
+    DirectSdr => "direct_sdr",
+    DirectSplitPass => "direct_split_pass",
+    DirectSurfaceFormat => "direct_surface_format",
+    DirectTarget => "direct_target",
+    DirectTexture => "direct_texture",
+    DirectTextureShape => "direct_texture_shape",
+    DirectTransparentPass => "direct_transparent_pass",
+    DirectUpscale => "direct_upscale",
+    DirectUpscalingPipeline => "direct_upscaling_pipeline",
+    DirectViewMissing => "direct_view_missing",
+    DirectViewport => "direct_viewport",
+    DirectWindow => "direct_window",
+    UiCacheMissing => "ui_cache_missing",
+    UiCompositeMissing => "ui_composite_missing",
+    UiExtent => "ui_extent",
+    UiFormat => "ui_format",
+    UiLayerUnavailable => "ui_layer_unavailable",
+    UiNativeTarget => "ui_native_target",
+    UiNotDirect => "ui_not_direct",
+    UiPipelineFailed => "ui_pipeline_failed",
+    UiPipelinePending => "ui_pipeline_pending",
+    UiRetainedMismatch => "ui_retained_mismatch",
+    UiRetainedMissing => "ui_retained_missing",
+    UiScreenOrder => "ui_screen_order",
+    UiSpanExtent => "ui_span_extent",
+    UiTextureUsage => "ui_texture_usage",
     DepthStoreRetained => "depth_store_retained",
     SkyUncaptured => "sky_uncaptured",
     UnsupportedTarget => "unsupported_target",
@@ -54,7 +100,7 @@ pub struct ReplayCounts {
 const FAST: usize = FastReplayMiss::LABELS.len() + 1;
 const RAW: usize = RawHalMiss::LABELS.len() + 1;
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(crate) struct Counters {
     fast: [AtomicU64; FAST],
     raw: [AtomicU64; RAW],
@@ -64,6 +110,15 @@ pub(crate) struct Counters {
 pub(super) struct Snapshot {
     fast: [u64; FAST],
     raw: [u64; RAW],
+}
+
+impl Default for Counters {
+    fn default() -> Self {
+        Self {
+            fast: [const { AtomicU64::new(0) }; FAST],
+            raw: [const { AtomicU64::new(0) }; RAW],
+        }
+    }
 }
 
 impl Counters {
@@ -133,6 +188,8 @@ fn raw_report_separates_output_depth_and_sky_fallbacks() {
     let baseline = counters.snapshot();
     for reason in [
         RawHalMiss::NotDirectOutput,
+        RawHalMiss::DirectHand,
+        RawHalMiss::UiScreenOrder,
         RawHalMiss::DepthStoreRetained,
         RawHalMiss::SkyUncaptured,
     ] {
@@ -143,6 +200,8 @@ fn raw_report_separates_output_depth_and_sky_fallbacks() {
         raw.misses,
         [
             ("not_direct_output", 1),
+            ("direct_hand", 1),
+            ("ui_screen_order", 1),
             ("depth_store_retained", 1),
             ("sky_uncaptured", 1),
         ]

@@ -598,6 +598,10 @@ impl WorldAuthority {
     pub fn actor_visibility_reads_frame(&self, runtime_id: u64) -> bool {
         self.actors.visibility_reads_frame(runtime_id)
     }
+    /// Whether a display frame can publish completed remote poses.
+    pub fn has_ready_actor_visuals(&self) -> bool {
+        self.actors.has_ready_actor_visuals()
+    }
     /// Borrows one actor rig for presentation.
     pub fn actor_rig(&self, runtime_id: u64) -> Option<ActorRigSnapshot<'_>> {
         self.actors.actor_rig(runtime_id)

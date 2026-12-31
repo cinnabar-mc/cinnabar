@@ -245,8 +245,8 @@ fn metal_mailbox_requires_a_live_pool_and_matching_bgra_views() {
     let mut world = World::new();
     let view = world.spawn(camera(false)).id();
     world.insert_resource(UiPresentInstalled);
-    assert!(direct_view(&world, view, 1, format));
-    assert!(!direct_view(&world, view, 2, format));
+    assert!(direct_view(&world, view, 1, format).is_ok());
+    assert!(direct_view(&world, view, 2, format).is_err());
     let (device, _) = wgpu::Device::noop(&default());
     for color in [SCENE_COLOR_FORMAT, format] {
         let table = device.create_texture(&TextureDescriptor {
@@ -263,7 +263,10 @@ fn metal_mailbox_requires_a_live_pool_and_matching_bgra_views() {
         world.insert_resource(resolve_lut::ResolveLut(vec![
             table.create_view(&default()).into(),
         ]));
-        assert_eq!(direct_view(&world, view, 2, format), color == format);
+        assert_eq!(
+            direct_view(&world, view, 2, format).is_ok(),
+            color == format
+        );
     }
 }
 
@@ -271,10 +274,10 @@ fn metal_mailbox_requires_a_live_pool_and_matching_bgra_views() {
 fn plain_sdr_requires_one_sample_or_supported_linear_two_sample_resolve() {
     let mut world = World::new();
     let view = world.spawn(camera(false)).id();
-    assert!(!direct_view(&world, view, 1, SCENE_COLOR_FORMAT));
+    assert!(direct_view(&world, view, 1, SCENE_COLOR_FORMAT).is_err());
     world.insert_resource(UiPresentInstalled);
-    assert!(direct_view(&world, view, 1, SCENE_COLOR_FORMAT));
-    assert!(!direct_view(&world, view, 2, SCENE_COLOR_FORMAT));
+    assert!(direct_view(&world, view, 1, SCENE_COLOR_FORMAT).is_ok());
+    assert!(direct_view(&world, view, 2, SCENE_COLOR_FORMAT).is_err());
     let (device, _) = wgpu::Device::noop(&default());
     let table = device.create_texture(&TextureDescriptor {
         label: None,
@@ -290,8 +293,8 @@ fn plain_sdr_requires_one_sample_or_supported_linear_two_sample_resolve() {
     world.insert_resource(resolve_lut::ResolveLut(vec![
         table.create_view(&default()).into(),
     ]));
-    assert!(direct_view(&world, view, 2, SCENE_COLOR_FORMAT));
-    assert!(!direct_view(&world, view, 4, SCENE_COLOR_FORMAT));
+    assert!(direct_view(&world, view, 2, SCENE_COLOR_FORMAT).is_ok());
+    assert!(direct_view(&world, view, 4, SCENE_COLOR_FORMAT).is_err());
     for entity in [
         world.spawn(camera(true)).id(),
         world
@@ -322,7 +325,7 @@ fn plain_sdr_requires_one_sample_or_supported_linear_two_sample_resolve() {
             .id(),
     ] {
         for samples in [1, 2] {
-            assert!(!direct_view(&world, entity, samples, SCENE_COLOR_FORMAT));
+            assert!(direct_view(&world, entity, samples, SCENE_COLOR_FORMAT).is_err());
         }
     }
 }
@@ -335,7 +338,7 @@ fn only_the_matching_single_sample_sdr_upscale_can_write_the_window() {
     let scale = RenderScaleOutput(UVec2::from_array(output));
     let view = world.spawn((camera(false), scale)).id();
     assert!(direct_upscale(&world, view, 1, output));
-    assert!(!direct_view(&world, view, 1, SCENE_BGRA_FORMAT));
+    assert!(direct_view(&world, view, 1, SCENE_BGRA_FORMAT).is_err());
     assert!(!direct_upscale(&world, view, 1, [1365, 768]));
     for samples in [2, 4, 8] {
         assert!(!direct_upscale(&world, view, samples, output));
@@ -370,10 +373,13 @@ fn overlays_and_scene_reading_passes_keep_the_offscreen_scene() {
             alpha: 1.,
         });
         world.insert_resource(overlay);
-        assert!(!direct_view(&world, view, 1, SCENE_COLOR_FORMAT));
+        assert_eq!(
+            direct_view(&world, view, 1, SCENE_COLOR_FORMAT),
+            Err(Skip::DirectOverlay)
+        );
     }
     world.remove_resource::<ScreenOverlayScene>();
-    assert!(direct_view(&world, view, 1, SCENE_COLOR_FORMAT));
+    assert!(direct_view(&world, view, 1, SCENE_COLOR_FORMAT).is_ok());
     let mut mods = ModRenderScene::default();
     mods.passes = [::mod_render::Pass {
         name: String::new(),
@@ -388,10 +394,13 @@ fn overlays_and_scene_reading_passes_keep_the_offscreen_scene() {
     }]
     .into();
     world.insert_resource(mods);
-    assert!(!direct_view(&world, view, 1, SCENE_COLOR_FORMAT));
+    assert_eq!(
+        direct_view(&world, view, 1, SCENE_COLOR_FORMAT),
+        Err(Skip::DirectModColor)
+    );
     let mut mods = world.resource_mut::<ModRenderScene>();
     std::sync::Arc::make_mut(&mut mods.passes)[0].enabled = false;
-    assert!(direct_view(&world, view, 1, SCENE_COLOR_FORMAT));
+    assert!(direct_view(&world, view, 1, SCENE_COLOR_FORMAT).is_ok());
 }
 
 /// With the acquired sRGB/raw pair both world paths target one image and need no end blit.
@@ -444,18 +453,18 @@ fn direct_single_sample_skips_finish_until_the_output_is_released() {
     world.run_system_once(release).unwrap();
     assert!(world.run_system_once(nodes::needs_finish).unwrap());
     world.entity_mut(entity).insert(ShaderPackRendering);
-    assert!(route(&world).is_none());
+    assert!(route(&world).is_err());
     world
         .entity_mut(entity)
         .remove::<ShaderPackRendering>()
         .insert(RenderScaleOutput(UVec2::splat(4)));
-    assert!(route(&world).is_none());
+    assert!(route(&world).is_err());
     world
         .entity_mut(entity)
         .remove::<RenderScaleOutput>()
         .insert(Msaa::Sample4);
     schedule.run(&mut world);
-    assert!(route(&world).is_none());
+    assert!(route(&world).is_err());
 }
 
 #[test]
@@ -530,6 +539,10 @@ fn depth_policy_is_rebuilt_for_each_view_and_released_after_encoding() {
     let other = world.spawn(camera(false)).id();
     world.run_system_once(plan).unwrap();
     assert_eq!(store(&world), StoreOp::Store);
+    assert!(matches!(
+        world.get::<SceneTarget>(entity).unwrap().planned_output(),
+        Err(Skip::DirectCameraCount)
+    ));
     world.despawn(other);
     world.get_mut::<Camera3d>(entity).unwrap().depth_load_op = Camera3dDepthLoadOp::Load;
     world.run_system_once(plan).unwrap();

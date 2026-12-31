@@ -68,11 +68,11 @@ fn eligible<T>(
     backend: wgpu::Backend,
     samples: u32,
     shaderpack: bool,
-    direct: Option<T>,
+    direct: std::result::Result<T, render_scene::RawHalMiss>,
     uncaptured: bool,
 ) -> std::result::Result<T, render_scene::RawHalMiss> {
     use render_scene::RawHalMiss as Miss;
-    let output = direct.ok_or(Miss::NotDirectOutput)?;
+    let output = direct?;
     if !matches!(backend, wgpu::Backend::Vulkan | wgpu::Backend::Dx12) || samples != 1 || shaderpack
     {
         return Err(Miss::UnsupportedTarget);

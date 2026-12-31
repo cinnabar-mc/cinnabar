@@ -261,13 +261,23 @@ impl UiTiles {
 
     /// Converts occupied tiles into nonoverlapping half-open spans on coverage changes only.
     pub(super) fn sparse_spans(&self, extent: [u32; 2]) -> Option<Vec<[u8; 4]>> {
+        self.tile_spans(extent, false)
+    }
+
+    /// A dense HUD can blend the complete transparent-cleared raster directly.
+    pub(super) fn direct_spans(&self, extent: [u32; 2]) -> Option<Vec<[u8; 4]>> {
+        self.tile_spans(extent, true)
+    }
+
+    /// Above the sparse threshold only the direct draw needs full-width spans.
+    fn tile_spans(&self, extent: [u32; 2], dense: bool) -> Option<Vec<[u8; 4]>> {
         let [cols, rows] = extent.map(|n| n.div_ceil(Self::SIDE));
         if cols == 0 || rows == 0 || cols > Self::SIDE || rows > Self::SIDE {
             return None;
         }
         let occupied = self.0.iter().map(|row| row.count_ones()).sum::<u32>();
         if occupied * 100 > cols * rows * 35 {
-            return None;
+            return dense.then(|| (0..rows).map(|y| [0, cols as u8, y as u8, 0]).collect());
         }
         let mut spans = Vec::with_capacity(occupied as usize);
         for (y, row) in self.0[..rows as usize].iter().enumerate() {

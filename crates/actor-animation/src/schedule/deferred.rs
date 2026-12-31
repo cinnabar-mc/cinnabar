@@ -234,10 +234,16 @@ impl Pending {
 }
 
 impl ActorAnimationStore {
+    /// Whether a display frame can publish the remote batch without waiting.
+    #[must_use]
+    pub fn has_ready_visuals(&self) -> bool {
+        self.pending_visuals.ready()
+    }
+
     /// A display frame only takes completed work. A new tick needs the previous clocks,
     /// so it computes late results itself instead of waiting for a queued callback.
     pub(super) fn publish_visuals(&mut self, due: bool) {
-        if !due && !self.pending_visuals.ready() {
+        if !due && !self.has_ready_visuals() {
             return;
         }
         let Some(batch) = self.pending_visuals.0.take() else {

@@ -266,7 +266,7 @@ fn try_frame(world: &mut World, queries: &mut Queries, replay: &mut Replay) -> O
         world
             .get::<render_scene::shaderpack::ShaderPackRendering>(entity)
             .is_some(),
-        scene.direct_output(),
+        scene.planned_output(),
         sky_pass::host(world, entity) != sky_pass::SkyHost::Opaque
             || sky_pass::precedes_geometry(world),
     ) {

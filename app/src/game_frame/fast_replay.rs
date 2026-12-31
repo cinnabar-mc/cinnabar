@@ -44,6 +44,7 @@ mod tests;
 #[derive(Resource, Default)]
 struct Replay {
     full: Option<Time<Real>>,
+    last_look_motion: Option<Instant>,
     source: Option<Source>,
     input: input::Pending,
 }
@@ -151,15 +152,24 @@ fn desktop_camera(
 /// Cache entity identities only after the full schedule has published a gameplay frame.
 fn remember_full_frame(world: &mut World) {
     // Bevy leaves this frame's sum in place until the next PreUpdate.
+    let mut looked = false;
     if let Some(mut motion) = world.get_resource_mut::<bevy::input::mouse::AccumulatedMouseMotion>()
     {
+        looked = motion.delta != Vec2::ZERO;
         motion.delta = Vec2::ZERO;
     }
     let source = crate::ordered_interactions::run_cached(world, desktop_camera, ())
         .expect("desktop camera queries need no resources")
         .and_then(|(window, camera)| source(world, window, camera));
     let pending = input::Pending::baseline(world);
+    let last = world.resource::<Time<Real>>().last_update();
     let mut replay = world.resource_mut::<Replay>();
+    if source.is_none() || replay.source.map(|s| s.session) != source.map(|s| s.session) {
+        replay.last_look_motion = None;
+    }
+    if looked && source.is_some() {
+        replay.last_look_motion = last;
+    }
     replay.source = source;
     replay.input = pending;
 }
@@ -251,7 +261,17 @@ fn animating(world: &World, settings: &CameraSettingsAuthority, alpha: f32) -> b
     let java = settings.feel().java_animations;
     if let Some(stream) = world.resource::<ClientWorld>().stream() {
         let id = stream.local_player_runtime_id();
-        if stream.authority().actor(id).is_some_and(|actor| {
+        let local = stream.authority().actor(id);
+        // The full camera uses HUD health until the local actor is available.
+        if local.is_none()
+            && world
+                .get_resource::<UiRuntimeResource>()
+                .and_then(|ui| ui.0.hud().health())
+                .is_some_and(|health| health.current() == 0)
+        {
+            return true;
+        }
+        if local.is_some_and(|actor| {
             actor.status.hurt_time > 0
                 || actor.status.death_time > 0
                 || actor.status.dead
@@ -385,6 +405,40 @@ fn preview(physics: &LocalPhysicsController, dt: Duration) -> Option<(Vec3, DVec
     ))
 }
 
+/// Bound presentation work on very fast displays and use 60 Hz before monitor discovery.
+fn display_period(world: &World) -> Duration {
+    let millihertz = world
+        .get_resource::<crate::present_mode::DisplayRefresh>()
+        .and_then(|display| display.0.refresh)
+        .map_or(60_000, |rate| rate.millihertz().clamp(60_000, 240_000));
+    Duration::from_secs_f64(1000.0 / f64::from(millihertz))
+}
+
+/// Retained layers follow the display during motion, including the hand's settling time.
+fn needs_display_pace(
+    world: &World,
+    stream: &chunk_pipeline::WorldStream,
+    motion: Vec2,
+    now: Instant,
+    dt: Duration,
+    eye: DVec3,
+) -> bool {
+    let authority = stream.authority();
+    motion != Vec2::ZERO
+        || world.resource::<Replay>().last_look_motion.is_some_and(|last| {
+            now.saturating_duration_since(last) < Duration::from_millis(200)
+        })
+        || authority.actor_count()
+            > usize::from(authority.actor(stream.local_player_runtime_id()).is_some())
+        || world.get_resource::<WalkBobState>().is_some_and(|bob| bob.bob() > 1e-4)
+        // Compare exact eyes over the preview interval, scaling the per-tick threshold
+        // by the fraction travelled. This also catches stance and correction motion.
+        || world.resource::<LocalPhysicsController>().exact_render_eye_position().is_some_and(|from| {
+            let threshold = 1e-4 * dt.as_secs_f64() / simulation_clock::TICK_DURATION.as_secs_f64();
+            eye.distance_squared(DVec3::from_array(from)) > threshold * threshold
+        })
+}
+
 /// Offer only settled redraws to the render thread. Full updates retain their original clock.
 fn try_fast_replay_frame(world: &mut World) -> bool {
     if world
@@ -417,6 +471,7 @@ fn try_fast_replay_frame(world: &mut World) -> bool {
     drive(
         world,
         Instant::now(),
+        chunk_pipeline::WorldStream::has_ready_actor_visuals,
         |world, now| {
             world
                 .get_resource::<UiPresentationResource>()
@@ -438,6 +493,7 @@ fn miss(world: &World, reason: FastReplayMiss) -> bool {
 fn drive(
     world: &mut World,
     now: Instant,
+    visuals_ready: impl FnOnce(&chunk_pipeline::WorldStream) -> bool,
     hud_ready: impl FnOnce(&World, u64) -> bool,
     submit: impl FnOnce(&mut World, FastReplayPatch, &RuntimeStageProfiler) -> bool,
 ) -> bool {
@@ -490,13 +546,23 @@ fn drive(
     let Some(motion) = replay.input.sample(world, origin.window) else {
         return miss(world, FastReplayMiss::InputEvent);
     };
+    let stream = world.resource::<ClientWorld>().stream().unwrap();
+    if visuals_ready(stream)
+        || (dt >= display_period(world) && needs_display_pace(world, stream, motion, now, dt, eye))
+    {
+        return miss(world, FastReplayMiss::NotSettled);
+    }
     let profiler = world.resource::<RuntimeStageProfiler>().clone();
     if !input::apply(world, motion) {
         return miss(world, FastReplayMiss::InputApplyFailed);
     }
     profiler.begin_frame_at(started, true, false);
     profiler.trace_frame(true, false, elapsed.as_secs_f64());
-    world.resource_mut::<Replay>().full = Some(full);
+    let mut replay = world.resource_mut::<Replay>();
+    replay.full = Some(full);
+    if motion != Vec2::ZERO {
+        replay.last_look_motion = Some(now);
+    }
     world.resource_mut::<Time<Real>>().update_with_instant(now);
     let settings = world.resource::<CameraSettingsAuthority>();
     let rotation = world.resource::<LocalViewPose>().camera_rotation(settings);

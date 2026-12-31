@@ -33,8 +33,16 @@ fn seven_of_twenty_occupied_tiles_is_the_sparse_limit() {
     let mut tiles = UiTiles::EMPTY;
     tiles.mark(UiScissor::new(0, 0, 7 * 64, 64));
     assert_eq!(tiles.sparse_spans([640, 128]), Some(vec![[0, 7, 0, 0]]));
+    assert_eq!(
+        tiles.direct_spans([640, 128]),
+        tiles.sparse_spans([640, 128])
+    );
     tiles.mark(UiScissor::new(0, 64, 1, 1));
     assert_eq!(tiles.sparse_spans([640, 128]), None);
+    assert_eq!(
+        tiles.direct_spans([640, 128]).unwrap(),
+        [[0, 10, 0, 0], [0, 10, 1, 0]]
+    );
 }
 
 #[test]
@@ -54,8 +62,81 @@ fn zero_occupancy_skips_the_draw_only_for_supported_extents() {
     assert_eq!(UiTiles::EMPTY.sparse_spans([4096; 2]), Some(vec![]));
     for size in [[0, 1], [1, 0], [4097, 1], [1, 4097]] {
         assert_eq!(UiTiles::EMPTY.sparse_spans(size), None);
+        assert_eq!(UiTiles::FULL.direct_spans(size), None);
     }
     assert_eq!(UiTiles::FULL.sparse_spans([4096; 2]), None);
+}
+
+/// A leading crosshair and full-screen vignette share the acquired image after compilation.
+#[test]
+fn dense_hud_queues_once_then_draws_one_span_per_row() {
+    use crate::upload_staging::FrameUploads;
+    use bevy::ecs::system::SystemState;
+
+    let mut world = super::super::super::ordered_command_tests::binding_world();
+    world.init_resource::<UiLayerStore>();
+    world.init_resource::<UiCompositePipeline>();
+    world.resource_mut::<PipelineCache>().set_shader(
+        UI_COMPOSITE_SHADER_HANDLE.id(),
+        crate::shader_safety::from_wgsl(
+            include_str!("../../ui_composite.wgsl"),
+            "ui_composite.wgsl",
+        ),
+    );
+    let size = Extent3d {
+        width: 1920,
+        height: 1080,
+        depth_or_array_layers: 1,
+    };
+    let spans = UiTiles::FULL
+        .direct_spans([size.width, size.height])
+        .unwrap();
+    assert_eq!(spans, (0..17).map(|y| [0, 30, y, 0]).collect::<Vec<_>>());
+    let device = world.resource::<RenderDevice>().clone();
+    let mut retained = retained_layer(&device, size).unwrap();
+    let mut uploads = SystemState::<FrameUploads>::new(&mut world);
+    retained.upload_tiles(&UiTiles::FULL, &uploads.get(&world).unwrap(), None);
+    let entity = world.spawn(frame_layer(&retained, true)).id();
+    world
+        .resource_mut::<UiLayerStore>()
+        .views
+        .insert(entity, vec![retained]);
+    let format = render_scene::SCENE_COLOR_FORMAT;
+    let texture = device.create_texture(&TextureDescriptor {
+        label: None,
+        size,
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: TextureDimension::D2,
+        format,
+        usage: TextureUsages::RENDER_ATTACHMENT,
+        texture_binding_view_dimension: None,
+        view_formats: &[format.remove_srgb_suffix()],
+    });
+    let view = texture.create_view(&default());
+    let batch = |blend| UiRenderBatch::new(0, UiScissor::new(0, 0, 1920, 1080), 0, 6, blend);
+    let reversed = BatchUse::new(&[batch(UI_BLEND_ALPHA), batch(UI_BLEND_INVERT)]);
+    assert!(matches!(
+        DirectOutput::try_prepare(&world, entity, &view, reversed),
+        Err(Skip::UiScreenOrder)
+    ));
+    let ui = BatchUse::new(&[batch(UI_BLEND_INVERT), batch(UI_BLEND_ALPHA)]);
+    assert!(matches!(
+        DirectOutput::try_prepare(&world, entity, &view, ui),
+        Err(Skip::UiPipelinePending)
+    ));
+    test_time::eventually("dense HUD pipeline", || {
+        world.resource_mut::<PipelineCache>().process_queue();
+        match DirectOutput::try_prepare(&world, entity, &view, ui) {
+            Err(Skip::UiPipelinePending) => false,
+            Err(reason) => panic!("dense HUD rejected: {reason:?}"),
+            Ok(direct) => {
+                assert_eq!(direct.encoded.texture(), view.texture());
+                assert_eq!(direct.hud.unwrap().instances, spans.len() as u32);
+                true
+            }
+        }
+    });
 }
 
 #[test]
@@ -115,11 +196,13 @@ fn occupied_tiles_blend_encoded_premultiplied_bytes_at_partial_edges() {
         .into_iter()
         .filter(TextureFormat::has_srgb_suffix)
     {
-        check_occupied_tiles(&gpu, format.remove_srgb_suffix());
+        for dense in [false, true] {
+            check_occupied_tiles(&gpu, format.remove_srgb_suffix(), dense);
+        }
     }
 }
 
-fn check_occupied_tiles(gpu: &crate::gpu_snapshot::Gpu, format: TextureFormat) {
+fn check_occupied_tiles(gpu: &crate::gpu_snapshot::Gpu, format: TextureFormat, dense: bool) {
     use wgpu::util::DeviceExt;
     let size = Extent3d {
         width: 193,
@@ -164,7 +247,10 @@ fn check_occupied_tiles(gpu: &crate::gpu_snapshot::Gpu, format: TextureFormat) {
     let mut tiles = UiTiles::EMPTY;
     tiles.mark(UiScissor::new(0, 0, 1, 1));
     tiles.mark(UiScissor::new(192, 64, 1, 1));
-    let spans = tiles.sparse_spans([size.width, size.height]).unwrap();
+    if dense {
+        tiles = UiTiles::FULL;
+    }
+    let spans = tiles.direct_spans([size.width, size.height]).unwrap();
     let instances = spans.len() as u32;
     let mut data = tiles.bytes().to_vec();
     data.extend_from_slice(bytemuck::cast_slice(&spans));
@@ -247,7 +333,7 @@ fn check_occupied_tiles(gpu: &crate::gpu_snapshot::Gpu, format: TextureFormat) {
     for (index, &pixel) in pixels.as_chunks::<4>().0.iter().enumerate() {
         let x = index as u32 % size.width;
         let y = index as u32 / size.width;
-        let covered = (x < 64 && y < 64) || (x == 192 && y == 64);
+        let covered = dense || (x < 64 && y < 64) || (x == 192 && y == 64);
         let expected = if covered {
             [50, 40, 120, 220]
         } else {

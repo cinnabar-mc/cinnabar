@@ -74,6 +74,7 @@ fn replay(world: &mut World, now: Instant, ready: bool) -> bool {
     drive(
         world,
         now,
+        chunk_pipeline::WorldStream::has_ready_actor_visuals,
         |_, _| ready,
         |world, patch, _| {
             world.insert_resource(patch);
@@ -126,7 +127,7 @@ fn held_movement_and_raw_mouse_match_full_look_and_keep_tick_debt() {
     .into_iter()
     .enumerate()
     {
-        let now = start + Duration::from_millis((index as u64 + 1) * 10);
+        let now = start + Duration::from_millis((index as u64 + 1) * 5);
         let world = fast.world_mut();
         let window = world.resource::<Replay>().source.unwrap().window;
         world.write_message(WindowEvent::CursorMoved(bevy::window::RawCursorMoved {
@@ -430,21 +431,21 @@ fn full_camera(
     );
 }
 
-/// Give the camera both a player subject and completed walking endpoints.
-fn walking_subject(world: &mut World) {
+/// Publish a player through the same ordered stream as a live spawn.
+fn spawn_player(world: &mut World, id: u64) {
     use protocol::{ActorEvent, ActorSpawnEvent, WorldEvent};
     world
         .resource_mut::<ClientWorld>()
         .stream_mut()
         .unwrap()
         .submit(
-            1,
+            id,
             WorldEvent::Actor(ActorEvent::Spawn(ActorSpawnEvent {
                 dimension: 0,
-                unique_id: 1,
-                runtime_id: 1,
+                unique_id: id as i64,
+                runtime_id: id,
                 kind: protocol::ActorKind::Player {
-                    uuid: [1; 16],
+                    uuid: [id as u8; 16],
                     username: "fixture".into(),
                 },
                 position: [8.5; 3],
@@ -461,6 +462,11 @@ fn walking_subject(world: &mut World) {
             })),
         )
         .unwrap();
+}
+
+/// Give the camera both a player subject and completed walking endpoints.
+fn walking_subject(world: &mut World) {
+    spawn_player(world, 1);
     let mut legacy = LegacyCameraMotion::default();
     legacy.state.endpoints = render_model::legacy_combat::LegacyCameraEndpoints {
         walked: [0.3, 0.6],
@@ -486,6 +492,139 @@ fn walking_subject(world: &mut World) {
     world.init_resource::<FirstPersonHandMotion>();
     world.init_resource::<PresentedDamageShake>();
     remember_full_frame(world);
+}
+
+/// Exercise both sides of the first 75 Hz deadline relative to the full frame.
+fn check_display_wake(world: &mut World, start: Instant) {
+    world.insert_resource(crate::present_mode::DisplayRefresh(
+        render_model::DisplayTiming {
+            refresh: render_model::FrameRate::from_hz(75),
+            ..default()
+        },
+    ));
+    let deadline = start + Duration::from_secs_f64(1.0 / 75.0);
+    assert!(replay(world, deadline - Duration::from_nanos(1), true));
+    assert!(!replay(world, deadline, true));
+}
+
+#[test]
+fn completed_remote_batch_wakes_before_display_deadline() {
+    let start = Instant::now();
+    let mut app = fixture(start);
+    let world = app.world_mut();
+    let dt = Duration::from_micros(500);
+    let stream = world.resource::<ClientWorld>().stream().unwrap();
+    assert!(!stream.has_ready_actor_visuals());
+    assert!(replay(world, start + dt, true));
+    // The app's test-support build disables background dispatch. Supply its completed
+    // signal directly to the same gate without racing a worker.
+    assert!(!drive(
+        world,
+        start + dt + Duration::from_micros(1),
+        |_| true,
+        |_, _| true,
+        |_, _, _| panic!("submitted a frame with stale bones"),
+    ));
+}
+
+#[test]
+fn strafe_jump_and_decaying_bob_refresh_at_display_rate() {
+    for input in [
+        sim::MovementInput {
+            strafe: 1.0,
+            ..default()
+        },
+        sim::MovementInput {
+            jumping: true,
+            jump_pressed: true,
+            ..default()
+        },
+    ] {
+        let start = Instant::now();
+        let mut app = fixture(start);
+        let world = app.world_mut();
+        let mut physics = LocalPhysicsController::default();
+        physics.reanchor_network_position(
+            [0.5, 1.0 + protocol::PLAYER_NETWORK_OFFSET, 0.5],
+            0,
+            true,
+        );
+        physics.advance(Duration::from_millis(100), input, &Floor);
+        world.insert_resource(physics);
+        check_display_wake(world, start);
+    }
+    let start = Instant::now();
+    let mut app = fixture(start);
+    let mut bob = WalkBobState::default();
+    bob.advance(Vec3::ZERO, true, true, 0.05);
+    bob.advance(Vec3::X, true, true, 0.05);
+    app.insert_resource(bob);
+    check_display_wake(app.world_mut(), start);
+}
+
+#[test]
+fn remote_player_refreshes_at_display_rate() {
+    let start = Instant::now();
+    let mut app = fixture(start);
+    let world = app.world_mut();
+    spawn_player(world, 1);
+    spawn_player(world, 2);
+    remember_full_frame(world);
+    check_display_wake(world, start);
+}
+
+#[test]
+fn look_arriving_at_deadline_stays_available_to_main() {
+    let start = Instant::now();
+    let mut app = fixture(start);
+    let world = app.world_mut();
+    let window = world.resource::<Replay>().source.unwrap().window;
+    let rotation = world.resource::<LocalViewPose>().rotation();
+    world.write_message(WindowEvent::MouseMotion(MouseMotion { delta: Vec2::X }));
+    let deadline = start + display_period(world);
+    assert!(!replay(world, deadline, true));
+    assert_eq!(world.resource::<LocalViewPose>().rotation(), rotation);
+    assert_eq!(
+        world.resource::<Replay>().input.sample(world, window),
+        Some(Vec2::X)
+    );
+}
+
+#[test]
+fn look_tail_survives_a_full_frame_then_expires() {
+    let start = Instant::now();
+    let mut app = fixture(start);
+    let world = app.world_mut();
+    world.write_message(WindowEvent::MouseMotion(MouseMotion { delta: Vec2::X }));
+    assert!(replay(world, start + Duration::from_millis(1), true));
+    check_display_wake(world, start);
+    for (millis, admitted) in [(20, false), (200, true)] {
+        restore_clock(world);
+        let full = start + Duration::from_millis(millis);
+        world.resource_mut::<Time<Real>>().update_with_instant(full);
+        remember_full_frame(world);
+        assert_eq!(
+            replay(world, full + Duration::from_millis(14), true),
+            admitted
+        );
+    }
+}
+
+#[test]
+fn stationary_sky_with_or_without_local_actor_replays_until_tick() {
+    for local in [false, true] {
+        let start = Instant::now();
+        let mut app = fixture(start);
+        let world = app.world_mut();
+        if local {
+            spawn_player(world, 1);
+            remember_full_frame(world);
+        }
+        assert_eq!(display_period(world), Duration::from_secs_f64(1.0 / 60.0));
+        let tick = start + simulation_clock::TICK_DURATION;
+        assert!(replay(world, tick - Duration::from_micros(1), true));
+        assert!(!replay(world, tick, true));
+    }
 }
 
 #[test]

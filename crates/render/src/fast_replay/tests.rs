@@ -15,27 +15,34 @@ fn unrecorded_passes_and_unsupported_targets_preserve_the_graph() {
     use render_scene::RawHalMiss::*;
     use wgpu::Backend::*;
     for backend in [Vulkan, Dx12] {
-        assert_eq!(eligible(backend, 1, false, Some(()), false), Ok(()));
+        assert_eq!(eligible(backend, 1, false, Ok(()), false), Ok(()));
         assert_eq!(
-            eligible(backend, 1, true, Some(()), false),
+            eligible(backend, 1, true, Ok(()), false),
             Err(UnsupportedTarget)
         );
         assert_eq!(
-            eligible(backend, 2, false, Some(()), false),
+            eligible(backend, 2, false, Ok(()), false),
             Err(UnsupportedTarget)
         );
+        for reason in [
+            NotDirectOutput,
+            DirectHand,
+            UiScreenOrder,
+            UiPipelinePending,
+        ] {
+            assert_eq!(
+                eligible(backend, 1, false, Err::<(), _>(reason), false),
+                Err(reason)
+            );
+        }
         assert_eq!(
-            eligible(backend, 1, false, None::<()>, false),
-            Err(NotDirectOutput)
-        );
-        assert_eq!(
-            eligible(backend, 1, false, Some(()), true),
+            eligible(backend, 1, false, Ok(()), true),
             Err(SkyUncaptured)
         );
     }
     for backend in [Noop, Metal, BrowserWebGpu, Gl] {
         assert_eq!(
-            eligible(backend, 1, false, Some(()), false),
+            eligible(backend, 1, false, Ok(()), false),
             Err(UnsupportedTarget)
         );
     }

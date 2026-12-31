@@ -1,6 +1,7 @@
 //! An acquired sRGB output that can also blend the last HUD layer as encoded bytes.
 use super::*;
 use bevy::render::render_resource::PrimitiveTopology;
+use render_scene::RawHalMiss as Skip;
 
 impl RetainedLayer {
     /// Shares one upload lifetime between the fallback mask and the direct draw's spans.
@@ -11,7 +12,7 @@ impl RetainedLayer {
         profile: Option<&super::super::profile::UiProfile>,
     ) {
         let size = self.texture.size();
-        let spans = tiles.sparse_spans([size.width, size.height]);
+        let spans = tiles.direct_spans([size.width, size.height]);
         self.sparse_instances = spans.as_ref().map(|runs| runs.len() as u32);
         let bytes = bytemuck::cast_slice(spans.as_deref().unwrap_or_default());
         let bindings = self.bindings.lock().expect("UI composite bindings lock");
@@ -132,57 +133,91 @@ fn tile_pipeline(
 
 impl DirectOutput {
     /// Admits a direct scene only when the entire remaining HUD can be presented.
+    #[cfg(test)]
     pub(crate) fn prepare(
         world: &World,
         entity: Entity,
         output: &TextureView,
         ui: BatchUse,
     ) -> Option<Self> {
-        let layer = world.get::<UiLayerTexture>(entity)?;
+        Self::try_prepare(world, entity, output, ui).ok()
+    }
+
+    /// Preserve the first missing HUD prerequisite for replay diagnostics.
+    pub(crate) fn try_prepare(
+        world: &World,
+        entity: Entity,
+        output: &TextureView,
+        ui: BatchUse,
+    ) -> Result<Self, Skip> {
+        let layer = world
+            .get::<UiLayerTexture>(entity)
+            .ok_or(Skip::UiLayerUnavailable)?;
         let scaled = world
             .get::<crate::render_scale::RenderScaleOutput>(entity)
             .is_some();
         let native = world
             .get::<NativeUiTarget>(entity)
             .is_some_and(NativeUiTarget::is_available);
-        if !layer.direct_output
-            || layer.texture.size() != output.texture().size()
-            || scaled != native
-        {
-            return None;
+        if !layer.direct_output {
+            return Err(Skip::UiNotDirect);
         }
-        let instances = if ui.layer? {
+        if layer.texture.size() != output.texture().size() {
+            return Err(Skip::UiExtent);
+        }
+        if scaled != native {
+            return Err(Skip::UiNativeTarget);
+        }
+        let instances = if ui.layer.ok_or(Skip::UiScreenOrder)? {
             let retained = world
-                .get_resource::<UiLayerStore>()?
-                .views
-                .get(&entity)?
-                .last()?;
-            if !layer.shares(retained)
-                || !layer
-                    .texture
-                    .usage()
-                    .contains(TextureUsages::TEXTURE_BINDING)
-            {
-                return None;
+                .get_resource::<UiLayerStore>()
+                .and_then(|store| store.views.get(&entity))
+                .and_then(|layers| layers.last())
+                .ok_or(Skip::UiRetainedMissing)?;
+            if !layer.shares(retained) {
+                return Err(Skip::UiRetainedMismatch);
             }
-            retained.sparse_instances?
+            if !layer
+                .texture
+                .usage()
+                .contains(TextureUsages::TEXTURE_BINDING)
+            {
+                return Err(Skip::UiTextureUsage);
+            }
+            retained.sparse_instances.ok_or(Skip::UiSpanExtent)?
         } else {
-            UiTiles::EMPTY.sparse_spans(crate::render_bounds::extent(output))?;
+            UiTiles::EMPTY
+                .sparse_spans(crate::render_bounds::extent(output))
+                .ok_or(Skip::UiSpanExtent)?;
             0
         };
         let format = output.texture().format().remove_srgb_suffix();
         let hud = if instances == 0 {
             None
         } else {
-            let cache = world.get_resource::<PipelineCache>()?;
-            let composite = world.get_resource::<UiCompositePipeline>()?;
+            let cache = world
+                .get_resource::<PipelineCache>()
+                .ok_or(Skip::UiCacheMissing)?;
+            let composite = world
+                .get_resource::<UiCompositePipeline>()
+                .ok_or(Skip::UiCompositeMissing)?;
             let layout = &composite.sparse_layout;
             let slot = render_scene::SCENE_FORMATS
                 .iter()
-                .position(|f| *f == format.add_srgb_suffix())?;
+                .position(|f| *f == format.add_srgb_suffix())
+                .ok_or(Skip::UiFormat)?;
             let id = *composite.sparse[slot]
                 .get_or_init(|| cache.queue_render_pipeline(tile_pipeline(layout.clone(), format)));
-            let pipeline = cache.get_render_pipeline(id)?.clone();
+            let pipeline = cache
+                .get_render_pipeline(id)
+                .ok_or_else(|| {
+                    use bevy::render::render_resource::CachedPipelineState;
+                    match cache.get_render_pipeline_state(id) {
+                        CachedPipelineState::Err(_) => Skip::UiPipelineFailed,
+                        _ => Skip::UiPipelinePending,
+                    }
+                })?
+                .clone();
             let mut bindings = layer.bindings.lock().expect("UI composite bindings lock");
             let binding = bindings.sparse(
                 world.resource::<RenderDevice>(),
@@ -196,7 +231,7 @@ impl DirectOutput {
                 spans: bindings.tiles().clone(),
             })
         };
-        Some(Self {
+        Ok(Self {
             linear: output.clone(),
             encoded: output
                 .texture()

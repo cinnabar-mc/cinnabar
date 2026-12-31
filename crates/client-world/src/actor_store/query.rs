@@ -341,6 +341,10 @@ impl ActorStore {
     pub(crate) fn actors(&self) -> impl Iterator<Item = &ActorSnapshot> {
         self.actors.values()
     }
+    /// Whether a remote pose batch is ready for presentation.
+    pub(crate) fn has_ready_actor_visuals(&self) -> bool {
+        self.animation.has_ready_visuals()
+    }
     pub(crate) fn actor_rig(&self, runtime_id: u64) -> Option<ActorRigSnapshot<'_>> {
         self.appearance_ready(self.actors.get(&runtime_id)?)
             .then(|| self.animation.get(runtime_id))
