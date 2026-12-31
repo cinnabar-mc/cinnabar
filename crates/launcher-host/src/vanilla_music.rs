@@ -14,7 +14,7 @@ mod android_extract;
 #[cfg(target_os = "android")]
 use android_extract::{
     ExtractError, cache_current, cache_dir, checked_current, clear_checked, clear_retry,
-    extract_archives, retry_waiting, source_stamp, write_checked, write_retry,
+    extract_archives, recover, retry_waiting, source_stamp, write_checked, write_retry,
 };
 
 /// A pack already usable for a check without extracting or copying anything.
@@ -25,6 +25,7 @@ pub fn locate(layout: &InstallLayout) -> Option<PathBuf> {
         // Matches `prepare`'s fallback: any valid extracted cache is usable while a refresh
         // is pending or has failed.
         let cache = cache_dir(layout);
+        recover(&cache);
         assets::vanilla_music::is_pack_dir(&cache).then_some(cache)
     }
     #[cfg(not(target_os = "android"))]
@@ -41,6 +42,7 @@ pub fn prepare(layout: &InstallLayout, cancel: &AtomicBool) -> Option<PathBuf> {
     #[cfg(target_os = "android")]
     {
         let cache = cache_dir(layout);
+        recover(&cache);
         let archives = apk_paths();
         if cache_current(&cache, &archives) {
             return Some(cache);
@@ -52,7 +54,7 @@ pub fn prepare(layout: &InstallLayout, cancel: &AtomicBool) -> Option<PathBuf> {
         let Some(stamp) = source_stamp(&archives) else {
             return existing;
         };
-        if checked_current(&cache, &archives) {
+        if checked_current(&cache, &archives) || retry_waiting(&cache, &archives, unix_now()) {
             return existing;
         }
         match extract_archives(&archives, &cache, &stamp, cancel) {
@@ -106,6 +108,7 @@ pub fn needs_preparation(layout: &InstallLayout) -> bool {
             return false;
         }
         let cache = cache_dir(layout);
+        recover(&cache);
         !cache_current(&cache, &archives)
             && !checked_current(&cache, &archives)
             && !retry_waiting(&cache, &archives, unix_now())

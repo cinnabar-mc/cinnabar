@@ -153,6 +153,14 @@ fn cleanup(staging: &Path) {
     let _ = fs::remove_dir_all(staging);
 }
 
+/// Restores a retained cache left beside the target by an interrupted publication.
+pub(super) fn recover(cache: &Path) {
+    let old = cache.with_extension("old");
+    if !cache.exists() && assets::vanilla_music::is_pack_dir(&old) {
+        let _ = fs::rename(&old, cache);
+    }
+}
+
 /// Extracts only `.ogg` and `.fsb` files below the APKs' `vanilla_music/sounds/` trees into
 /// `cache`, replacing any earlier copy after the new one is complete.
 pub(super) fn extract_archives(
@@ -413,6 +421,19 @@ mod tests {
         ));
         assert!(!cache.exists());
         assert!(!cache.with_extension("partial").exists());
+    }
+
+    #[test]
+    fn recovers_a_retained_cache_after_an_interrupted_publication() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = dir.path().join("cache/vanilla-music");
+        let old = cache.with_extension("old");
+        fs::create_dir_all(old.join("sounds/music")).unwrap();
+        fs::write(old.join("sounds/music/calm1.ogg"), b"calm1").unwrap();
+        assert!(!cache.exists());
+        recover(&cache);
+        assert!(assets::vanilla_music::is_pack_dir(&cache));
+        assert!(!old.exists());
     }
 
     #[test]
