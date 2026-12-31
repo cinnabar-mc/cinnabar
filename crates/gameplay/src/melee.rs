@@ -140,6 +140,12 @@ pub struct AdmittedActorAttack {
     pub life: Option<u64>,
 }
 
+#[derive(Debug, Clone, Copy)]
+struct ActionDelay {
+    until: u64,
+    blocks_placement: bool,
+}
+
 /// Attack-press state; `actor_in_front` vetoes mining behind a targeted actor.
 #[derive(Debug, Default, Clone)]
 pub struct MeleeRuntime {
@@ -147,7 +153,7 @@ pub struct MeleeRuntime {
     attack_revision: u64,
     admitted_attack: Option<AdmittedActorAttack>,
     actor_in_front: bool,
-    action_delay_until: Option<u64>,
+    action_delay: Option<ActionDelay>,
     item_use_delay_until: Option<u64>,
     position_authority: Option<(SessionGeneration, PositionAuthorityGeneration)>,
     /// Cooldown category, the tick it ends and its whole length.
@@ -198,8 +204,14 @@ impl MeleeRuntime {
 
     /// Whether a recent attack still suppresses block use.
     pub fn blocks_use_at(&self, now_millis: u64) -> bool {
-        self.action_delay_until
-            .is_some_and(|until| now_millis <= until)
+        self.action_delay
+            .is_some_and(|delay| now_millis <= delay.until)
+    }
+
+    /// Whether the current delay came from something other than an admitted actor attack.
+    pub fn blocks_placement_at(&self, now_millis: u64) -> bool {
+        self.action_delay
+            .is_some_and(|delay| delay.blocks_placement && now_millis <= delay.until)
     }
 
     /// Records the delay an air use puts on attacks.
@@ -209,11 +221,14 @@ impl MeleeRuntime {
 
     /// Whether a recent attack or item use still holds off a leading swing and a new destroy.
     pub(crate) fn delays_attack_at(&self, now_millis: u64) -> bool {
-        self.action_delay_until.max(self.item_use_delay_until) >= Some(now_millis)
+        self.blocks_use_at(now_millis) || self.item_use_delay_until >= Some(now_millis)
     }
 
     fn delay_actions(&mut self, now_millis: u64) {
-        self.action_delay_until = Some(now_millis.saturating_add(ATTACK_DELAY_MILLIS));
+        self.action_delay = Some(ActionDelay {
+            until: now_millis.saturating_add(ATTACK_DELAY_MILLIS),
+            blocks_placement: true,
+        });
     }
 
     /// Drops queued presses when the session or interaction identity changes.
@@ -223,7 +238,7 @@ impl MeleeRuntime {
             .is_some_and(|previous| previous.0 != authority.0)
         {
             self.attack_cooldowns.clear();
-            self.action_delay_until = None;
+            self.action_delay = None;
         }
         if self
             .position_authority
@@ -509,6 +524,7 @@ pub fn resolve_and_send(
     }
     let (saved_runtime, saved_swings) = (runtime.clone(), swings.clone());
     let outcome = runtime.resolve(crosshair, press, swings);
+    let actor_attack = outcome.packets.iter().any(protocol::is_actor_attack);
     let admitted = match crosshair {
         Crosshair::Actor(hit)
             if outcome
@@ -522,6 +538,9 @@ pub fn resolve_and_send(
     };
     match send(outcome.packets) {
         Ok(()) => {
+            if actor_attack && let Some(delay) = &mut runtime.action_delay {
+                delay.blocks_placement = false;
+            }
             if let Some(hit) = admitted
                 && let Some(sequence) = runtime.attack_revision.checked_add(1)
             {

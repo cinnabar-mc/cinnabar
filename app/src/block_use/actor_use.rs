@@ -94,7 +94,7 @@ pub(crate) fn advance(
 ) -> bool {
     let outcome = attempt.decision.outcome;
     let local_use = LocalUse::for_actor(outcome);
-    if context.suppress_after_attack(runtime, local_use) {
+    if context.suppress_after_attack(runtime, false) {
         return true;
     }
     if outcome.takes_press() {

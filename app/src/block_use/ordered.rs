@@ -38,30 +38,32 @@ pub(crate) fn press(
         {
             return false;
         }
-        if !pressed {
+        if !pressed || context.blocks_use_after_attack(true) {
             return true;
         }
+        // During the delay, the air-use suffix still decides whether a mod pulse can act.
+        let air_use_allowed = context.blocks_use_after_attack(false);
         if !movement.accepts_block_interactions()
             || movement.has_held_release()
             || movement.between_ticks_sample().is_none()
         {
-            return false;
+            return air_use_allowed;
         }
         if vetoed {
             return true;
         }
         let Some(selection) = verified_use_selection(&player, &context.ui) else {
-            return false;
+            return air_use_allowed;
         };
         runtime.selection_changed(&selection);
         runtime.observe_use(input.edge.buttons.held(Action::Use), true, false, true);
         let (Some(state), Some(pick)) = (movement.build_action_state(), runtime.pick(&movement))
         else {
-            return false;
+            return air_use_allowed;
         };
         let game_mode = player.facts.player_game_mode();
         let Some(caps) = player.facts.game_mode_capabilities() else {
-            return false;
+            return air_use_allowed;
         };
         if !caps.can_use_blocks() {
             return true;
@@ -94,6 +96,9 @@ pub(crate) fn press(
             ItemUseTrigger::PlayerInput,
             &state,
         ) else {
+            if air_use_allowed {
+                return true;
+            }
             runtime.record(
                 ItemUseTrigger::PlayerInput,
                 clock.now,

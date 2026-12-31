@@ -157,6 +157,13 @@ pub(super) fn maintain_block_use(
     let Some(state) = movement.build_action_state() else {
         return;
     };
+    if context.suppress_after_attack(&mut runtime, true)
+        || (runtime.press_pending()
+            && pick.is_none()
+            && context.suppress_after_attack(&mut runtime, false))
+    {
+        return;
+    }
     let tick = state.tick.saturating_add(1);
     let clock = RepeatClock::for_state(context.time.elapsed(), &state, game_mode);
     let picks = if runtime.press_pending() {
@@ -166,6 +173,7 @@ pub(super) fn maintain_block_use(
     };
     for pick in picks {
         let Some((trigger, due)) = runtime.due(use_phase.held, tick, clock) else {
+            context.suppress_after_attack(&mut runtime, false);
             break;
         };
         if trigger == ItemUseTrigger::SimulationTick && !simulates_tick {
@@ -202,7 +210,9 @@ pub(super) fn maintain_block_use(
             trigger,
             &state,
         ) else {
-            runtime.record(trigger, due, tick, LocalUse::Nothing, false, clock);
+            if !context.suppress_after_attack(&mut runtime, false) {
+                runtime.record(trigger, due, tick, LocalUse::Nothing, false, clock);
+            }
             continue;
         };
         let mut attempt =

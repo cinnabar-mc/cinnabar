@@ -146,6 +146,91 @@ fn placement_after_hit_keeps_the_unordered_cobweb_press() {
     place_after_hit("minecraft:web", false);
 }
 
+#[test]
+fn post_attack_ordered_use_pulse_throws_without_a_block_pick() {
+    use protocol::test_support::transactions::ItemUseAction;
+
+    let (mut app, mut captured) = app_fixture(16);
+    item_use_tests::hold_snowball(app.world_mut());
+    tap(app.world_mut(), MouseButton::Left);
+    frame(&mut app);
+    assert_eq!(actor_order(&mut captured), [(ActorUseAction::Attack, 0)]);
+
+    let world = app.world_mut();
+    mouse_frame(world, MouseButton::Right, &[ButtonState::Pressed]);
+    assert!(transaction_targets(&mut captured).is_empty());
+    world.resource_mut::<BlockUseRuntime>().unavailable_pick();
+    route_mouse(world, MouseButton::Right, &[], |_| {});
+    let pulsed = world
+        .resource_mut::<SemanticInputSnapshot>()
+        .filter_actions(
+            &mut Default::default(),
+            None,
+            0,
+            [false, true],
+            false,
+            |_| unreachable!(),
+        );
+    assert_eq!(pulsed, [false, true]);
+    world.insert_resource(crate::item_use::ModItemUsePolicy { pulse: true });
+    world.run_system_cached(produce_block_use).unwrap();
+    let uses = captured
+        .drain()
+        .iter()
+        .filter_map(item_use)
+        .map(|use_on| use_on.action)
+        .collect::<Vec<_>>();
+    assert_eq!(uses, [ItemUseAction::ClickAir]);
+}
+
+#[test]
+fn post_attack_controller_tap_without_a_pick_cannot_open_a_chest_after_release() {
+    let (mut app, mut captured) = app_fixture(16);
+    tap(app.world_mut(), MouseButton::Left);
+    frame(&mut app);
+    assert_eq!(actor_order(&mut captured), [(ActorUseAction::Attack, 0)]);
+    let world = app.world_mut();
+    remove_actor(world);
+    world.resource_mut::<BlockUseRuntime>().unavailable_pick();
+
+    let mut router = crate::semantic_controls::SemanticInputRuntime::default();
+    let mut use_trigger = |world: &mut World, held: bool| {
+        let mut controller = semantic_input::ControllerFrame {
+            activity_sequence: 1,
+            ..Default::default()
+        };
+        controller.axes[4] = if held { 1.0 } else { 0.0 };
+        let input = router
+            .route_and_finalize(semantic_input::DeviceFrame {
+                controllers: vec![controller],
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(input.input_mode, semantic_input::InputMode::GamePad);
+        assert!(input.ordered.is_none());
+        let phase = input.phases[Action::Use as usize];
+        assert_eq!(phase.held, held);
+        world.insert_resource(SemanticInputSnapshot(
+            semantic_input::finalized::FinalizedInput::from_finalized(input),
+        ));
+        world.run_system_cached(produce_block_use).unwrap();
+        phase
+    };
+    assert!(use_trigger(world, true).pressed);
+    assert!(use_trigger(world, false).released);
+    assert!(transaction_targets(&mut captured).is_empty());
+
+    world
+        .resource_mut::<Time<Real>>()
+        .advance_by(Duration::from_millis(201));
+    frame_picks::retain(world, [4.5, 2.5, 8.5], Quat::IDENTITY);
+    use_trigger(world, false);
+    assert!(transaction_targets(&mut captured).is_empty());
+
+    assert!(use_trigger(world, true).pressed);
+    assert_eq!(transaction_targets(&mut captured), [[4, 2, 6]]);
+}
+
 /// One top-face press followed by the server's single replacement must leave air above it.
 #[test]
 fn the_last_crafting_table_does_not_leave_a_phantom_above_leaf_litter() {

@@ -90,6 +90,11 @@ pub struct UsePlan {
 }
 
 impl UsePlan {
+    /// Whether the use places the held block, including blocks represented by paired items.
+    pub fn places_block(&self) -> bool {
+        self.outcome == LocalUse::Place && self.placed_block.is_some() && self.left_over.is_none()
+    }
+
     /// The inventory change a non-Creative use predicts.
     pub fn slot_change(
         &self,
