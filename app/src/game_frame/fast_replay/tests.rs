@@ -83,6 +83,37 @@ fn replay(world: &mut World, now: Instant, ready: bool) -> bool {
 }
 
 #[test]
+fn gameplay_capture_admits_locked_cursor_positions_but_release_blocks_replay() {
+    let start = Instant::now();
+    let mut app = fixture(start);
+    let world = app.world_mut();
+    world.resource_mut::<ScreenFocus>().steals_mouse = Some(true);
+    remember_full_frame(world);
+    let window = world.resource::<Replay>().source.unwrap().window;
+    let rotation = world.resource::<LocalViewPose>().rotation();
+    world.write_message(WindowEvent::CursorMoved(bevy::window::RawCursorMoved {
+        window,
+        physical_position: Vec2::splat(80.0).as_dvec2(),
+    }));
+    assert!(replay(world, start + Duration::from_millis(1), true));
+    assert_eq!(rotation, world.resource::<LocalViewPose>().rotation());
+    assert_eq!(
+        world.resource::<Replay>().input.sample(world, window),
+        Some(Vec2::ZERO)
+    );
+    world.resource_mut::<ScreenFocus>().steals_mouse = Some(false);
+    assert!(!replay(world, start + Duration::from_millis(2), true));
+    assert!(
+        source(
+            world,
+            window,
+            world.resource::<Replay>().source.unwrap().camera
+        )
+        .is_none()
+    );
+}
+
+#[test]
 fn held_movement_and_raw_mouse_match_full_look_and_keep_tick_debt() {
     let start = Instant::now();
     let mut fast = fixture(start);
@@ -97,6 +128,11 @@ fn held_movement_and_raw_mouse_match_full_look_and_keep_tick_debt() {
     {
         let now = start + Duration::from_millis((index as u64 + 1) * 10);
         let world = fast.world_mut();
+        let window = world.resource::<Replay>().source.unwrap().window;
+        world.write_message(WindowEvent::CursorMoved(bevy::window::RawCursorMoved {
+            window,
+            physical_position: Vec2::splat(100.0).as_dvec2(),
+        }));
         world.write_message(WindowEvent::MouseMotion(MouseMotion { delta }));
         assert!(replay(world, now, true));
         let reference = normal.world_mut();
@@ -128,7 +164,8 @@ fn held_movement_and_raw_mouse_match_full_look_and_keep_tick_debt() {
         );
         let events = world.resource::<Messages<WindowEvent>>();
         assert!(events.get_cursor().read(events).all(|event| {
-            matches!(event, WindowEvent::MouseMotion(motion) if motion.delta == Vec2::ZERO)
+            matches!(event, WindowEvent::CursorMoved(moved) if moved.window == window)
+                || matches!(event, WindowEvent::MouseMotion(motion) if motion.delta == Vec2::ZERO)
         }));
     }
     let world = fast.world_mut();

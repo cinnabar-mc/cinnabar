@@ -7,6 +7,33 @@ use {
 };
 
 #[test]
+fn replay_samples_each_redraw_once_and_preserves_diagnostic_deadlines() {
+    let mut state = DebugOverlayState {
+        visible: true,
+        diagnostic_tick: Some(0),
+        ..default()
+    };
+    let delta = Duration::from_millis(10);
+    assert!(!state.refresh_due(delta, delta));
+    state.sample_replay(delta);
+    state.sample_replay(delta);
+    assert!(!state.sample_full(delta * 3));
+    assert_eq!(
+        (state.frames, state.elapsed, state.worst_frame),
+        (3, delta * 3, delta)
+    );
+    assert!(state.refresh_due(simulation_clock::TICK_DURATION, delta));
+    state.elapsed = FRAME_TIMING_WINDOW - delta;
+    assert!(state.refresh_due(delta, delta));
+    state.visible = false;
+    state.sample_replay(delta);
+    assert!(state.timing_pending);
+    assert!(!state.refresh_due(delta, delta));
+    state.visible = true;
+    assert!(state.refresh_due(delta, delta));
+}
+
+#[test]
 fn frame_timing_uses_elapsed_time_and_records_stalls() {
     let mut state = DebugOverlayState::default();
     assert!(!state.sample_frame(Duration::ZERO));

@@ -54,7 +54,7 @@ impl Pending {
     }
 
     /// Inspect without consuming. A mixed motion/click batch belongs entirely to PreUpdate.
-    pub(super) fn sample(&self, world: &World) -> Option<Vec2> {
+    pub(super) fn sample(&self, world: &World, window: Entity) -> Option<Vec2> {
         if fresh(world, &self.keys)
             || fresh(world, &self.buttons)
             || fresh(world, &self.wheel)
@@ -74,10 +74,17 @@ impl Pending {
         }
         if let Some(events) = world.get_resource::<Messages<WindowEvent>>() {
             for event in self.windows.clone().read(events) {
-                let WindowEvent::MouseMotion(motion) = event else {
-                    return None;
-                };
-                delta += motion.delta;
+                match event {
+                    WindowEvent::MouseMotion(motion) => delta += motion.delta,
+                    // Locked cursor positions are for window bookkeeping, not relative look.
+                    WindowEvent::CursorMoved(moved)
+                        if moved.window == window
+                            && world.get::<CursorOptions>(window).is_some_and(|cursor| {
+                                cursor.grab_mode == bevy::window::CursorGrabMode::Locked
+                                    && !cursor.visible
+                            }) => {}
+                    _ => return None,
+                }
             }
         }
         delta.is_finite().then_some(delta)

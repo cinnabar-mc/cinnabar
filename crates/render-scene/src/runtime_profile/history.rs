@@ -1,6 +1,7 @@
 //! The last minute of focused frame timing, kept in fixed buffers for player reports. Gameplay
 //! is summarised apart from menus and loading screens, which run under their own frame cap.
 
+use super::replay::{Counters, ReplayCounts, Snapshot};
 use super::{
     RuntimeStage, RuntimeStageProfiler,
     budget_map::{FrameLane, StageMeans, StageScope},
@@ -84,6 +85,8 @@ pub struct RecentPerformance {
     pub hard_hitch_means: Option<HardHitchMeans>,
     /// How the focused frames' UI was published, whichever screen it showed.
     pub ui_publications: UiPublicationCounts,
+    pub fast_replay: ReplayCounts,
+    pub raw_hal: ReplayCounts,
 }
 
 /// Mean times per hard hitch.
@@ -251,6 +254,7 @@ struct Totals {
 /// Focused totals at one moment; two of them bound a window.
 #[derive(Clone, Copy, Debug)]
 struct Checkpoint {
+    replay: Snapshot,
     at: Instant,
     focused: [Totals; CONTEXTS],
 }
@@ -275,6 +279,7 @@ struct Boundary {
 
 #[derive(Debug)]
 pub(crate) struct FrameHistory {
+    pub(crate) replay: std::sync::Arc<Counters>,
     frames: Series,
     main: Series,
     between_updates: Series,
@@ -294,6 +299,7 @@ impl Default for FrameHistory {
     /// Allocates every buffer up front so recording never does.
     fn default() -> Self {
         Self {
+            replay: Default::default(),
             frames: Series::default(),
             main: Series::default(),
             between_updates: Series::default(),
@@ -444,6 +450,7 @@ impl FrameHistory {
                 self.checkpoints.pop_front();
             }
             self.checkpoints.push_back(Checkpoint {
+                replay: self.replay.snapshot(),
                 at: now,
                 focused: self.focused,
             });
@@ -526,12 +533,15 @@ impl FrameHistory {
                     .sorted_where(|sample| in_window(sample) && sample.tick == tick),
             )
         };
+        let (fast_replay, raw_hal) = self.replay.snapshot().since(base.replay);
         let (focused, base) = (
             &self.focused[context as usize],
             &base.focused[context as usize],
         );
         let frames = (focused.frames - base.frames).max(1);
         Some(RecentPerformance {
+            fast_replay,
+            raw_hal,
             context,
             menus: frame_intervals(&menus).map(|intervals| MenuFrames {
                 covered: covered(&menus),

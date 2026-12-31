@@ -23,8 +23,9 @@ use client_shell::{
 use client_state::{CursorFocus, DrivenInput, PlayerRuntime, ScreenFocus, SemanticInputSnapshot};
 use client_ui::ui_runtime::scene_stack::Scene;
 use render_scene::{
-    CameraPositionRemainder, ChunkRenderQueue, ChunkUploadAcknowledgements, FastReplayPatch,
-    PanoramaScene, RuntimeStage, RuntimeStageProfiler, shaderpack::ShaderPackStatus,
+    CameraPositionRemainder, ChunkRenderQueue, ChunkUploadAcknowledgements, FastReplayMiss,
+    FastReplayPatch, PanoramaScene, RuntimeStage, RuntimeStageProfiler,
+    shaderpack::ShaderPackStatus,
 };
 use session_world::{ClientWorld, FatalError};
 use std::time::{Duration, Instant};
@@ -173,7 +174,7 @@ fn source(world: &World, window: Entity, camera: Entity) -> Option<Source> {
         || focus.ui_focused
         || focus.absorbs_input
         || focus.draws_cursor
-        || focus.steals_mouse == Some(true)
+        || focus.steals_mouse == Some(false)
         || world.get_resource::<FrameInputOwner>()?.0 != Scene::Gameplay
         || !surface.focused
         || !surface.visible
@@ -275,7 +276,6 @@ fn settled(world: &World) -> bool {
         && world
             .get_resource::<MenuRuntime>()
             .is_none_or(|menu| menu.content.mods.library.active.is_empty())
-        && !crate::hud_tools::pending(world)
         && !crate::camera::warp_pending(world)
         && world
             .get_resource::<UiRuntimeResource>()
@@ -292,12 +292,9 @@ fn settled(world: &World) -> bool {
             .is_some_and(|input| input.0)
 }
 
-/// Returns the eye only while the next simulation tick is still in the future.
+/// Preview the active camera after the caller has ruled out a simulation tick.
 fn preview(physics: &LocalPhysicsController, dt: Duration) -> Option<(Vec3, DVec3, f32)> {
-    if !physics.is_active()
-        || physics.ticks_due(dt) != 0
-        || dt >= simulation_clock::MAX_FRAME_ELAPSED
-    {
+    if !physics.is_active() || dt >= simulation_clock::MAX_FRAME_ELAPSED {
         return None;
     }
     Some((
@@ -309,13 +306,32 @@ fn preview(physics: &LocalPhysicsController, dt: Duration) -> Option<(Vec3, DVec
 
 /// Offer only settled redraws to the render thread. Full updates retain their original clock.
 fn try_fast_replay_frame(world: &mut World) -> bool {
+    if world
+        .get_resource::<FrameInputOwner>()
+        .is_none_or(|owner| owner.0 != Scene::Gameplay)
+    {
+        return false;
+    }
+    if world
+        .get_resource::<ClientWorld>()
+        .is_none_or(|client| client.session.is_none())
+    {
+        // A busy stream lends its session to the worker after Last cached the source.
+        if world
+            .get_resource::<Replay>()
+            .is_some_and(|replay| replay.source.is_some())
+        {
+            return miss(world, FastReplayMiss::Streaming);
+        }
+        return false;
+    }
     if !world.contains_resource::<RenderAppChannels>()
         || !world
             .get_resource::<LocalPlayerFrameCarrier>()
             .is_some_and(|carrier| carrier.snapshot().is_some())
         || !world.contains_resource::<client_interaction::movement::PhysicsCollisionRegistries>()
     {
-        return false;
+        return miss(world, FastReplayMiss::PreviewUnavailable);
     }
     drive(
         world,
@@ -329,6 +345,14 @@ fn try_fast_replay_frame(world: &mut World) -> bool {
     )
 }
 
+/// Count the first failed condition without consuming input or polling the stream.
+fn miss(world: &World, reason: FastReplayMiss) -> bool {
+    if let Some(profiler) = world.get_resource::<RuntimeStageProfiler>() {
+        profiler.record_fast_replay_miss(reason);
+    }
+    false
+}
+
 /// Use the same admission and clock path with a headless render sink in tests.
 fn drive(
     world: &mut World,
@@ -338,41 +362,53 @@ fn drive(
 ) -> bool {
     let started = Instant::now();
     let Some(replay) = world.get_resource::<Replay>() else {
-        return false;
+        return miss(world, FastReplayMiss::NoOrigin);
     };
     let Some(origin) = replay.source else {
-        return false;
+        return miss(world, FastReplayMiss::NoOrigin);
     };
-    let full = replay
-        .full
-        .unwrap_or_else(|| *world.resource::<Time<Real>>());
+    let clock = world.resource::<Time<Real>>();
+    let full = replay.full.unwrap_or(*clock);
     let Some(last) = full.last_update() else {
-        return false;
+        return miss(world, FastReplayMiss::NoOrigin);
     };
     let dt = now.saturating_duration_since(last);
-    let Some((translation, eye, partial_tick)) = world
-        .get_resource::<LocalPhysicsController>()
-        .and_then(|physics| preview(physics, dt))
-    else {
-        return false;
+    let Some(physics) = world.get_resource::<LocalPhysicsController>() else {
+        return miss(world, FastReplayMiss::PreviewUnavailable);
+    };
+    if physics.ticks_due(dt) != 0 {
+        return miss(world, FastReplayMiss::TickDue);
+    }
+    let Some((translation, eye, partial_tick)) = preview(physics, dt) else {
+        return miss(world, FastReplayMiss::PreviewUnavailable);
     };
     let elapsed = full.elapsed() + dt;
+    let delta = elapsed.saturating_sub(clock.elapsed());
     if !matches!(
         world.get_resource::<TimeUpdateStrategy>(),
         Some(TimeUpdateStrategy::Automatic)
     ) || source(world, origin.window, origin.camera) != Some(origin)
-        || !settled(world)
-        || streaming(world)
-        || !hud_ready(world, elapsed.as_millis() as u64)
     {
-        return false;
+        return miss(world, FastReplayMiss::SourceChanged);
     }
-    let Some(motion) = replay.input.sample(world) else {
-        return false;
+    if !settled(world) {
+        return miss(world, FastReplayMiss::NotSettled);
+    }
+    if streaming(world) {
+        return miss(world, FastReplayMiss::Streaming);
+    }
+    if crate::hud_tools::pending(world, elapsed, delta) {
+        return miss(world, FastReplayMiss::DebugOverlay);
+    }
+    if !hud_ready(world, elapsed.as_millis() as u64) {
+        return miss(world, FastReplayMiss::HudUnsettled);
+    }
+    let Some(motion) = replay.input.sample(world, origin.window) else {
+        return miss(world, FastReplayMiss::InputEvent);
     };
     let profiler = world.resource::<RuntimeStageProfiler>().clone();
     if !input::apply(world, motion) {
-        return false;
+        return miss(world, FastReplayMiss::InputApplyFailed);
     }
     profiler.begin_frame_at(started, true, false);
     profiler.trace_frame(true, false, elapsed.as_secs_f64());
@@ -400,8 +436,16 @@ fn drive(
         frame_nanos: elapsed.as_nanos() as u64,
     };
     profiler.record(RuntimeStage::MainFrame, started, started.elapsed());
-    let _handoff = profiler.time(RuntimeStage::RenderHandoff);
-    submit(world, patch, &profiler)
+    let submitted = {
+        let _handoff = profiler.time(RuntimeStage::RenderHandoff);
+        submit(world, patch, &profiler)
+    };
+    if !submitted {
+        return miss(world, FastReplayMiss::HandoffFailed);
+    }
+    profiler.record_fast_replay_hit();
+    crate::hud_tools::sample_replay(world, delta);
+    true
 }
 
 /// Preserve the render recorder's identity without running its extraction system.

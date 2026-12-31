@@ -380,6 +380,31 @@ fn refresh_cap_frames_describe_only_the_requested_stretch() {
 }
 
 #[test]
+fn replay_counters_share_render_results_and_expire_at_history_checkpoints() {
+    let profiler = RuntimeStageProfiler::for_gameplay(false, None);
+    let start = Instant::now();
+    profiler.begin_frame_at(start, true, false);
+    let render = profiler.for_frame();
+    let (_, allocations) = test_alloc::count(|| {
+        profiler.record_fast_replay_hit();
+        profiler.record_fast_replay_miss(crate::FastReplayMiss::TickDue);
+        render.record_raw_hal_hit();
+        render.record_raw_hal_miss(crate::RawHalMiss::HandActive);
+    });
+    assert_eq!(allocations, 0);
+    profiler.begin_frame_at(start + CHECKPOINT_INTERVAL, true, false);
+    let recent = profiler.recent_performance().unwrap();
+    assert_eq!(recent.fast_replay.hits, 1);
+    assert_eq!(recent.fast_replay.misses, [("tick_due", 1)]);
+    assert_eq!(recent.raw_hal.hits, 1);
+    assert_eq!(recent.raw_hal.misses, [("hand_active", 1)]);
+    profiler.begin_frame_at(start + HISTORY_WINDOW + CHECKPOINT_INTERVAL, true, false);
+    let recent = profiler.recent_performance().unwrap();
+    assert_eq!(recent.fast_replay, ReplayCounts::default());
+    assert_eq!(recent.raw_hal, ReplayCounts::default());
+}
+
+#[test]
 fn a_gameplay_profiler_reports_recent_work() {
     let profiler = RuntimeStageProfiler::for_gameplay(false, None);
     assert!(profiler.recent_performance().is_none());

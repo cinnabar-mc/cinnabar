@@ -151,6 +151,8 @@ fn report([frame, main, render, gpu]: [f64; 4]) -> PerformanceReport {
             slowest_stages: vec![("world_stream".into(), ms(2.5))],
             gpu_passes: vec![("opaque".into(), ms(1.25))],
             ui_publications: ui_publications(),
+            fast_replay: ReplayCounts::default(),
+            raw_hal: ReplayCounts::default(),
             slow_frames: 31,
             hitches: 7,
             hard_hitches: 2,
@@ -314,6 +316,45 @@ fn menu_frames_are_listed_apart_or_named_when_alone() {
     assert!(
         text.contains(&format!("[Last 60 seconds]\n{ALONE}FPS: ")),
         "{text}"
+    );
+}
+
+#[test]
+fn replay_rates_follow_hud_publication_and_rank_misses_per_path() {
+    let mut report = report([20.0, 18.0, 5.0, 6.0]);
+    let recent = report.recent.as_mut().unwrap();
+    recent.raw_hal = ReplayCounts {
+        hits: 72,
+        misses: vec![("ui_unsupported", 18)],
+    };
+    assert!(!report.text(None).contains("Fast replay:"));
+    report.recent.as_mut().unwrap().fast_replay = ReplayCounts {
+        hits: 90,
+        misses: vec![
+            ("input_event", 1),
+            ("streaming", 2),
+            ("tick_due", 4),
+            ("hud_unsettled", 3),
+        ],
+    };
+    let text = report.text(None);
+    let mut lines = text
+        .lines()
+        .skip_while(|line| !line.starts_with("HUD publication:"));
+    assert_eq!(
+        lines.nth(1),
+        Some(
+            "Fast replay: 90/100 hit (90.0%) (top misses: tick_due 4, hud_unsettled 3, streaming 2) | raw HAL: 72/90 hit (80.0%) (top misses: ui_unsupported 18)"
+        )
+    );
+    let recent = report.recent.as_mut().unwrap();
+    recent.raw_hal = ReplayCounts::default();
+    recent.fast_replay.misses.clear();
+    assert!(
+        report
+            .text(None)
+            .lines()
+            .any(|line| line == "Fast replay: 90/90 hit (100.0%)")
     );
 }
 

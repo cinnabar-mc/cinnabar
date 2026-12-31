@@ -9,6 +9,7 @@ use web_time::Instant;
 
 pub mod budget_map;
 pub mod history;
+pub(crate) mod replay;
 mod samples;
 pub mod sections;
 pub mod stage;

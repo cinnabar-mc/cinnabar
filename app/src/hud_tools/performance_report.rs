@@ -15,7 +15,7 @@ use client_shell::{
 use crossbeam_channel::{Receiver, TryRecvError};
 use diagnostics::performance_report::{
     Adapter, Build, Display, FrameMap, FrameTimes, HardHitchMeans, Hardware, LaneStages,
-    MenuFrames, Percentiles, PerformanceReport, Recent, Settings, StageRow,
+    MenuFrames, Percentiles, PerformanceReport, Recent, ReplayCounts, Settings, StageRow,
 };
 use render_scene::{
     ChunkOcclusionCulling, FrameLane, GpuFrameTimes, RecentPerformance, RuntimeStage,
@@ -422,7 +422,13 @@ fn recent(profiler: &RuntimeStageProfiler) -> Option<Recent> {
     let frames = recent.frames?;
     let frame_map = frame_map(&recent);
     let named = |(stage, elapsed): (RuntimeStage, Duration)| (stage.name().to_owned(), elapsed);
+    let replay = |counts: render_scene::ReplayCounts| ReplayCounts {
+        hits: counts.hits,
+        misses: counts.misses,
+    };
     Some(Recent {
+        fast_replay: replay(recent.fast_replay),
+        raw_hal: replay(recent.raw_hal),
         menus_only: recent.context == render_model::FrameRateContext::Menus,
         menus: recent.menus.map(|menus| MenuFrames {
             covered: menus.covered,

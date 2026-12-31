@@ -67,6 +67,7 @@ pub(super) struct DebugOverlayState {
     elapsed: Duration,
     frames: u32,
     worst_frame: Duration,
+    replay_elapsed: Duration,
     timing: FrameTiming,
     diagnostic_tick: Option<u128>,
     staging: DebugLines,
@@ -82,9 +83,27 @@ pub(super) struct DebugOverlayState {
 }
 
 impl DebugOverlayState {
-    /// Keep diagnostic sampling and chord handling on full frames.
-    pub(super) fn active(&self) -> bool {
-        self.visible || self.show_chunk_borders || !self.chords.is_empty()
+    /// Hidden timing samples remain pending until the overlay is opened.
+    pub(super) fn refresh_due(&self, elapsed: Duration, delta: Duration) -> bool {
+        self.show_chunk_borders
+            || !self.chords.is_empty()
+            || self.visible
+                && (self.timing_pending
+                    || self.elapsed.saturating_add(delta) >= FRAME_TIMING_WINDOW
+                    || self.diagnostic_tick != Some(diagnostic_tick(elapsed)))
+    }
+
+    /// Record only the time since the previous redraw, including while F3 is hidden.
+    pub(super) fn sample_replay(&mut self, delta: Duration) {
+        self.replay_elapsed += delta;
+        let updated = self.sample_frame(delta);
+        self.timing_pending |= updated;
+    }
+
+    /// The restored simulation clock includes the redraw intervals sampled above.
+    fn sample_full(&mut self, delta: Duration) -> bool {
+        let replay = std::mem::take(&mut self.replay_elapsed);
+        self.sample_frame(delta.saturating_sub(replay))
     }
 
     /// Samples every frame without formatting or allocating.
@@ -284,6 +303,11 @@ struct DebugContext<'w, 's> {
     window: Query<'w, 's, (&'static Window, &'static CursorOptions), With<PrimaryWindow>>,
 }
 
+/// World details refresh once per simulation interval.
+fn diagnostic_tick(elapsed: Duration) -> u128 {
+    elapsed.as_nanos() / simulation_clock::TICK_DURATION.as_nanos()
+}
+
 /// Publish sampled diagnostics only while the overlay is visible.
 fn publish_debug_overlay(
     keys: Res<ButtonInput<KeyCode>>,
@@ -294,7 +318,7 @@ fn publish_debug_overlay(
     mut mod_scene: Option<ResMut<render_scene::ModRenderScene>>,
     context: DebugContext,
 ) {
-    let timing_updated = state.sample_frame(time.delta());
+    let timing_updated = state.sample_full(time.delta());
     state.timing_pending |= timing_updated;
     let menu = context.menu.as_deref();
     let settings = menu.map(client_shell::menu::MenuRuntime::settings_snapshot);
@@ -342,8 +366,8 @@ fn publish_debug_overlay(
     if !state.visible {
         return;
     }
-    let tick = time.elapsed().as_nanos() / simulation_clock::TICK_DURATION.as_nanos();
-    if !toggled && state.diagnostic_tick == Some(tick) {
+    let tick = diagnostic_tick(time.elapsed());
+    if !toggled && !state.timing_pending && state.diagnostic_tick == Some(tick) {
         return;
     }
     if let (Some(player), Some(ui)) = (context.player.as_deref(), context.ui.as_deref())
