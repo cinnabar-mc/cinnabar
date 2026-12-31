@@ -14,13 +14,25 @@ pub const COMMAND_MACRO_COUNT: usize = 10;
 /// Row-index base the settings UI uses to route macro rows out of the keybinding lists.
 const MACRO_OFFSET: usize = 0xc000;
 /// Persisted name prefix shared by macro rows and gameplay collision checks.
-pub(super) const MACRO_KEY_PREFIX: &str = "key.macro";
+const MACRO_KEY_PREFIX: &str = "key.macro";
 /// Stored commands share the outbound chat packet's byte budget.
 pub const MAX_COMMAND_MACRO_BYTES: usize = ui::MAX_CHAT_INPUT_BYTES;
 
 /// Persisted key name for one macro slot's binding.
-fn macro_key_name(index: usize) -> String {
-    format!("{MACRO_KEY_PREFIX}{}", index + 1)
+fn macro_key_name(index: usize, full: bool) -> String {
+    let layout = if full {
+        super::full_keyboard::PREFIX
+    } else {
+        ""
+    };
+    format!("{layout}{MACRO_KEY_PREFIX}{}", index + 1)
+}
+
+/// Macro bindings stay local for both keyboard layouts.
+pub(super) fn is_macro(name: &str) -> bool {
+    name.strip_prefix(super::full_keyboard::PREFIX)
+        .unwrap_or(name)
+        .starts_with(MACRO_KEY_PREFIX)
 }
 
 /// The macro slot a settings row routes to, when it points at one.
@@ -86,7 +98,7 @@ impl SettingsOptions {
             return None;
         }
         self.keys
-            .get(&macro_key_name(index))
+            .get(&macro_key_name(index, self.full_keyboard()))
             .and_then(|code| decode_control(*code))
             .filter(|control| !is_gamepad(*control))
     }
@@ -102,7 +114,8 @@ impl SettingsOptions {
         let Some(code) = encode_control(control) else {
             return false;
         };
-        self.keys.insert(macro_key_name(index), code);
+        self.keys
+            .insert(macro_key_name(index, self.full_keyboard()), code);
         true
     }
 
@@ -111,7 +124,9 @@ impl SettingsOptions {
         if index >= COMMAND_MACRO_COUNT {
             return false;
         }
-        self.keys.remove(&macro_key_name(index)).is_some()
+        self.keys
+            .remove(&macro_key_name(index, self.full_keyboard()))
+            .is_some()
     }
 
     /// Finds the first armed macro bound to `control`, if its command is set.

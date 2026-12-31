@@ -806,6 +806,12 @@ pub(super) const STATES: &[State] = &[
         fixture: settings_screens::settings_keyboard,
     },
     State {
+        name: "settings-keyboard-full",
+        size: SIZE,
+        gui_scale: GUI_SCALE,
+        fixture: settings_screens::settings_keyboard_full,
+    },
+    State {
         name: "settings-general",
         size: SIZE,
         gui_scale: GUI_SCALE,

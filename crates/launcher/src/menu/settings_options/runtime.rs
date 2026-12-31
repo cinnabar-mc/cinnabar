@@ -77,6 +77,8 @@ impl SettingsOptions {
         settings.video.horizontal_fov_degrees = self.value(SettingId::FieldOfView) as f32;
         settings.video.brightness = self.value(SettingId::Gamma) as f32 / 100.0;
         settings.video.distortion_scale = self.value(SettingId::ScreenDistortion) as f32 / 100.0;
+        settings.controls.keyboard_look_sensitivity =
+            self.value(SettingId::SmoothRotationSpeed) as f32 / 100.0;
         settings.controls.gamepad_look_sensitivity =
             self.value(SettingId::ControllerSensitivity) as f32 / 100.0;
         settings.controls.touch_look_sensitivity = (self.value(SettingId::TouchSensitivity) as f32

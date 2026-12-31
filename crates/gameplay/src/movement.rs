@@ -76,7 +76,7 @@ pub use outbox::{
 };
 pub(crate) use physics::Edit;
 pub use physics::{
-    LocalPhysicsController, LocalPhysicsFrame, MAX_LOCAL_PHYSICS_TICKS_PER_FRAME,
+    KeyboardCamera, LocalPhysicsController, LocalPhysicsFrame, MAX_LOCAL_PHYSICS_TICKS_PER_FRAME,
     MovementEffectSource, PhysicsCorrectionMode, PhysicsCorrectionOutcome, PhysicsMotionSample,
     PhysicsMovementSample, PhysicsSampleContext, physics_movement_input, player_pose_eye_drop,
 };

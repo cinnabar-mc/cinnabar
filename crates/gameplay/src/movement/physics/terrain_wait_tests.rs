@@ -597,6 +597,82 @@ fn a_server_ease_waits_for_terrain() {
     assert_eq!(eased, [1.5, 2.5, 3.5]);
 }
 
+#[test]
+fn full_keyboard_turns_live_aim_while_terrain_wait_holds_the_body_and_controls() {
+    let (mut physics, world, walked) = teleported_after(walking(0.0));
+    let (input, mut context) = idle();
+    context.keyboard_look = semantic_input::KeyboardLook::Turn {
+        yaw: 15.0,
+        pitch: -15.0,
+    };
+    let frame = physics.advance_with_context(Duration::from_millis(100), input, context, &world);
+    assert_eq!(frame.samples.len(), 2);
+    for (sample, angle) in frame.samples.iter().zip([15.0, 30.0]) {
+        assert_eq!(sample.live_facing(), [-angle, angle]);
+        assert_eq!(sample.head_yaw, angle);
+        assert_eq!([sample.pitch, sample.yaw], [walked.pitch, walked.yaw]);
+        assert_eq!(sample.move_vector, walked.move_vector);
+        assert_eq!(sample.camera_orientation, walked.camera_orientation);
+    }
+    let mut shown = None;
+    physics.publish_eased_rotation(|aim| {
+        shown = Some(aim);
+        aim
+    });
+    assert_eq!(shown, Some([30.0, -30.0]));
+}
+
+#[test]
+fn full_keyboard_orbit_keeps_the_physical_pitch_while_a_server_ease_waits_for_terrain() {
+    use semantic_input::KeyboardLook;
+
+    // A displayed orbit always faces upright, even while the server turns past vertical.
+    struct Orbit([f32; 2]);
+    impl KeyboardCamera for Orbit {
+        fn preview_turn(&self, look: KeyboardLook, eased: Option<[f32; 2]>) -> Option<[f32; 2]> {
+            let KeyboardLook::Turn { yaw, pitch } = look else {
+                return None;
+            };
+            let [heading, tilt] = eased.unwrap_or(self.0);
+            Some([heading + yaw, tilt + pitch])
+        }
+
+        fn commit_turn(&mut self, aim: [f32; 2]) {
+            self.0 = sim::upright_aim(aim);
+        }
+    }
+
+    let world = Ground::default();
+    let mut physics = LocalPhysicsController::default();
+    let start = [0.5, PLAYER_NETWORK_OFFSET, 0.5];
+    physics.reanchor_network_position(start, 100, true);
+    assert!(physics.start_server_movement_lerp(start, true, Default::default(), &world));
+    physics.set_server_movement_lerp_rotation([0.0, 170.0]);
+    let mut orbit = Orbit([0.0, 80.0]);
+    let (mut input, mut context) = idle();
+    context.keyboard_look = KeyboardLook::Turn {
+        yaw: 4.5,
+        pitch: 0.0,
+    };
+    let pitches = [false, true, false, false].map(|missing| {
+        world.missing.set(missing);
+        input.yaw_degrees = f64::from(orbit.0[0]);
+        context.pitch = orbit.0[1];
+        let frame = physics.advance_with_speed_updates(
+            simulation_clock::TICK_DURATION,
+            input,
+            context,
+            &[],
+            &world,
+            &mut NoMovementEffects,
+            &mut Some(&mut orbit),
+        );
+        physics.publish_eased_rotation(sim::upright_aim);
+        frame.samples[0].pitch
+    });
+    assert_eq!(pitches, [110.0, 110.0, 140.0, 170.0]);
+}
+
 /// A jump that meets missing terrain is still in progress after a correction inside the wait.
 #[test]
 fn corrections_keep_the_jump_a_wait_interrupted() {

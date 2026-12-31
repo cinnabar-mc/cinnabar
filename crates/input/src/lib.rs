@@ -9,6 +9,7 @@ mod desktop;
 mod device;
 pub mod finalized;
 pub mod identity;
+mod keyboard_look;
 mod ordered;
 mod router;
 
@@ -19,7 +20,8 @@ pub use action::{
 pub use axes::{clamp_movement_vector, radial_deadzone};
 pub use binding::{
     ActionBinding, AxisDirection, BindingError, ControlSettings, DEFAULT_GAMEPAD_DEADZONE,
-    DEFAULT_LOOK_SENSITIVITY, InputChord, MAX_BINDINGS, ModifierChord, MouseAxis, PhysicalControl,
+    DEFAULT_KEYBOARD_SENSITIVITY, DEFAULT_LOOK_SENSITIVITY, InputChord, MAX_BINDINGS,
+    ModifierChord, MouseAxis, PhysicalControl,
 };
 pub use desktop::{KEYBOARD_USAGES, KeyboardKey, ScrollUnit};
 pub use device::{
@@ -28,6 +30,7 @@ pub use device::{
     MAX_MOUSE_BUTTONS, MAX_TOUCH_CONTACTS, MAX_TOUCH_CONTROLS, TouchAxis, TouchContact,
     TouchControl, TouchControlKind, TouchControlLayout, TouchLayoutError,
 };
+pub use keyboard_look::KeyboardLook;
 pub use ordered::{ActionButtons, ActionEvent, DesktopEvent, DesktopEvents, OrderedActions};
 pub use router::{MAX_LOOK_DELTA_PER_FRAME, RouterError, SemanticInputRouter};
 

@@ -148,6 +148,7 @@ impl Motion {
             sprint: actions.phases[Action::Sprint as usize],
             sneak: actions.phases[Action::Sneak as usize],
             fly_up_slow: actions.phases[Action::FlyUpSlow as usize],
+            keyboard_look: Default::default(),
             fly_down_slow: actions.phases[Action::FlyDownSlow as usize],
             toggle_sprint: false,
             always_sprint: false,

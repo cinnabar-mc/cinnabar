@@ -65,6 +65,9 @@ impl LocalPhysicsController {
         context: &mut PhysicsSampleContext,
     ) {
         let locks = context.input.locks;
+        if locks.blocks(ClientInputLock::Camera) {
+            context.keyboard_look = Default::default();
+        }
         if locks.blocks(ClientInputLock::Jump) {
             context.touch_auto_jump = false;
             input.jumping = false;

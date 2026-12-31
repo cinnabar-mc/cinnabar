@@ -190,3 +190,107 @@ fn a_frame_a_nanosecond_before_a_tick_keeps_its_share_of_the_turn() {
     let [_, pitch] = physics.frame_aim([0.0, 0.0]);
     assert!(pitch > 0.0 && pitch < 1.0e-5, "{pitch}");
 }
+
+#[test]
+fn full_keyboard_turns_once_per_tick_and_preserves_the_last_drawn_pick() {
+    use semantic_input::KeyboardLook;
+    let aim = [-30.0, 150.0];
+    let mut frame = looking(100, aim, drawn(aim));
+    frame.keyboard_look = KeyboardLook::Turn {
+        yaw: 45.0,
+        pitch: -45.0,
+    };
+    let ticker = queued([frame]);
+    let sent = ticker.pending_snapshots();
+    assert_eq!(sent.len(), 2);
+    for (input, expected) in sent.iter().zip([[-75.0, -165.0], [-90.0, -120.0]]) {
+        assert_eq!([input.pitch, input.yaw], expected);
+        assert_looks_along(input.interact_rotation, aim);
+    }
+}
+
+#[test]
+fn full_keyboard_center_levels_pitch_unless_the_camera_is_locked() {
+    use protocol::{ClientInputLock, ClientInputLocks};
+    for (lock, expected) in [(0, 0.0), (ClientInputLock::Camera as u32, 27.0)] {
+        let mut frame = looking(50, [27.0, 80.0], None);
+        frame.keyboard_look = semantic_input::KeyboardLook::Center;
+        frame.facts.input_locks = ClientInputLocks::from_bits(lock);
+        let ticker = queued([frame]);
+        let input = ticker.pending_snapshots()[0];
+        assert_eq!([input.pitch, input.yaw], [expected, 80.0]);
+    }
+}
+
+#[test]
+fn full_keyboard_obeys_the_camera_lock_in_direct_physics_calls() {
+    use protocol::{ClientInputLock, ClientInputLocks};
+    use semantic_input::KeyboardLook;
+
+    let (mut physics, _) = walked_physics(0);
+    let context = PhysicsSampleContext {
+        pitch: 25.0,
+        ..Default::default()
+    };
+    for look in [
+        KeyboardLook::Turn {
+            yaw: 45.0,
+            pitch: -15.0,
+        },
+        KeyboardLook::Center,
+    ] {
+        for locked in [true, false] {
+            let mut context = context;
+            if locked {
+                context.input.locks = ClientInputLocks::from_bits(ClientInputLock::Camera as u32);
+            }
+            context.keyboard_look = look;
+            let frame = physics.advance_with_context(
+                simulation_clock::TICK_DURATION,
+                MovementInput::default(),
+                context,
+                &VersionedFloor(1),
+            );
+            let sample = &frame.samples[0];
+            let expected = match (locked, look) {
+                (true, _) => [0.0, 25.0],
+                (_, KeyboardLook::Center) => [0.0, 0.0],
+                _ => [45.0, 10.0],
+            };
+            assert_eq!([sample.yaw, sample.pitch], expected);
+            let mut shown = None;
+            physics.publish_eased_rotation(|aim| {
+                shown = Some(aim);
+                aim
+            });
+            assert_eq!(shown, (!locked).then_some(expected));
+        }
+    }
+}
+
+#[test]
+fn full_keyboard_horizontal_turns_keep_pitch_through_a_server_ease_past_vertical() {
+    let (mut physics, _) = walked_physics(0);
+    let world = VersionedFloor(1);
+    let position = physics.network_position().unwrap();
+    assert!(physics.start_server_movement_lerp(position, true, Default::default(), &world));
+    physics.set_server_movement_lerp_rotation([0.0, 170.0]);
+    let frame = physics.advance_with_context(
+        simulation_clock::TICK_DURATION * 3,
+        MovementInput::default(),
+        PhysicsSampleContext {
+            pitch: 80.0,
+            keyboard_look: semantic_input::KeyboardLook::Turn {
+                yaw: 15.0,
+                pitch: 0.0,
+            },
+            ..Default::default()
+        },
+        &world,
+    );
+    let pitches: Vec<_> = frame.samples.iter().map(|sample| sample.pitch).collect();
+    assert_eq!(pitches, [110.0, 140.0, 170.0]);
+    for (sample, yaw) in frame.samples.iter().zip([15.0, 22.5, 15.0]) {
+        assert_eq!([sample.yaw, sample.head_yaw], [yaw; 2]);
+    }
+}
