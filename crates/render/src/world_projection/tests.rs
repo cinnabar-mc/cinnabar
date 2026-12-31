@@ -98,3 +98,47 @@ fn a_shader_pack_camera_keeps_the_rounded_eye() {
     assert_ne!(native.clip_from_view, projection());
     assert_eq!(pack.clip_from_view, projection());
 }
+
+#[test]
+fn repeated_replay_projects_from_the_new_eye_without_accumulating_offsets() {
+    use bevy::render::pipelined_rendering::FastRenderFrame;
+    let mut world = World::new();
+    let mut view = drawn_view(
+        DVec3::ZERO,
+        Quat::IDENTITY,
+        CameraPositionRemainder::default(),
+    );
+    view.clip_from_view = projection();
+    let entity = world
+        .spawn((
+            view,
+            EyeRemainder(Vec3::Y * 0.001, Some(256.), false),
+            Frustum::default(),
+        ))
+        .id();
+    let mut schedule = Schedule::default();
+    schedule.add_systems(offset_eyes);
+    schedule.run(&mut world);
+    let patch = crate::fast_replay::tests::patch();
+    world.insert_resource(patch);
+    world.insert_resource(FastRenderFrame(true));
+    let mut expected = drawn_view(
+        patch.camera_translation.as_dvec3() + patch.camera_remainder.as_dvec3(),
+        patch.camera_rotation,
+        CameraPositionRemainder::new(
+            patch.camera_translation.as_dvec3() + patch.camera_remainder.as_dvec3(),
+            patch.camera_translation,
+        ),
+    );
+    expected.clip_from_world =
+        Some(expected.clip_from_view * expected.world_from_view.to_matrix().inverse());
+    for _ in 0..3 {
+        schedule.run(&mut world);
+        let actual = world.get::<ExtractedView>(entity).unwrap();
+        assert_eq!(actual.world_from_view, expected.world_from_view);
+        assert_eq!(actual.clip_from_view, expected.clip_from_view);
+        assert_eq!(actual.clip_from_world, expected.clip_from_world);
+        let far = world.get::<Frustum>(entity).unwrap().half_spaces[ViewFrustum::FAR_PLANE_IDX];
+        assert!((far.normal_d().dot(patch.camera_translation.extend(1.0)) - 256.).abs() < 0.05);
+    }
+}

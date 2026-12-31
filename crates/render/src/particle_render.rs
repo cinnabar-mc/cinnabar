@@ -111,7 +111,9 @@ impl Plugin for ParticleRenderPlugin {
             .add_systems(
                 Render,
                 (
-                    prepare_particle_resources.in_set(RenderSystems::PrepareResources),
+                    prepare_particle_resources
+                        .run_if(crate::fast_replay::full_frame)
+                        .in_set(RenderSystems::PrepareResources),
                     prepare_particle_bind_group.in_set(RenderSystems::PrepareBindGroups),
                     queue_particles
                         .in_set(crate::world_passes::WorldPassSystems)

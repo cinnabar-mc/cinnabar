@@ -40,6 +40,7 @@ mod entity_shadow_render;
 mod extraction;
 pub use entity_shadow_render::EntityShadowRenderPlugin;
 mod far_terrain;
+mod fast_replay;
 pub use far_terrain::FarTerrainRenderPlugin;
 mod gpu_allocation;
 mod gpu_error_policy;

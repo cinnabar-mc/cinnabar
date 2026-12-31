@@ -37,6 +37,12 @@ enum Output {
 }
 
 impl SceneTarget {
+    /// The opaque pass owns depth through discard, without later depth readers.
+    #[cfg(any(target_os = "windows", target_os = "linux", target_os = "android"))]
+    pub(crate) fn opaque_only_depth(&self) -> bool {
+        self.frame.depth == Some(WorldPass::Opaque)
+    }
+
     /// The acquired output, if the scene bypasses Bevy's main texture this frame.
     pub(crate) fn direct_output(&self) -> Option<&DirectOutput> {
         match &self.frame.output {

@@ -20,11 +20,11 @@ pub(crate) enum ChunkPublicationStage {
 pub(in crate::chunk) fn configure_chunk_publication(schedule: &mut Schedule) {
     schedule.configure_sets(
         (
-            ChunkPublicationStage::CoverageBegin,
-            ChunkPublicationStage::FarTiles,
-            ChunkPublicationStage::Attributes,
-            ChunkPublicationStage::Geometry,
-            ChunkPublicationStage::Coverage,
+            ChunkPublicationStage::CoverageBegin.run_if(crate::fast_replay::full_frame),
+            ChunkPublicationStage::FarTiles.run_if(crate::fast_replay::full_frame),
+            ChunkPublicationStage::Attributes.run_if(crate::fast_replay::full_frame),
+            ChunkPublicationStage::Geometry.run_if(crate::fast_replay::full_frame),
+            ChunkPublicationStage::Coverage.run_if(crate::fast_replay::full_frame),
             ChunkPublicationStage::LiquidSort,
             ChunkPublicationStage::ModelSort,
         )

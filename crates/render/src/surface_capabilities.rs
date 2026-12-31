@@ -44,6 +44,7 @@ pub(crate) fn install(render_app: &mut SubApp) {
     render_app.init_resource::<ProbedSurface>().add_systems(
         Render,
         probe_surface_present_modes
+            .run_if(crate::fast_replay::full_frame)
             .run_if(probe_pending)
             .in_set(SurfaceCapabilitiesSet)
             .after(RenderSystems::ExtractCommands)

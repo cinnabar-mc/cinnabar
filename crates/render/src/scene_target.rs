@@ -305,6 +305,8 @@ pub(crate) fn install(app: &mut App) {
     };
     app.add_systems(Last, admit_copy_destination);
     install_formats(app.sub_app_mut(RenderApp));
+    #[cfg(any(target_os = "windows", target_os = "linux", target_os = "android"))]
+    crate::fast_replay::native::install(app.sub_app_mut(RenderApp));
     app.sub_app_mut(RenderApp)
         .add_systems(
             Render,
@@ -315,10 +317,12 @@ pub(crate) fn install(app: &mut App) {
                             pending.0 = needed
                         },
                     )
+                    .run_if(crate::fast_replay::full_frame)
                     .after(crate::present_mode::SurfaceLatencySet)
                     .after(RenderSystems::ExtractCommands)
                     .before(create_surfaces),
                 frame::configure_surface
+                    .run_if(crate::fast_replay::full_frame)
                     .run_if(resource_equals(SurfaceConfigurationPending(true)))
                     .after(create_surfaces)
                     .before(prepare_windows),
@@ -327,7 +331,9 @@ pub(crate) fn install(app: &mut App) {
         .add_systems(
             RenderGraph,
             (
-                frame::plan.in_set(RenderGraphSystems::Begin),
+                frame::plan
+                    .in_set(RenderGraphSystems::Begin)
+                    .before(crate::fast_replay::ReplayDecision),
                 frame::release.in_set(RenderGraphSystems::Finish),
             ),
         )

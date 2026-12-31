@@ -13,7 +13,12 @@ pub(in crate::chunk) fn solid_cull_camera(view: &ExtractedView) -> Option<[f64; 
     let unmirrored = projection.determinant() > 0.0
         && view.world_from_view.affine().matrix3.determinant() > 0.0
         && !view.invert_culling;
-    if view.clip_from_world.is_some() || !perspective || !unmirrored {
+    if !perspective
+        || !unmirrored
+        || view
+            .clip_from_world
+            .is_some_and(|clip| clip != projection * view.world_from_view.to_matrix().inverse())
+    {
         return None;
     }
     let offset = crate::world_projection::projection_eye(projection)?;
@@ -230,6 +235,9 @@ mod tests {
         inverted.invert_culling = true;
         assert_eq!(solid_cull_camera(&inverted), None);
         let mut explicit = view(perspective(), pose);
+        explicit.clip_from_world =
+            Some(explicit.clip_from_view * explicit.world_from_view.to_matrix().inverse());
+        assert_eq!(solid_cull_camera(&explicit), Some([40.5, 70.25, -3.0]));
         explicit.clip_from_world = Some(perspective());
         assert_eq!(solid_cull_camera(&explicit), None);
     }

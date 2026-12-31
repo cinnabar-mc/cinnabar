@@ -262,6 +262,7 @@ impl Plugin for PresentModePolicyPlugin {
         render_app.add_systems(
             Render,
             frame_latency::apply_surface_latency
+                .run_if(crate::fast_replay::full_frame)
                 .in_set(SurfaceLatencySet)
                 .after(RenderSystems::ExtractCommands)
                 .before(create_surfaces),
@@ -270,6 +271,7 @@ impl Plugin for PresentModePolicyPlugin {
         render_app.add_systems(
             Render,
             apply_dx12_present_mode_policy
+                .run_if(crate::fast_replay::full_frame)
                 .in_set(PresentModePolicySet)
                 .after(crate::surface_capabilities::SurfaceCapabilitiesSet)
                 .after(RenderSystems::ExtractCommands)

@@ -113,10 +113,13 @@ fn install(app: &mut App) {
             Render,
             (
                 terrain_items::begin_frame
+                    .run_if(crate::fast_replay::full_frame)
                     .in_set(TerrainItemSessionSet)
                     .after(RenderSystems::ExtractCommands)
                     .before(RenderSystems::Queue),
-                prepare_items.in_set(RenderSystems::PrepareResources),
+                prepare_items
+                    .run_if(crate::fast_replay::full_frame)
+                    .in_set(RenderSystems::PrepareResources),
                 prepare_bind_group
                     .in_set(RenderSystems::PrepareBindGroups)
                     .run_if(|gpu: Res<ItemGpu>| !gpu.draws.is_empty() || gpu.dynamic_count != 0),

@@ -233,6 +233,7 @@ pub(in crate::chunk) fn install(app: &mut App) {
         .add_systems(
             Render,
             upload_gpu_cull
+                .run_if(crate::fast_replay::full_frame)
                 .run_if(bevy::prelude::resource_exists::<GpuCull>)
                 .after(super::plugin::publication_schedule::ChunkPublicationStage::ModelSort)
                 .before(RenderSystems::Queue),

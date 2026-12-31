@@ -126,6 +126,7 @@ pub(crate) fn install_atmosphere(app: &mut App) {
             (
                 prepare_atmosphere_uniform.in_set(RenderSystems::PrepareResources),
                 prepare_atmosphere_textures
+                    .run_if(crate::fast_replay::full_frame)
                     .in_set(RenderSystems::PrepareResources)
                     .run_if(render_scene::startup_work::world_work_allowed),
                 prepare_atmosphere_bind_group.in_set(RenderSystems::PrepareBindGroups),

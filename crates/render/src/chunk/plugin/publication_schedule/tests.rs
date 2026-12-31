@@ -108,3 +108,27 @@ fn chunk_publication_belongs_to_the_prepare_section() {
         Some(RuntimeStage::RenderPrepare)
     );
 }
+
+#[test]
+fn replay_keeps_allocations_and_runs_camera_sorting() {
+    use bevy::render::pipelined_rendering::FastRenderFrame;
+    let mut schedule = Render::base_schedule();
+    configure_chunk_publication(&mut schedule);
+    schedule.add_systems((
+        attributes.in_set(ChunkPublicationStage::Attributes),
+        geometry.in_set(ChunkPublicationStage::Geometry),
+        (|mut frame: ResMut<FramePublication>| frame.drawn_frames += 1)
+            .in_set(ChunkPublicationStage::LiquidSort),
+    ));
+    let mut world = World::new();
+    world.init_resource::<FramePublication>();
+    world.insert_resource(FastRenderFrame(true));
+    schedule.run(&mut world);
+    world.insert_resource(crate::fast_replay::tests::patch());
+    schedule.run(&mut world);
+    assert_eq!(world.resource::<FramePublication>().generation, 1);
+    world.insert_resource(FastRenderFrame(false));
+    schedule.run(&mut world);
+    let frame = world.resource::<FramePublication>();
+    assert_eq!((frame.generation, frame.drawn_frames), (2, 3));
+}

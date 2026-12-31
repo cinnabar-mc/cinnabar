@@ -170,6 +170,7 @@ impl Plugin for ChunkRenderPlugin {
                         .in_set(ChunkPublicationStage::CoverageBegin)
                         .before(super::coverage::begin_terrain_coverage),
                     super::recovery::finish_publication
+                        .run_if(crate::fast_replay::full_frame)
                         .after(crate::upload_staging::UploadGrowth)
                         .after(RenderSystems::PrepareBindGroups)
                         .before(crate::swap_chain::AcquisitionTimers::LateStart)
@@ -178,7 +179,9 @@ impl Plugin for ChunkRenderPlugin {
                         .in_set(ChunkPublicationStage::CoverageBegin),
                     super::coverage::publish_terrain_coverage
                         .in_set(ChunkPublicationStage::Coverage),
-                    publish_graphics_runtime_metadata.in_set(GraphicsMetadataPublication),
+                    publish_graphics_runtime_metadata
+                        .run_if(crate::fast_replay::full_frame)
+                        .in_set(GraphicsMetadataPublication),
                     track_terrain_batch_changes
                         .in_set(RenderSystems::Queue)
                         .before(queue_chunks),
@@ -224,6 +227,7 @@ impl Plugin for ChunkRenderPlugin {
                 |_, schedule| {
                     schedule.add_systems(
                         super::gpu::tint_cache::record_tint_bake
+                            .run_if(crate::fast_replay::full_frame)
                             .run_if(super::gpu::tint_cache::tint_bake_owed)
                             .after(crate::upload_staging::BufferUploads)
                             .before(bevy::core_pipeline::schedule::camera_driver)

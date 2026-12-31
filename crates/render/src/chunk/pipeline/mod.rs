@@ -4,6 +4,8 @@ pub(crate) mod layouts;
 pub(in crate::chunk) mod liquid;
 pub(in crate::chunk) mod model;
 pub(crate) mod opaque;
+#[cfg(any(target_os = "windows", target_os = "linux", target_os = "android"))]
+pub(crate) mod replay;
 pub(in crate::chunk) mod solid;
 pub(in crate::chunk) mod units;
 

@@ -191,6 +191,23 @@ fn stock(
     Some((pipeline, bind_group, offset.offset, key))
 }
 
+/// Return the exact single-draw sky, declining additional layers and unfinished pipelines.
+#[cfg(any(target_os = "windows", target_os = "linux", target_os = "android"))]
+pub(crate) fn replay_sky(
+    world: &World,
+    view: Entity,
+) -> Option<(&wgpu::RenderPipeline, &wgpu::BindGroup, u32)> {
+    let gpu = world.get_resource::<AtmosphereGpu>()?;
+    if sky_overlays(Some(&gpu.uploaded.as_ref()?.0), gpu.skybox_active)
+        .next()
+        .is_some()
+    {
+        return None;
+    }
+    let (pipeline, group, offset, _) = stock(world, view, true)?;
+    Some((pipeline, group, offset))
+}
+
 /// Draws the stock sky, then the stars and finite pack cube when they are ready.
 fn draw_layers<'w>(
     world: &'w World,
@@ -206,6 +223,10 @@ fn draw_layers<'w>(
     pass.set_render_pipeline(stock);
     pass.set_bind_group(0, bind_group, &[offset]);
     pass.draw(0..3, 0..1);
+    #[cfg(any(target_os = "windows", target_os = "linux", target_os = "android"))]
+    if opaque_alpha {
+        crate::fast_replay::native::sky_drawn(world, view);
+    }
     let frame = gpu.uploaded.as_ref().map(|(frame, _)| frame);
     for (stars, skybox) in sky_overlays(frame, gpu.skybox_active) {
         let key = AtmospherePipelineKey {

@@ -135,7 +135,9 @@ fn install(app: &mut App) {
         .add_systems(
             Render,
             (
-                prepare_resources.in_set(RenderSystems::PrepareResources),
+                prepare_resources
+                    .run_if(crate::fast_replay::full_frame)
+                    .in_set(RenderSystems::PrepareResources),
                 prepare_bind_groups
                     .in_set(RenderSystems::PrepareBindGroups)
                     .run_if(vertices::has_draws),
