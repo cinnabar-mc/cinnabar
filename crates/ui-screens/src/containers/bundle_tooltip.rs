@@ -5,7 +5,9 @@
 use std::collections::BTreeMap;
 
 use inventory::inventory_ledger::BundleGrid;
-use json_ui::{DataSource, DrawNode, RectOut, Scalar, ViewState, vanilla::Reference};
+use json_ui::{
+    AnimationRecord, DataSource, DrawNode, RectOut, Scalar, ViewState, vanilla::Reference,
+};
 use protocol::NetworkItemStack;
 use ui::IconRef;
 use ui_engine::engine::{FormEngine, screen::PaintFrame};
@@ -108,7 +110,7 @@ impl BundleTooltip {
     }
 
     /// The tooltip's nodes with its corner at `pointer`, above the screen, its size and offset
-    /// animations sampled on `clocks`. Icons they name append to `icons`.
+    /// animations sampled on `clocks`, and what that sampled. Icons they name append to `icons`.
     pub(super) fn nodes(
         &self,
         (cache, failed): (&mut Option<ScreenCache>, &mut FailedScreens),
@@ -117,7 +119,7 @@ impl BundleTooltip {
         icons: &mut Vec<IconRef>,
         pointer: [f32; 2],
         (frame, clocks): (&mut PaintFrame<'_>, &BTreeMap<String, f64>),
-    ) -> Vec<DrawNode> {
+    ) -> (Vec<DrawNode>, AnimationRecord) {
         let data = self.data(&mut Cells {
             names: items.item_names,
             facts,
@@ -144,11 +146,17 @@ impl BundleTooltip {
                 cache.as_mut()?.animate(env, animator, now, Some(clocks))
             });
             match render {
-                Some(render) => return at_pointer(&render, &view, pointer),
+                Some(render) => {
+                    // The screen's own layout starts another recording.
+                    let mut animator = engine.animator();
+                    animator.record();
+                    let animation = animator.finish_record();
+                    return (at_pointer(&render, &view, pointer), animation);
+                }
                 None => failed.record(engine, TOOLTIP, None),
             }
         }
-        Vec::new()
+        Default::default()
     }
 }
 

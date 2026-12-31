@@ -147,7 +147,7 @@ fn painter() -> impl FnMut(
 
 /// Paints `engine`'s screens at the given time.
 fn painter_of(
-    engine: FormEngine,
+    engine: impl std::borrow::Borrow<FormEngine>,
 ) -> impl FnMut(
     &mut ContainerScreen,
     &dyn ContainerSource,
@@ -158,10 +158,11 @@ fn painter_of(
     let font = ui_engine::test_support::fixture_font();
     let mut layouts = ui::TextLayoutCache::new(128, 1024 * 1024);
     move |screen, source, items, input, now| {
+        let engine = engine.borrow();
         let (mut nodes, mut next) = (Vec::new(), 1);
         let frame = screen
             .paint(
-                &engine,
+                engine,
                 source,
                 items,
                 input,
@@ -354,7 +355,8 @@ fn a_bundle_tooltip_draws_its_icons_at_the_pointer() {
 }
 
 /// What a panel holds is sized from it, so the tooltip must be laid out again as a pack grows the
-/// panel from nothing, though its data and the pointer stay the same.
+/// panel from nothing, though its data and the pointer stay the same. Frames are painted only when
+/// the host would paint them: when the tooltip changed or the last paint no longer holds.
 #[test]
 fn a_bundle_tooltip_follows_its_size_animations() {
     use crate::containers::bundle_tooltip::{BundleCell, BundleTooltip};
@@ -377,7 +379,7 @@ fn a_bundle_tooltip_follows_its_size_animations() {
         glint: false,
         uv: [1, 0, 2, 1],
     };
-    let tooltip = BundleTooltip {
+    let mut tooltip = BundleTooltip {
         name: "Bundle".to_owned(),
         grid: inventory::inventory_ledger::BundleGrid {
             columns: 4,
@@ -400,21 +402,42 @@ fn a_bundle_tooltip_follows_its_size_animations() {
         empty_description: String::new(),
     };
     let (source, inputs) = (source(), Inputs::default());
-    let (mut screen, mut paint) = (ContainerScreen::default(), painter_of(engine));
-    let mut width = |now| {
+    let (mut screen, mut paint) = (ContainerScreen::default(), painter_of(&engine));
+    let mut width = |tooltip: &BundleTooltip, changed: bool, now| {
+        if !changed
+            && screen
+                .retained_paint()
+                .is_some_and(|paint| engine.repeat_retained(paint, now))
+        {
+            engine.animator().end_frame();
+            return None;
+        }
         let input = ContainerInput {
             pointer: Some([100.0, 50.0]),
-            bundle: Some(&tooltip),
+            bundle: Some(tooltip),
             ..inputs.input(ScreenLayout::Personal { book: false })
         };
         let (nodes, frame) = paint(&mut screen, &source, &inputs.items(), input, now);
         let drawn = nodes
             .iter()
-            .find(|node| node.visual() == &icon.visual([255; 4]))?;
-        Some((drawn.bounds().max().x() - drawn.bounds().min().x()) / frame.scale)
+            .find(|node| node.visual() == &icon.visual([255; 4]));
+        Some(drawn.map_or(0.0, |drawn| {
+            (drawn.bounds().max().x() - drawn.bounds().min().x()) / frame.scale
+        }))
     };
-    width(0.0);
-    assert_eq!([0.5, 1.0].map(&mut width), [Some(10.0), Some(20.0)]);
+    let mut grows_from = |tooltip: &BundleTooltip, start: f64| {
+        width(tooltip, true, start);
+        assert_eq!(
+            [0.5, 1.0, 1.5].map(|after| width(tooltip, false, start + after)),
+            [Some(10.0), Some(20.0), None],
+            "from {start}"
+        );
+    };
+    grows_from(&tooltip, 0.0);
+    // A cell that appears over the settled screen grows too.
+    tooltip.grid.rows = 2;
+    tooltip.cells[0].index = 7;
+    grows_from(&tooltip, 2.0);
 }
 
 /// Stationary and pointer-only frames rebuild no rows. A server correction replaces just one.

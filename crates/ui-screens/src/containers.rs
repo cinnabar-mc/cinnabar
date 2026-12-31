@@ -165,6 +165,8 @@ pub struct ContainerScreen {
     inventory: Option<ScreenCache>,
     /// The layout of the last hovered bundle's tooltip.
     bundle: Option<ScreenCache>,
+    /// The animations that layout sampled for the last paint, which holds only while they do.
+    bundle_animation: json_ui::AnimationRecord,
     /// Sources observed by the last closed-inventory preparation.
     prewarmed: Option<preparation::InventoryPreparation>,
     /// At most one closed-screen layout runs in the background.
@@ -317,7 +319,7 @@ impl ContainerScreen {
         let icons = &mut self.bindings.icons;
         let base_icons = icons.len();
         let ledger = source.player().inventory.ledger();
-        let mut overlay = bundle
+        let (mut overlay, bundle_animation) = bundle
             .zip(pointer)
             .map(|(bundle, pointer)| {
                 bundle.nodes(
@@ -404,9 +406,12 @@ impl ContainerScreen {
                     cache, catalog, baseline, reference, &context, &data, &view, root, env, text,
                 )?;
                 let animator = &mut engine.animator();
-                cache.as_mut()?.animate(env, animator, now, Some(clocks))
+                let render = cache.as_mut()?.animate(env, animator, now, Some(clocks));
+                animator.join_layout(&bundle_animation);
+                render
             };
             let reusable = self.painted_hide == hide
+                && self.bundle_animation == bundle_animation
                 && self
                     .paint
                     .matches(&icons[..base_icons], id_aux, dynamic_renderer);
@@ -419,6 +424,7 @@ impl ContainerScreen {
             )
         };
         frame.renderers = caller;
+        self.bundle_animation = bundle_animation;
         icons.truncate(base_icons);
         let repainted = self.paint.retained.paints != paints;
         // A replayed paint draws hover text again only under the host's text or an overlay.

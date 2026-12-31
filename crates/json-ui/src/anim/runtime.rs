@@ -301,6 +301,19 @@ impl Animator {
         self.laid_out = std::mem::replace(&mut self.recording, paint).unwrap_or_default();
     }
 
+    /// Adds `other`, taken from a layout painted over this screen, to what this screen's layout
+    /// sampled, so that the paint that follows holds only while both do.
+    pub fn join_layout(&mut self, other: &AnimationRecord) {
+        let laid_out = &mut self.laid_out;
+        if laid_out.playing || other.playing {
+            laid_out.stop();
+            return;
+        }
+        laid_out.sampled.extend_from_slice(&other.sampled);
+        laid_out.ticked.extend_from_slice(&other.ticked);
+        laid_out.met.extend_from_slice(&other.met);
+    }
+
     /// Whether the control `anims` animates started after its layout sampled it and belongs at
     /// another rect than that layout gave it.
     pub(super) fn outran_layout(&self, anims: &ControlAnims) -> bool {
