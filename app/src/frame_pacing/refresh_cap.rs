@@ -25,12 +25,8 @@ impl RefreshCapWatch {
 }
 
 pub(crate) fn install(app: &mut App) {
-    app.init_resource::<RefreshCapWatch>().add_systems(
-        Last,
-        (watch_refresh_cap, publish_to_menu)
-            .chain()
-            .after(update_frame_pacing),
-    );
+    app.init_resource::<RefreshCapWatch>()
+        .add_systems(Last, watch_refresh_cap.after(update_frame_pacing));
 }
 
 fn watch_refresh_cap(
@@ -41,6 +37,8 @@ fn watch_refresh_cap(
     pacing: Res<FramePacing>,
     profiler: Option<Res<RuntimeStageProfiler>>,
     mut watch: ResMut<RefreshCapWatch>,
+    reflex: Option<Res<render::ReflexPacing>>,
+    menu: Option<ResMut<MenuRuntime>>,
 ) {
     let now = time.elapsed();
     let intent = presentation.intent();
@@ -63,13 +61,6 @@ fn watch_refresh_cap(
         let since = time.last_update()?.checked_sub(now.saturating_sub(since))?;
         profiler.as_ref()?.refresh_cap_frames(since)
     });
-}
-
-fn publish_to_menu(
-    watch: Res<RefreshCapWatch>,
-    reflex: Option<Res<render::ReflexPacing>>,
-    menu: Option<ResMut<MenuRuntime>>,
-) {
     let Some(mut menu) = menu else { return };
     if menu.held_at_refresh() != watch.held() {
         menu.set_held_at_refresh(watch.held());

@@ -1,6 +1,7 @@
 use super::*;
 use client_ui::ui_runtime::SequencedUiEvent;
 use protocol::{FormKind, FormRequestEvent, ServerFormModel, TextMenuForm, UiEvent};
+use std::sync::Arc;
 
 /// Supplies a connected world without needing a renderer or installed UI carrier.
 fn gameplay() -> (UiRuntime, player_state::PlayerState) {

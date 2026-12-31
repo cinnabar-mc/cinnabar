@@ -1,7 +1,7 @@
 //! Client-side weather presentation: eased levels, lightning flash and the precipitation scene.
 
 use bevy::{
-    prelude::{DetectChangesMut, Local, Query, Res, ResMut, Time, Transform, With},
+    prelude::{DetectChanges, DetectChangesMut, Local, Query, Res, ResMut, Time, Transform, With},
     time::Real,
 };
 use chunk_pipeline::WorldStream;
@@ -127,13 +127,10 @@ pub(crate) fn update_precipitation_scene(
     mut picked: Local<Vec<[f32; 3]>>,
 ) {
     let level = frame.rain_level();
-    let stream = client_world.stream();
-    let camera = camera.single().ok();
-    let (Some(stream), Some(camera), true) = (
-        stream,
-        camera,
-        level > 0.0 && frame.sky_kind() == SkyKind::Overworld,
-    ) else {
+    let weather_view = (level > 0.0 && frame.sky_kind() == SkyKind::Overworld)
+        .then(|| client_world.stream().zip(camera.single().ok()))
+        .flatten();
+    let Some((stream, camera)) = weather_view else {
         if !scene.layers.is_empty() {
             scene.layers.clear();
         }
@@ -162,10 +159,10 @@ pub(crate) fn update_precipitation_scene(
                 .map(|(temperature, downfall)| (temperature, downfall, position[1] as i32))
         });
         let averaged = average_precipitation(&samples);
-        mix.0 = PrecipitationMix {
+        mix.set_if_neq(PrecipitationMixResource(PrecipitationMix {
             rain: averaged.rain * level,
             snow: averaged.snow * level,
-        };
+        }));
         let weights = averaged.lattice_weights(level);
         for step in 0..pending {
             let seconds = (tick - (pending - 1 - step)) as f64 / PRECIPITATION_TICKS_PER_SECOND;
@@ -208,20 +205,27 @@ pub(crate) fn update_precipitation_scene(
 
 /// Flashes the sky when a lightning-bolt actor first appears and draws live bolts.
 ///
-/// The scene is marked changed only when it held or now holds bolt records, so frames
-/// without lightning are not re-extracted.
+/// Bolt geometry depends on actor positions and completed ages, independent of camera
+/// interpolation. A replacement scene still needs publication at the same actor revision.
 pub(crate) fn update_lightning(
     client_world: Res<ClientWorld>,
     time: Res<Time<Real>>,
     mut flash: ResMut<LightningFlashState>,
     mut scene: ResMut<LightningScene>,
     mut seen: Local<std::collections::HashSet<i64>>,
+    mut revision: Local<Option<u64>>,
+    mut next: Local<LightningScene>,
 ) {
-    let had_records = !scene.records.is_empty();
-    let records = &mut scene.bypass_change_detection().records;
+    let authority = client_world.stream().map(|stream| stream.authority());
+    let current = authority.map(|authority| authority.actor_store_revision());
+    if *revision == current && !scene.is_changed() {
+        return;
+    }
+    *revision = current;
+    let records = &mut next.records;
     records.clear();
-    if let Some(stream) = client_world.stream() {
-        let bolts = stream.authority().lightning_bolts();
+    if let Some(authority) = authority {
+        let bolts = authority.lightning_bolts();
         seen.retain(|id| bolts.iter().any(|bolt| bolt.unique_id == *id));
         for bolt in bolts {
             if seen.insert(bolt.unique_id) {
@@ -240,7 +244,90 @@ pub(crate) fn update_lightning(
     } else {
         seen.clear();
     }
-    if had_records || !scene.records.is_empty() {
-        scene.set_changed();
+    if *scene != *next {
+        std::mem::swap(&mut *scene, &mut *next);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bevy::prelude::{App, IntoScheduleConfigs, Resource, Update};
+    use protocol::{ActorEvent, ActorKind, ActorSpawnEvent, WorldBootstrap, WorldEvent};
+
+    #[derive(Resource, Default)]
+    struct Publications(Vec<Option<f32>>);
+
+    /// Only changed scenes reach extraction, including the final empty scene.
+    fn observe(scene: Res<LightningScene>, mut publications: ResMut<Publications>) {
+        if scene.is_changed() {
+            publications
+                .0
+                .push(scene.records.first().map(|record| record.intensity));
+        }
+    }
+
+    #[test]
+    fn lightning_wakes_on_spawn_and_tick_then_clears_once_on_leave() {
+        let stream = WorldStream::new(WorldBootstrap {
+            dimension: 0,
+            local_player_runtime_id: 1,
+            local_player_unique_id: 1,
+            player_position: [0.0; 3],
+            world_spawn_position: [0; 3],
+            air_network_id: protocol_ids::SEQUENTIAL_AIR_NETWORK_ID,
+            block_network_ids_are_hashes: false,
+        });
+        let mut app = App::new();
+        app.insert_resource(ClientWorld::with_stream(stream))
+            .init_resource::<LightningScene>()
+            .init_resource::<LightningFlashState>()
+            .init_resource::<Time<Real>>()
+            .init_resource::<Publications>()
+            .add_systems(Update, (update_lightning, observe).chain());
+        app.update();
+        app.update();
+        let bolt = ActorSpawnEvent {
+            dimension: 0,
+            unique_id: -42,
+            runtime_id: 42,
+            kind: ActorKind::Entity {
+                identifier: "minecraft:lightning_bolt".into(),
+            },
+            position: [0.0; 3],
+            velocity: [0.0; 3],
+            pitch: 0.0,
+            yaw: 0.0,
+            head_yaw: 0.0,
+            body_yaw: 0.0,
+            held_item: Default::default(),
+            metadata: Default::default(),
+            attributes: Default::default(),
+            properties: Default::default(),
+            links: Default::default(),
+        };
+        app.world_mut()
+            .resource_mut::<ClientWorld>()
+            .stream_mut()
+            .unwrap()
+            .submit(1, WorldEvent::Actor(ActorEvent::Spawn(bolt)))
+            .unwrap();
+        app.update();
+        app.update();
+        app.world_mut()
+            .resource_mut::<ClientWorld>()
+            .stream_mut()
+            .unwrap()
+            .advance_actor_interpolation_ticks(1);
+        app.update();
+        app.update();
+        app.world_mut().resource_mut::<ClientWorld>().session = None;
+        app.update();
+        app.update();
+        let changes = &app.world().resource::<Publications>().0;
+        assert_eq!(changes.len(), 4);
+        assert_eq!((changes[0], changes[3]), (None, None));
+        assert!(changes[1].is_some() && changes[2].is_some());
+        assert_ne!(changes[1], changes[2]);
     }
 }

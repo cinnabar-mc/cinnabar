@@ -12,9 +12,10 @@ use client_shell::{
     menu::{MenuClipboard, MenuRuntime},
     ui_resources::UiRuntimeResource,
 };
+use crossbeam_channel::{Receiver, TryRecvError};
 use diagnostics::performance_report::{
     Adapter, Build, Display, FrameMap, FrameTimes, HardHitchMeans, Hardware, LaneStages,
-    MenuFrames, Percentiles, PerformanceReport, Recent, Settings, StageRow,
+    MenuFrames, Percentiles, PerformanceReport, Recent, ReplayCounts, Settings, StageRow,
 };
 use launcher::menu::settings_options::SettingId;
 use render_scene::{
@@ -22,11 +23,15 @@ use render_scene::{
     RuntimeStageProfiler, TerrainCulling, TerrainDrawPath, device_memory::GraphicsMemory,
     shaderpack::ShaderPackStatus,
 };
-use std::{sync::Arc, time::Duration};
+use std::{
+    sync::{Arc, LazyLock},
+    time::Duration,
+};
 
 const COPIED: &str = "Performance report copied to the clipboard";
 const NOT_COPIED: &str = "Could not copy the performance report to the clipboard";
 
+<<<<<<< ours
 /// F3+P and the touch utilities request a copy during gameplay. Settings asks through the menu.
 #[derive(Resource, Default, Debug, PartialEq, Eq)]
 pub(crate) enum ReportRequest {
@@ -39,6 +44,41 @@ pub(crate) enum ReportRequest {
 impl session_scope::ProcessScoped for ReportRequest {}
 
 pub(crate) fn configure(app: &mut App) {
+=======
+/// Set by the F3 chord; the settings button asks through the menu.
+#[derive(Resource, Default)]
+pub(super) struct ReportRequest(pub bool, pub Option<Receiver<bool>>);
+
+impl session_scope::ProcessScoped for ReportRequest {}
+
+/// Last configured primary surface depth, or zero before configuration.
+#[derive(Resource, Clone, Default)]
+struct SurfaceLatency(Arc<std::sync::atomic::AtomicU32>);
+
+impl session_scope::ProcessScoped for SurfaceLatency {}
+
+/// Reads back the configuration after surface overrides and acquisition.
+fn record_surface_latency(
+    windows: Query<&bevy::render::view::window::SurfaceData, With<PrimaryWindow>>,
+    latency: Res<SurfaceLatency>,
+) {
+    let depth = windows.single().map_or(0, |surface| {
+        surface.configuration().desired_maximum_frame_latency
+    });
+    latency.0.store(depth, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub(super) fn configure(app: &mut App) {
+    use bevy::render::{Render, RenderApp, RenderSystems};
+    if let Some(renderer) = app.get_sub_app_mut(RenderApp) {
+        let latency = SurfaceLatency::default();
+        renderer.insert_resource(latency.clone()).add_systems(
+            Render,
+            record_surface_latency.in_set(RenderSystems::Cleanup),
+        );
+        app.insert_resource(latency);
+    }
+>>>>>>> theirs
     app.init_resource::<ReportRequest>()
         .add_systems(Last, answer_requests);
 }
@@ -49,10 +89,20 @@ fn answer_requests(
     menu: Option<ResMut<MenuRuntime>>,
     mut commands: Commands,
 ) {
+    if let Some(result) = request.1.as_ref() {
+        let copied = match result.try_recv() {
+            Ok(copied) => copied,
+            Err(TryRecvError::Empty) => return,
+            Err(TryRecvError::Disconnected) => false,
+        };
+        request.1 = None;
+        commands.queue(move |world: &mut World| show_result(world, copied));
+    }
     let pressed = menu.is_some_and(|mut menu| {
         menu.bypass_change_detection()
             .take_performance_report_request()
     });
+<<<<<<< ours
     if pressed || *request != ReportRequest::Idle {
         let source = std::mem::take(&mut *request);
         commands.queue(move |world: &mut World| copy_report(world, source));
@@ -64,6 +114,62 @@ fn copy_report(world: &mut World, source: ReportRequest) {
     let copied = world
         .get_resource_mut::<MenuClipboard>()
         .is_some_and(|mut clipboard| clipboard.write_performance_report(text));
+=======
+    if pressed || request.0 {
+        request.0 = false;
+        let (send, receive) = crossbeam_channel::bounded(1);
+        request.1 = Some(receive);
+        commands.queue(move |world: &mut World| {
+            let Some(mut writer) = world
+                .get_resource::<MenuClipboard>()
+                .map(MenuClipboard::report_writer)
+            else {
+                return;
+            };
+            // Capture the requested frame before a worker can observe later settings or history.
+            let report = sample(world);
+            bevy::tasks::IoTaskPool::get()
+                .spawn(async move {
+                    let text = report_text(report);
+                    let _ = send.send(writer.write_performance_report(text));
+                })
+                .detach();
+        });
+    }
+}
+
+struct Machine {
+    os: String,
+    cpu: Option<String>,
+    memory_bytes: Option<u64>,
+}
+
+#[cfg(test)]
+static PROBES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// Reads stable machine facts once on the worker, but samples power and CPU availability per copy.
+fn report_text(mut report: PerformanceReport) -> String {
+    static MACHINE: LazyLock<Machine> = LazyLock::new(|| {
+        #[cfg(test)]
+        PROBES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        Machine {
+            os: launcher_host::hardware::os_version(),
+            cpu: launcher_host::hardware::cpu_name(),
+            memory_bytes: Some(launcher_host::memory::physical_bytes()).filter(|bytes| *bytes > 0),
+        }
+    });
+    report.build.os.clone_from(&MACHINE.os);
+    report.hardware.cpu.clone_from(&MACHINE.cpu);
+    report.hardware.memory_bytes = MACHINE.memory_bytes;
+    report.hardware.threads = std::thread::available_parallelism().ok().map(usize::from);
+    report.hardware.power = launcher_host::hardware::on_external_power()
+        .map(|external| if external { "AC" } else { "battery" }.to_owned());
+    report.text(crash_report::redact::home().as_deref())
+}
+
+/// Routes the actual write result to the surface visible when the worker finishes.
+fn show_result(world: &mut World, copied: bool) {
+>>>>>>> theirs
     let outcome = if copied { COPIED } else { NOT_COPIED };
     // A visible menu covers chat, and a notice would replace a dialog already open there.
     if let Some(mut menu) = world.get_resource_mut::<MenuRuntime>()
@@ -98,7 +204,7 @@ fn sample(world: &mut World) -> PerformanceReport {
             version: env!("CARGO_PKG_VERSION").to_owned(),
             commit: diagnostics::session::COMMIT.chars().take(12).collect(),
             profile: diagnostics::session::BUILD_PROFILE.to_owned(),
-            os: launcher_host::hardware::os_version(),
+            os: String::new(),
             arch: std::env::consts::ARCH.to_owned(),
         },
         hardware: hardware(world),
@@ -113,11 +219,6 @@ fn sample(world: &mut World) -> PerformanceReport {
 fn hardware(world: &World) -> Hardware {
     let selection = world.get_resource::<crate::app::RendererSelection>();
     Hardware {
-        cpu: launcher_host::hardware::cpu_name(),
-        threads: std::thread::available_parallelism().ok().map(usize::from),
-        memory_bytes: Some(launcher_host::memory::physical_bytes()).filter(|bytes| *bytes > 0),
-        power: launcher_host::hardware::on_external_power()
-            .map(|external| if external { "AC" } else { "battery" }.to_owned()),
         adapters: selection.map_or_else(Vec::new, |selection| {
             selection.adapters.iter().map(adapter).collect()
         }),
@@ -127,6 +228,7 @@ fn hardware(world: &World) -> Hardware {
             .get_resource::<GraphicsMemory>()
             .map(|memory| memory.dedicated_bytes)
             .filter(|bytes| *bytes > 0),
+        ..default()
     }
 }
 
@@ -180,7 +282,16 @@ fn display(world: &mut World) -> Display {
         present_mode: window
             .map_or_else(String::new, |window| format!("{:?}", window.present_mode)),
         frame_latency: window
-            .and_then(|window| window.desired_maximum_frame_latency)
+            .and_then(|window| {
+                world
+                    .get_resource::<SurfaceLatency>()
+                    .and_then(|depth| {
+                        std::num::NonZeroU32::new(
+                            depth.0.load(std::sync::atomic::Ordering::Relaxed),
+                        )
+                    })
+                    .or(window.desired_maximum_frame_latency)
+            })
             .map(std::num::NonZeroU32::get),
         vrr: format!("{} (setting {vrr:?})", timing.vrr.label()),
         frame_cap: timing
@@ -304,6 +415,11 @@ fn frame_map(recent: &RecentPerformance) -> FrameMap {
     FrameMap {
         main_non_tick: recent.main_non_tick.map(spread),
         main_tick: recent.main_tick.map(spread),
+        tick_stages: recent
+            .tick_stages
+            .iter()
+            .map(|(stage, mean)| (stage.name().to_owned(), *mean))
+            .collect(),
         between_updates: recent.between_updates.map(spread),
         lanes: FrameLane::ALL
             .into_iter()
@@ -346,7 +462,13 @@ fn recent(profiler: &RuntimeStageProfiler) -> Option<Recent> {
     let frames = recent.frames?;
     let frame_map = frame_map(&recent);
     let named = |(stage, elapsed): (RuntimeStage, Duration)| (stage.name().to_owned(), elapsed);
+    let replay = |counts: render_scene::ReplayCounts| ReplayCounts {
+        hits: counts.hits,
+        misses: counts.misses,
+    };
     Some(Recent {
+        fast_replay: replay(recent.fast_replay),
+        raw_hal: replay(recent.raw_hal),
         menus_only: recent.context == render_model::FrameRateContext::Menus,
         menus: recent.menus.map(|menus| MenuFrames {
             covered: menus.covered,
@@ -386,6 +508,27 @@ mod tests {
     use launcher::menu::{MenuAction, settings_support::SupportAction};
     use std::sync::Mutex;
 
+    #[test]
+    fn report_prefers_configured_depth_and_tracks_withdrawal() {
+        let mut world = World::new();
+        world.spawn((
+            PrimaryWindow,
+            Window {
+                present_mode: bevy::window::PresentMode::Immediate,
+                desired_maximum_frame_latency: std::num::NonZeroU32::new(2),
+                ..default()
+            },
+        ));
+        let depth = SurfaceLatency::default();
+        world.insert_resource(depth.clone());
+        for (configured, expected) in [(0, 2), (1, 1), (3, 3), (2, 2)] {
+            depth
+                .0
+                .store(configured, std::sync::atomic::Ordering::Relaxed);
+            assert_eq!(display(&mut world).frame_latency, Some(expected));
+        }
+    }
+
     /// An Auto launch; the report never reads it.
     fn renderer_state() -> launcher::menu::settings_options::restart::RendererState {
         launcher::menu::settings_options::restart::RendererState::new(
@@ -398,6 +541,7 @@ mod tests {
 
     /// Builds the report systems with a captured clipboard, and `menu` when given.
     fn report_app(menu: Option<MenuRuntime>) -> (App, Arc<Mutex<Vec<String>>>) {
+        bevy::tasks::IoTaskPool::get_or_init(bevy::tasks::TaskPool::new);
         let copied = Arc::new(Mutex::new(Vec::new()));
         let writer = Arc::clone(&copied);
         let mut app = App::new();
@@ -416,6 +560,22 @@ mod tests {
         (app, copied)
     }
 
+    /// Drives completion through the same Last schedule as a live copy.
+    fn await_notice(app: &mut App) {
+        test_time::eventually("performance report result", || {
+            app.update();
+            app.world()
+                .get_resource::<MenuRuntime>()
+                .is_some_and(MenuRuntime::dialog_open)
+                || !app
+                    .world()
+                    .resource::<UiRuntimeResource>()
+                    .chat()
+                    .messages()
+                    .is_empty()
+        });
+    }
+
     #[test]
     fn a_request_copies_one_report_and_confirms_in_chat() {
         let (mut app, copied) = report_app(None);
@@ -423,7 +583,7 @@ mod tests {
         assert!(copied.lock().unwrap().is_empty());
         *app.world_mut().resource_mut::<ReportRequest>() = ReportRequest::Keyboard;
         app.update();
-        app.update();
+        await_notice(&mut app);
         let copied = copied.lock().unwrap();
         assert_eq!(copied.len(), 1);
         assert!(copied[0].contains(env!("CARGO_PKG_VERSION")));
@@ -436,6 +596,7 @@ mod tests {
         );
     }
 
+<<<<<<< ours
     /// A keyboard copy on a touch device still uses the debug chat line alone.
     #[test]
     fn keyboard_copy_does_not_trigger_the_gem_toast() {
@@ -452,6 +613,56 @@ mod tests {
         let ui = app.world().resource::<UiRuntimeResource>();
         assert_eq!(ui.chat().messages().len(), 1);
         assert!(ui.hud().toasts().is_empty());
+=======
+    #[test]
+    fn two_copies_share_one_machine_probe() {
+        let (mut app, copied) = report_app(None);
+        for count in 1..=2 {
+            app.world_mut().resource_mut::<ReportRequest>().0 = true;
+            test_time::eventually("clipboard write", || {
+                app.update();
+                copied.lock().unwrap().len() == count
+            });
+        }
+        assert_eq!(copied.lock().unwrap().len(), 2);
+        assert_eq!(PROBES.load(std::sync::atomic::Ordering::Relaxed), 1);
+    }
+
+    #[test]
+    fn a_pending_writer_leaves_frames_free_and_delays_confirmation() {
+        let (mut app, _) = report_app(None);
+        let (release, wait) = crossbeam_channel::bounded(1);
+        let (started, writing) = crossbeam_channel::bounded(1);
+        let main = std::thread::current().id();
+        app.insert_resource(MenuClipboard::with_access(
+            |_| None,
+            move |_| {
+                started.send(()).unwrap();
+                std::thread::current().id() != main && wait.recv().is_ok()
+            },
+        ));
+        app.world_mut().resource_mut::<ReportRequest>().0 = true;
+        app.update();
+        test_time::eventually("background clipboard write", || writing.try_recv().is_ok());
+        app.update();
+        assert!(
+            app.world()
+                .resource::<UiRuntimeResource>()
+                .chat()
+                .messages()
+                .is_empty()
+        );
+        release.send(()).unwrap();
+        await_notice(&mut app);
+        assert!(
+            app.world()
+                .resource::<UiRuntimeResource>()
+                .chat()
+                .messages()[0]
+                .message
+                .ends_with(COPIED)
+        );
+>>>>>>> theirs
     }
 
     /// Bevy's mode alone mislabels both macOS fullscreen settings.
@@ -526,7 +737,7 @@ mod tests {
                 SupportAction::CopyPerformanceReport,
             ));
         app.update();
-        app.update();
+        await_notice(&mut app);
         let copied = copied.lock().unwrap();
         assert_eq!(copied.len(), 1);
         assert!(copied[0].contains(env!("CARGO_PKG_VERSION")));
@@ -552,7 +763,7 @@ mod tests {
             .activate(MenuAction::SettingsSupport(
                 SupportAction::CopyPerformanceReport,
             ));
-        app.update();
+        await_notice(&mut app);
         let menu = app.world().resource::<MenuRuntime>();
         assert!(menu.dialog_open());
         assert_eq!(menu.view().message.as_deref(), Some(NOT_COPIED));
@@ -563,8 +774,13 @@ mod tests {
     fn a_failed_copy_is_reported_as_a_failure() {
         let (mut app, _) = report_app(None);
         app.insert_resource(MenuClipboard::with_access(|_| None, |_| false));
+<<<<<<< ours
         *app.world_mut().resource_mut::<ReportRequest>() = ReportRequest::Keyboard;
         app.update();
+=======
+        app.world_mut().resource_mut::<ReportRequest>().0 = true;
+        await_notice(&mut app);
+>>>>>>> theirs
         let ui = app.world().resource::<UiRuntimeResource>();
         let messages = ui.chat().messages();
         assert_eq!(messages.len(), 1);
@@ -732,6 +948,8 @@ mod tests {
             (RuntimeStage::ActorPoseSampling, 1),
             (RuntimeStage::ActorBodySampling, 2),
             (RuntimeStage::ActorEquipment, 3),
+            (RuntimeStage::ActorEffects, 1),
+            (RuntimeStage::ActorAttachments, 1),
             (RuntimeStage::ActorPreparation, 6),
             (RuntimeStage::UpdateGameplay, 1),
             (RuntimeStage::MainUpdate, 10),
@@ -754,13 +972,17 @@ mod tests {
         world.insert_resource(profiler);
         let text = sample(&mut world).text(None);
         for expected in [
+            "Render thread: 9.00 ms median | 9.00 ms p99",
             "Main (non-tick): none | Main (tick): 12.00 ms median / 12.00 ms p99 / 12.00 ms mean (1 frames)\n",
+            "Tick stages (mean per tick): main_update 10.000 ms, actor_preparation 6.000 ms",
             "Main stages (mean per frame)\n\
              - main_update 10.00 ms\n\
              \x20 - actor_preparation 6.00 ms\n\
              \x20   - actor_equipment 3.00 ms\n\
              \x20   - actor_body_sampling 2.00 ms\n\
              \x20     - actor_pose_sampling 1.00 ms\n\
+             \x20   - actor_effects 1.00 ms\n\
+             \x20     - actor_attachments 1.00 ms\n\
              \x20 - actor_publication 3.00 ms\n\
              \x20   - actor_animation 2.00 ms\n\
              \x20 - update_gameplay 1.00 ms\n\

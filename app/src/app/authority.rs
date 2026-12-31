@@ -2,6 +2,28 @@
 use super::*;
 use crate::runtime::world::{advance_dimension_transfer, drain_committed_ui_before_authority};
 use crate::ui_runtime::idle_screens::{IdleScreenReaders, screen_readers_due};
+use crate::{camera::freeform_pick::FreeformPickPoint, semantic_controls::SemanticTouchTargets};
+use bevy::{
+    input::touch::TouchInput,
+    prelude::{Local, Messages, Res},
+};
+
+/// Keep delayed gestures running through their last active frame. While disabled,
+/// drain retained messages so re-enabling touch cannot replay a desktop tap.
+fn touch_due(
+    presentation: Option<Res<UiPresentationResource>>,
+    messages: Option<Res<Messages<TouchInput>>>,
+    targets: Res<SemanticTouchTargets>,
+    point: Option<Res<FreeformPickPoint>>,
+    mut previously_enabled: Local<bool>,
+) -> bool {
+    let enabled = presentation.is_some_and(|view| view.touch_controls_enabled());
+    std::mem::replace(&mut *previously_enabled, enabled)
+        || enabled
+        || !targets.is_empty()
+        || point.is_some_and(|point| point.0.is_some())
+        || messages.is_some_and(|messages| !messages.is_empty())
+}
 
 /// UI readers that leave the whole frame's input to a server experience's consent prompt.
 ///
@@ -19,7 +41,9 @@ pub(super) struct WorldIngress;
 /// finger lifts, on a frame that may carry no raw input, and the reader must still see that press.
 pub(crate) fn world_inventory_keys()
 -> bevy::ecs::schedule::ScheduleConfigs<bevy::ecs::system::ScheduleSystem> {
-    drive_world_inventory_keys.in_set(OrdinaryInputSet)
+    drive_world_inventory_keys
+        .in_set(OrdinaryInputSet)
+        .in_set(IdleScreenReaders)
 }
 
 pub(crate) fn configure_client_authority_systems(app: &mut App) {
@@ -64,7 +88,10 @@ pub(crate) fn configure_client_authority_systems(app: &mut App) {
     .init_resource::<client_shell::ui_resources::FrameInputOwner>()
     .add_systems(
         Update,
-        (drive_gameplay_touch_targets, collect_raw_input)
+        (
+            drive_gameplay_touch_targets.run_if(touch_due),
+            collect_raw_input,
+        )
             .chain()
             .in_set(ClientFrameSet::RawInput),
     )
@@ -91,7 +118,9 @@ pub(crate) fn configure_client_authority_systems(app: &mut App) {
             drive_command_block
                 .in_set(OrdinaryInputSet)
                 .in_set(IdleScreenReaders),
-            drive_server_form_input.in_set(OrdinaryInputSet),
+            drive_server_form_input
+                .in_set(OrdinaryInputSet)
+                .in_set(IdleScreenReaders),
             // Runs while consent owns input too, to drain the ordered events it must not replay.
             crate::ui_runtime::data_driven::drive_data_driven_input,
             crate::ui_runtime::emotes::drive_emote_input.in_set(IdleScreenReaders),
@@ -103,7 +132,9 @@ pub(crate) fn configure_client_authority_systems(app: &mut App) {
             drive_chat_keyboard_input
                 .in_set(OrdinaryInputSet)
                 .before(client_state::ShellFrameSet::MenuInput),
-            drive_inventory_ui_actions.after(client_state::ShellFrameSet::MenuInput),
+            drive_inventory_ui_actions
+                .in_set(IdleScreenReaders)
+                .after(client_state::ShellFrameSet::MenuInput),
             drive_menu_services,
             crate::session::hide_window_before_exit,
             drive_session.in_set(client_state::ShellFrameSet::Session),
@@ -178,4 +209,32 @@ pub(crate) fn configure_emote_swing_cancellation(app: &mut App) {
             .after(ClientFrameSet::NetworkSend)
             .before(ClientFrameSet::ActorPreparation),
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bevy::prelude::ResMut;
+    use semantic_input::touch;
+
+    #[test]
+    fn desktop_skips_touch_until_a_control_needs_retiring() {
+        use bevy::prelude::{App, IntoScheduleConfigs, Update};
+        let mut app = App::new();
+        app.init_resource::<SemanticTouchTargets>().add_systems(
+            Update,
+            (|mut targets: ResMut<SemanticTouchTargets>| {
+                assert!(!targets.is_empty());
+                targets.release_all();
+            })
+            .run_if(touch_due),
+        );
+        app.update();
+        app.world_mut()
+            .resource_mut::<SemanticTouchTargets>()
+            .set(1, touch::JOYSTICK);
+        app.update();
+        assert!(app.world().resource::<SemanticTouchTargets>().is_empty());
+        app.update();
+    }
 }

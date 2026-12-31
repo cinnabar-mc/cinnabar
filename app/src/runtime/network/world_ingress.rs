@@ -39,7 +39,7 @@ fn spawn_registry_compile(work: Box<dyn FnOnce() + Send>) {
     client_runtime::pack_jobs::item_registry(work);
 }
 
-/// Drains available lanes while the stream preserves dependencies and transfer barriers.
+/// Reports ingress even when a dependency or transfer barrier delays its world commit.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn drain(
     network: &mut NetworkHandle<PackApplication>,
@@ -48,7 +48,8 @@ pub(super) fn drain(
     player_runtime: &mut ResMut<PlayerRuntime>,
     ui_runtime: &mut ResMut<UiRuntimeResource>,
     #[cfg(feature = "acceptance")] acceptance: &mut ResMut<AcceptanceRun>,
-) {
+) -> bool {
+    let mut received = false;
     let mut drain = WorldIngressDrain::new(Instant::now() + WORLD_INGRESS_DRAIN_BUDGET);
     if let Some(stream) = client_world.stream_mut() {
         stream.begin_ingress();
@@ -88,6 +89,7 @@ pub(super) fn drain(
                 };
             (ingress, None)
         };
+        received = true;
         if prepared_filters.is_none()
             && let Some(trace) = bridge::latency_trace::active()
         {
@@ -261,6 +263,7 @@ pub(super) fn drain(
         stream.finish_ingress();
         client_runtime::item_diagnostics::equipment(stream.take_equipment_notices());
     }
+    received
 }
 
 /// Commits local inventory events, returning only events that still need world submission.

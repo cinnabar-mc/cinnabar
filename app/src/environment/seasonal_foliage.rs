@@ -11,6 +11,9 @@ pub(crate) fn update_seasonal_foliage(
     mut client_world: ResMut<ClientWorld>,
     mut active: ResMut<ChunkBiomeTints>,
 ) {
+    if ticks.rain.is_empty() {
+        return;
+    }
     let Some(stream) = client_world.stream_mut() else {
         return;
     };

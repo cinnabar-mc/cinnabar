@@ -206,15 +206,17 @@ pub(crate) fn update_atmosphere_frame(
     };
     let next_frame = apply_boss_environment(next_frame, medium.0, state);
     // The player's switch also covers distance fog requested by a boss.
-    *frame = if can_suppress_fog
-        && options
-            .as_ref()
-            .is_some_and(|options| options.value(SettingId::RenderFog) == 0)
-    {
-        next_frame.without_distance_fog()
-    } else {
-        next_frame
-    };
+    frame.set_if_neq(
+        if can_suppress_fog
+            && options
+                .as_ref()
+                .is_some_and(|options| options.value(SettingId::RenderFog) == 0)
+        {
+            next_frame.without_distance_fog()
+        } else {
+            next_frame
+        },
+    );
     let mut sunrise = frame.sunrise_band();
     for c in &mut sunrise[..3] {
         *c = if *c <= 0.0031308 {

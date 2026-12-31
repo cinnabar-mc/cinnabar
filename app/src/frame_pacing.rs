@@ -180,10 +180,15 @@ pub(crate) fn update_frame_pacing(
         }
     }
     let focused = primary.is_none_or(|(_, window)| window.focused);
-    if let Some(profiler) = &environment.profiler {
-        profiler.set_frame_context(environment.shown());
-    }
     let context = environment.context(runtime.ignore_window_state);
+    if let Some(profiler) = &environment.profiler {
+        // Diagnostic runs can lift the menu limit while still reporting menu samples separately.
+        profiler.set_frame_context(if runtime.ignore_window_state {
+            environment.shown()
+        } else {
+            context
+        });
+    }
     let video = &settings.user_settings_update().1.video;
     let mut next = runtime.pacing(
         presentation.intent(),

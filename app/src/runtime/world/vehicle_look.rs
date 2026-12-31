@@ -33,6 +33,11 @@ pub(crate) fn follow_vehicle_look(
             authority.local_vehicle_revision(),
         ))
     });
+    if lock.is_none() {
+        // Forget a previous mount without decomposing or dirtying the free camera.
+        let _ = follow.turn(0.0, None);
+        return;
+    }
     follow.follow(&mut view, lock);
 }
 
