@@ -172,15 +172,17 @@ impl LocalPhysicsController {
             let movement_lerp = self.easing.movement_lerp;
             let entry_aim = sim::upright_aim(rotation);
             let look = context.keyboard_look;
-            let rig_aim = match look {
+            let preview_orbit = |eased| match look {
                 KeyboardLook::Idle => None,
                 _ => camera
                     .as_deref()
-                    .and_then(|camera| camera.preview_turn(look)),
+                    .and_then(|camera| camera.preview_turn(look, eased)),
             };
-            let keyboard_turn = |aim| rig_aim.or_else(|| keyboard_aim(aim, look));
             let eased = movement_lerp.and_then(|lerp| lerp.step_rotation(rotation));
-            let mut tick_rotation = keyboard_turn(eased.unwrap_or(rotation)).or(eased);
+            let mut rig_aim = preview_orbit(eased);
+            let mut tick_rotation = rig_aim
+                .or_else(|| keyboard_aim(eased.unwrap_or(rotation), look))
+                .or(eased);
             if rotation_changed {
                 turn(&mut input, &mut context, rotation);
             }
@@ -370,7 +372,8 @@ impl LocalPhysicsController {
                 }
                 (input.yaw_degrees, input.pitch_degrees, context) = unturned;
                 // The server ease waits with travel, but the live device still turns.
-                tick_rotation = keyboard_turn(rotation);
+                rig_aim = preview_orbit(None);
+                tick_rotation = rig_aim.or_else(|| keyboard_aim(rotation, look));
                 if let Some(aim) = tick_rotation {
                     turn(&mut input, &mut context, aim);
                 }

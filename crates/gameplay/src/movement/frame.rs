@@ -656,7 +656,9 @@ impl LocomotionState {
                 delta,
                 input,
                 PhysicsSampleContext {
-                    keyboard_look: if active && !frame.input_authority_released {
+                    // The router has already quarantined stale controls. A new key in
+                    // the same frame as a binding change can still be held here.
+                    keyboard_look: if active {
                         frame.keyboard_look
                     } else {
                         Default::default()

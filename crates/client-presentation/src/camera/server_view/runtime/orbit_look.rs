@@ -2,6 +2,7 @@
 
 use super::{ServerCameraView, Target};
 use crate::camera::PITCH_LIMIT;
+use crate::local_player::bedrock_aim;
 use bevy::prelude::{EulerRot, Quat, Vec2};
 use semantic_input::KeyboardLook;
 
@@ -12,15 +13,33 @@ impl ServerCameraView {
         self.set_follow_orbit_rotation(rotation)
     }
 
-    /// Previews a fixed tick's keyboard look from the follow-orbit rig's own heading.
-    pub fn preview_keyboard_look(&self, look: KeyboardLook) -> Option<Quat> {
+    /// Previews a fixed tick's keyboard look in Bedrock degrees. A server ease takes
+    /// precedence over the retained heading, and the current turn only bounds the axes it moves.
+    pub fn preview_keyboard_look(
+        &self,
+        look: KeyboardLook,
+        eased: Option<[f32; 2]>,
+    ) -> Option<[f32; 2]> {
         let rotation = self.follow_orbit_rotation()?;
+        let [yaw, pitch] = eased.unwrap_or_else(|| bedrock_aim(rotation));
         match look {
             KeyboardLook::Idle => None,
-            KeyboardLook::Center => Some(Quat::from_rotation_y(rotation.to_euler(EulerRot::YXZ).0)),
-            KeyboardLook::Turn { yaw, pitch } => {
-                self.turned_orbit(rotation, Vec2::new(-yaw.to_radians(), -pitch.to_radians()))
+            KeyboardLook::Center => Some([yaw, 0.0]),
+            KeyboardLook::Turn { yaw: dx, pitch: dy } if dx.is_finite() && dy.is_finite() => {
+                let yaw = if dx == 0.0 {
+                    yaw
+                } else {
+                    let rig_yaw = self.limit_orbit_yaw((180.0 - (yaw + dx)).to_radians());
+                    sim::wrap_degrees(180.0 - rig_yaw.to_degrees())
+                };
+                let pitch = if dy == 0.0 {
+                    pitch
+                } else {
+                    (pitch + dy).clamp(-PITCH_LIMIT.to_degrees(), PITCH_LIMIT.to_degrees())
+                };
+                Some([yaw, pitch])
             }
+            KeyboardLook::Turn { .. } => None,
         }
     }
 
@@ -62,18 +81,22 @@ impl ServerCameraView {
             return None;
         }
         let (yaw, pitch, _) = rotation.to_euler(EulerRot::YXZ);
-        let mut yaw = yaw + delta_radians.x;
+        Some(Quat::from_euler(
+            EulerRot::YXZ,
+            self.limit_orbit_yaw(yaw + delta_radians.x),
+            (pitch + delta_radians.y).clamp(-PITCH_LIMIT, PITCH_LIMIT),
+            0.0,
+        ))
+    }
+
+    /// Bounds the rig's yaw in its preset's native angle range.
+    fn limit_orbit_yaw(&self, yaw: f32) -> f32 {
         if let Some([low, high]) = self.yaw_limits {
             let native_yaw = (std::f32::consts::PI - yaw + std::f32::consts::PI)
                 .rem_euclid(std::f32::consts::TAU)
                 - std::f32::consts::PI;
-            yaw = std::f32::consts::PI - native_yaw.clamp(low, high);
+            return std::f32::consts::PI - native_yaw.clamp(low, high);
         }
-        Some(Quat::from_euler(
-            EulerRot::YXZ,
-            yaw,
-            (pitch + delta_radians.y).clamp(-PITCH_LIMIT, PITCH_LIMIT),
-            0.0,
-        ))
+        yaw
     }
 }

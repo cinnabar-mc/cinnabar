@@ -306,16 +306,18 @@ pub(crate) fn advance_local_physics(
 struct FollowOrbit<'a>(Mut<'a, ServerCameraView>);
 
 impl gameplay::movement::KeyboardCamera for FollowOrbit<'_> {
-    fn preview_turn(&self, look: semantic_input::KeyboardLook) -> Option<[f32; 2]> {
-        self.0
-            .preview_keyboard_look(look)
-            .map(client_presentation::local_player::bedrock_aim)
+    fn preview_turn(
+        &self,
+        look: semantic_input::KeyboardLook,
+        eased: Option<[f32; 2]>,
+    ) -> Option<[f32; 2]> {
+        self.0.preview_keyboard_look(look, eased)
     }
 
     fn commit_turn(&mut self, [yaw, pitch]: [f32; 2]) {
         let _ = self
             .0
-            .set_follow_orbit_rotation(session_world::bedrock_camera_rotation(yaw, pitch));
+            .set_follow_orbit_rotation(session_world::server_view_rotation(yaw, pitch));
     }
 }
 
@@ -531,11 +533,10 @@ mod tests {
         sent.iter().map(|input| [input.yaw, input.pitch]).collect()
     }
 
-    #[test]
-    fn full_keyboard_turns_the_follow_orbit_rig_on_completed_ticks() {
-        use bevy::prelude::{Quat, Transform, Vec2};
+    /// Starts a follow-orbit rig with a bounded heading and an independent player view.
+    fn follow_orbit_fixture(pitch: f32) -> bevy::prelude::World {
+        use bevy::prelude::{Quat, Transform};
         use client_presentation::camera::{ServerCameraView, ViewContext};
-        use launcher::menu::settings_options::{SettingId, SettingsOptions};
         use protocol::{CameraEvent, CameraInstructionEvent, CameraPreset, CameraSetInstruction};
 
         let start = [4.5, 2.620_01, 8.5];
@@ -555,7 +556,7 @@ mod tests {
                     vec![CameraPreset {
                         name: "test:follow_orbit".into(),
                         inherit_from: "minecraft:follow_orbit".into(),
-                        starting_rotation: Some([20.0, 15.0]),
+                        starting_rotation: Some([pitch, 15.0]),
                         yaw_limit_max: Some(22.0),
                         ..Default::default()
                     }]
@@ -582,29 +583,58 @@ mod tests {
                 &camera_context,
             );
         });
-        let orbit_aim = |world: &bevy::prelude::World| {
-            let rotation = world
-                .resource::<ServerCameraView>()
-                .pose_override(&camera_context)
-                .unwrap()
-                .rotation;
-            client_presentation::local_player::bedrock_aim(rotation)
+        world
+    }
+
+    /// Reads the rig's displayed direction in Bedrock degrees.
+    fn orbit_aim(world: &bevy::prelude::World) -> [f32; 2] {
+        use bevy::prelude::Transform;
+        let camera_context = client_presentation::camera::ViewContext {
+            base: Transform::IDENTITY,
+            subject: Transform::IDENTITY,
+            base_fov: 90.0,
+            actors: &|_| None,
         };
-        let assert_aim = |actual: [f32; 2], expected: [f32; 2]| {
-            assert!(
-                Vec2::from_array(actual).abs_diff_eq(Vec2::from_array(expected), 0.0001),
-                "{actual:?} != {expected:?}"
-            );
-        };
-        assert_aim(orbit_aim(&world), [15.0, 20.0]);
+        let rotation = world
+            .resource::<super::ServerCameraView>()
+            .pose_override(&camera_context)
+            .unwrap()
+            .rotation;
+        client_presentation::local_player::bedrock_aim(rotation)
+    }
+
+    /// Compares angles read through a camera quaternion with packet angles.
+    fn assert_aim(actual: [f32; 2], expected: [f32; 2]) {
+        use bevy::prelude::Vec2;
+        assert!(
+            Vec2::from_array(actual).abs_diff_eq(Vec2::from_array(expected), 0.0001),
+            "{actual:?} != {expected:?}"
+        );
+    }
+
+    /// Replaces the ordinary bindings with the full keyboard layout.
+    fn full_keyboard_router() -> crate::semantic_controls::SemanticInputRuntime {
+        use launcher::menu::settings_options::{SettingId, SettingsOptions};
         let mut options = SettingsOptions::default();
         options.set(SettingId::FullKeyboardGameplay.index(), 1);
         let mut router = crate::semantic_controls::SemanticInputRuntime::default();
         router
             .replace_bindings(options.controls().unwrap())
             .unwrap();
-        router.route_and_finalize(Default::default()).unwrap();
-        crate::block_use::published_tests::hold(&mut world, &mut router, vec![0x4f], vec![]);
+        router
+    }
+
+    #[test]
+    fn full_keyboard_turns_the_follow_orbit_rig_on_completed_ticks() {
+        use bevy::prelude::Vec2;
+
+        let mut world = follow_orbit_fixture(20.0);
+        assert_aim(orbit_aim(&world), [15.0, 20.0]);
+        let mut router = full_keyboard_router();
+        let fresh =
+            crate::block_use::published_tests::hold(&mut world, &mut router, vec![0x4f], vec![]);
+        assert!(fresh.authority_released);
+        assert!(fresh.phases[semantic_input::Action::LookRightSmooth as usize].held);
         world
             .resource_mut::<super::Time<super::Real>>()
             .advance_by(Duration::ZERO);
@@ -628,13 +658,40 @@ mod tests {
         assert_aim(centered, [22.0, 0.0]);
         assert_aim(orbit_aim(&world), centered);
         let mouse = world
-            .resource_mut::<ServerCameraView>()
+            .resource_mut::<super::ServerCameraView>()
             .apply_look_delta(Vec2::new(3.0_f32.to_radians(), 0.0))
             .unwrap();
         assert_aim(
             client_presentation::local_player::bedrock_aim(mouse),
             [19.0, 0.0],
         );
+    }
+
+    #[test]
+    fn full_keyboard_follow_orbit_keeps_the_server_pitch_ease_during_horizontal_turns() {
+        for (initial_pitch, target_pitch, pitches) in [
+            (20.0, 50.0, [30.0, 40.0, 50.0]),
+            (80.0, 170.0, [110.0, 140.0, 170.0]),
+        ] {
+            let mut world = follow_orbit_fixture(initial_pitch);
+            world
+                .resource_mut::<super::LocalViewPose>()
+                .set_rotation(session_world::bedrock_camera_rotation(15.0, initial_pitch));
+            let mut router = full_keyboard_router();
+            router.route_and_finalize(Default::default()).unwrap();
+            crate::block_use::published_tests::hold(&mut world, &mut router, vec![0x4f], vec![]);
+            let mut physics = world.resource_mut::<super::LocalPhysicsController>();
+            let position = physics.network_position().unwrap();
+            assert!(physics.start_server_movement_lerp(position, true, Default::default(), &Air));
+            physics.set_server_movement_lerp_rotation([22.0, target_pitch]);
+            let first_yaw =
+                15.0 + (22.0 - 15.0) / 3.0 + 45.0 * semantic_input::DEFAULT_KEYBOARD_SENSITIVITY;
+            for (yaw, pitch) in [first_yaw, 22.0, 22.0].into_iter().zip(pitches) {
+                let aim = aims(&send_frame(&mut world, 1))[0];
+                assert_aim(aim, [yaw, pitch]);
+                assert_aim(orbit_aim(&world), sim::upright_aim([yaw, pitch]));
+            }
+        }
     }
 
     /// The upright view must not feed back into an ease, or its sent aims would depend on how many
