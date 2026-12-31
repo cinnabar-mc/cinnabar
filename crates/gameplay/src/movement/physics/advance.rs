@@ -371,8 +371,9 @@ impl LocalPhysicsController {
                     self.easing.network_height = previous_height;
                 }
                 (input.yaw_degrees, input.pitch_degrees, context) = unturned;
-                // The server ease waits with travel, but the live device still turns.
-                rig_aim = preview_orbit(None);
+                // Travel and its ease wait together. Turn from the unstepped physical
+                // aim, since the orbit's upright view loses pitch past vertical.
+                rig_aim = preview_orbit(eased.map(|_| rotation));
                 tick_rotation = rig_aim.or_else(|| keyboard_aim(rotation, look));
                 if let Some(aim) = tick_rotation {
                     turn(&mut input, &mut context, aim);
