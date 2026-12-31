@@ -5,8 +5,8 @@ use serde_json::json;
 use super::*;
 use crate::CompiledBlockOverlay;
 
-/// A plate with an asymmetric UV rectangle on each of two bones.
-fn compile(uv_start: u32, states: &[(CustomUvLock, i32)]) -> CompiledBlockOverlay {
+/// A plate with independent texture regions on two bones.
+fn compile(uv_start: u32, uv_height: u32, states: &[(CustomUvLock, i32)]) -> CompiledBlockOverlay {
     let geometry = json!({
         "format_version": "1.12.0",
         "minecraft:geometry": [{
@@ -14,7 +14,7 @@ fn compile(uv_start: u32, states: &[(CustomUvLock, i32)]) -> CompiledBlockOverla
             "bones": [
                 {"name": "top", "cubes": [{
                     "origin": [-6, 2, -6], "size": [12, 12, 12],
-                    "uv": {"up": {"uv": [uv_start, 0], "uv_size": [8, 4]}}
+                    "uv": {"up": {"uv": [uv_start, 0], "uv_size": [8, uv_height]}}
                 }]},
                 {"name": "side", "cubes": [{
                     "origin": [-6, 2, -6], "size": [1, 1, 1],
@@ -65,6 +65,7 @@ fn top(compiled: &CompiledBlockOverlay, visual: usize) -> ModelQuad {
 fn a_named_bone_keeps_its_texture_orientation() {
     let compiled = compile(
         0,
+        8,
         &[
             (CustomUvLock::None, 0),
             (CustomUvLock::None, 1),
@@ -90,8 +91,8 @@ fn a_named_bone_keeps_its_texture_orientation() {
 #[test]
 fn rotation_preserves_a_wrapped_uv_rectangle() {
     let states = [(CustomUvLock::All, 1)];
-    let within_tile = top(&compile(0, &states), 0);
-    let wrapped = top(&compile(16, &states), 0);
+    let within_tile = top(&compile(0, 4, &states), 0);
+    let wrapped = top(&compile(16, 4, &states), 0);
     let span = |quad: ModelQuad| {
         [0, 1].map(|axis| {
             let axis = quad.uvs.map(|uv| uv[axis]);

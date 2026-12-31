@@ -174,6 +174,13 @@ summary = "Vanilla dynamic light is a lightmap prototype: its 2-8 block curve is
 closes_when = "A version-matched reference sets the curve, and texture contrast, source blending and cost pass."
 
 [[gap]]
+id = "rendering-custom-geometry-uv-lock"
+kind = "unverified"
+paths = ["crates/block-overlay/src/compiler/uv_lock.rs", "crates/protocol/src/world/custom_blocks.rs"]
+summary = "Custom block UV locking and wrapped rectangles lack paired retail captures."
+closes_when = "Matching packs keep the same texture orientation and repeat sampling across rotations in both clients."
+
+[[gap]]
 id = "rendering-filtered-lightmap"
 kind = "unverified"
 gate = "P2.7-ATMOSPHERE"
@@ -936,10 +943,3 @@ kind = "defect"
 paths = ["app/src/replay.rs", "crates/oreui/src/replays.rs"]
 summary = "Replays cannot be opened or exported on mobile or steered by touch, and no device is qualified."
 closes_when = "A phone opens, edits and exports a clip."
-
-[[gap]]
-id = "rendering-custom-geometry-uv-lock"
-kind = "unverified"
-paths = ["crates/block-overlay/src/compiler/uv_lock.rs", "crates/protocol/src/world/custom_blocks.rs"]
-summary = "Custom block UV locking and wrapped rectangles lack paired retail captures."
-closes_when = "Matching packs keep the same texture orientation and repeat sampling across rotations in both clients."
