@@ -152,38 +152,9 @@ pub(crate) fn can_destroy_in_creative(
         })
 }
 
-/// A hit reuses a fully verified value. The retained slice stays alive in the cached item,
-/// and exhaustive destructuring makes new stack fields require an explicit comparison.
+/// Verifies a present inventory stack against its recorded NBT digest.
 fn verified_item(stack: &protocol::NetworkItemStack) -> Option<VerifiedNetworkItemStack> {
-    thread_local! {
-        static LAST: std::cell::RefCell<Option<VerifiedNetworkItemStack>> =
-            const { std::cell::RefCell::new(None) };
-    }
-    LAST.with_borrow_mut(|last| {
-        let protocol::NetworkItemStack {
-            network_id,
-            metadata,
-            stack_network_id,
-            count,
-            nbt_digest,
-            block_runtime_id,
-            extra_data,
-        } = stack;
-        if let Some(item) = last
-            && item.network_id() == *network_id
-            && item.metadata() == *metadata
-            && item.stack_network_id() == *stack_network_id
-            && item.count() == *count
-            && item.nbt_digest() == *nbt_digest
-            && item.block_runtime_id() == *block_runtime_id
-            && std::ptr::eq(item.extra_data(), extra_data.as_ref())
-        {
-            return Some(item.clone());
-        }
-        let item = VerifiedNetworkItemStack::try_new(stack.clone(), *nbt_digest).ok()?;
-        *last = Some(item.clone());
-        Some(item)
-    })
+    VerifiedNetworkItemStack::try_new(stack.clone(), stack.nbt_digest).ok()
 }
 
 /// Bare hands share one validated empty value across inventory and hand actions.
