@@ -31,8 +31,9 @@ use world_gestures::{WorldTarget, WorldTouches};
 /// Provisional until measured against the native touch look curve.
 const LOOK_GAIN: [f32; 2] = [4.0, 2.0];
 
-/// A completed slot tap can share its finger's id with a new press in the same frame.
-const SLOT_TAP_CONTACT_BIT: u64 = 1 << 62;
+/// A completed slot tap can share its finger's id with another touch in the same frame. The bits
+/// above mark world, Attack and Use taps.
+const SLOT_TAP_CONTACT_BIT: u64 = 1 << 60;
 
 /// One frame of touch events applied to the captured fingers.
 #[derive(Debug, Default, PartialEq)]
@@ -87,10 +88,10 @@ fn apply_touch_events(
     let mut frame = TouchFrame::default();
     for (id, phase, raw) in events {
         let position = clamped_position(raw);
-        // Clamping an off-window tap can put it on a utility row at the edge.
+        // Clamping an off-window tap can put it on a utility row or slot button at the edge.
         let hit_region = || {
             region(position).filter(|hit| {
-                !touch::UTILITY_CHOICES.contains(&hit.hit_id)
+                !(touch::UTILITY_CHOICES.contains(&hit.hit_id) || touch::selects_slot(hit.hit_id))
                     || raw.iter().all(|axis| (0.0..1.0).contains(axis))
             })
         };
@@ -147,7 +148,7 @@ fn apply_touch_events(
                     }
                     // As in Bedrock, a slot button selects when its finger lifts over it.
                     if let Some(hit_id) = sample.hit_id.filter(|id| touch::selects_slot(*id)) {
-                        if region(position).map(|hit| hit.hit_id) != Some(hit_id) {
+                        if hit_region().map(|hit| hit.hit_id) != Some(hit_id) {
                             continue;
                         }
                         sample.contact_id |= SLOT_TAP_CONTACT_BIT;
