@@ -2,6 +2,8 @@
 //! the screen under it so that hovering relays out neither. See
 //! docs/reference/inventory-hover-tooltip.md for the vanilla rules.
 
+use std::collections::BTreeMap;
+
 use inventory::inventory_ledger::BundleGrid;
 use json_ui::{DataSource, DrawNode, RectOut, Scalar, ViewState, vanilla::Reference};
 use protocol::NetworkItemStack;
@@ -105,8 +107,8 @@ impl BundleTooltip {
         data
     }
 
-    /// The tooltip's nodes with its corner at `pointer`, above the screen. Icons they name append
-    /// to `icons`.
+    /// The tooltip's nodes with its corner at `pointer`, above the screen, its size and offset
+    /// animations sampled on `clocks`. Icons they name append to `icons`.
     pub(super) fn nodes(
         &self,
         (cache, failed): (&mut Option<ScreenCache>, &mut FailedScreens),
@@ -114,7 +116,7 @@ impl BundleTooltip {
         (items, facts): (&ContainerFrame<'_>, &inventory::SessionItemFacts),
         icons: &mut Vec<IconRef>,
         pointer: [f32; 2],
-        frame: &mut PaintFrame<'_>,
+        (frame, clocks): (&mut PaintFrame<'_>, &BTreeMap<String, f64>),
     ) -> Vec<DrawNode> {
         let data = self.data(&mut Cells {
             names: items.item_names,
@@ -122,7 +124,7 @@ impl BundleTooltip {
             icons,
         });
         let view = ViewState::default();
-        let text = (frame.metrics.scale.get(), frame.language);
+        let (text, now) = ((frame.metrics.scale.get(), frame.language), frame.now);
         while !failed.exhausted(engine, TOOLTIP) {
             let catalog = failed.catalog(engine, TOOLTIP);
             let render = engine.layout_only(frame, |env, root| {
@@ -137,7 +139,9 @@ impl BundleTooltip {
                     root,
                     env,
                     text,
-                )
+                )?;
+                let animator = &mut engine.animator();
+                cache.as_mut()?.animate(env, animator, now, Some(clocks))
             });
             match render {
                 Some(render) => return at_pointer(&render, &view, pointer),

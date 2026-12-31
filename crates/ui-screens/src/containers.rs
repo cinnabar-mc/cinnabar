@@ -326,7 +326,7 @@ impl ContainerScreen {
                     (items, ledger.item_facts()),
                     icons,
                     pointer,
-                    frame,
+                    (&mut *frame, clocks),
                 )
             })
             .unwrap_or_default();

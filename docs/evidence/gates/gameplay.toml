@@ -448,8 +448,24 @@ id = "gameplay-bundle-tooltip"
 kind = "unverified"
 gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
 paths = ["crates/ui-screens/src/containers/bundle_tooltip.rs", "docs/reference/inventory-hover-tooltip.md"]
-summary = "The bundle tooltip has no retail capture for its place at the pointer and screen edges, and slots do not draw the open bundle with its selected item."
-closes_when = "Matched retail captures settle the placement and the slot shows the open bundle."
+summary = "The bundle tooltip's place at the pointer and screen edges, cells, selection, hidden count and fill have no retail comparison."
+closes_when = "Matched retail captures settle each."
+
+[[gap]]
+id = "gameplay-bundle-open-slot"
+kind = "defect"
+gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
+paths = ["crates/ui-screens/src/containers/cell_data.rs"]
+summary = "Slots do not draw the open bundle with its selected item."
+closes_when = "The slot shows the open bundle as native."
+
+[[gap]]
+id = "gameplay-bundle-empty-description"
+kind = "provisional"
+gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
+paths = ["crates/client-ui/src/ui_runtime/presentation/publish/container.rs"]
+summary = "An empty bundle without its own description uses `item.bundle.empty.description`; native's default key is unread."
+closes_when = "The default key is read from native."
 
 [[gap]]
 id = "gameplay-bundle-requests"

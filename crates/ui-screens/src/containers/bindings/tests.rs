@@ -7,6 +7,11 @@ use ui_engine::{engine::screen::ScreenRegistry, sources::ImageWork, text_metrics
 
 /// Small pack screens that expose the controller's slot bindings.
 fn engine() -> FormEngine {
+    engine_with(|_| ())
+}
+
+/// [`engine`] with what `overlay` adds to its screens.
+fn engine_with(overlay: impl FnOnce(&mut json_ui::Catalog)) -> FormEngine {
     let mut catalog = json_ui::Catalog::default();
     catalog.overlay_text("ui/chest.json", r##"{
         "namespace":"chest","large_chest_screen":{"type":"screen","controls":[
@@ -54,6 +59,7 @@ fn engine() -> FormEngine {
                         "binding_name":"#item_renderer_data"}]}}
         ]}
     }"##);
+    overlay(&mut catalog);
     let bytes = assets::encode_ui_catalog([1; 32], &[], &[], &[], &[]).unwrap();
     FormEngine::new(
         Arc::new(assets::RuntimeUiAssets::decode(&bytes).unwrap()),
@@ -135,10 +141,23 @@ fn painter() -> impl FnMut(
     &ContainerFrame<'_>,
     ContainerInput<'_>,
 ) -> (Vec<ui::UiNode>, EngineFrame) {
-    let engine = engine();
+    let mut paint = painter_of(engine());
+    move |screen, source, items, input| paint(screen, source, items, input, 0.0)
+}
+
+/// Paints `engine`'s screens at the given time.
+fn painter_of(
+    engine: FormEngine,
+) -> impl FnMut(
+    &mut ContainerScreen,
+    &dyn ContainerSource,
+    &ContainerFrame<'_>,
+    ContainerInput<'_>,
+    f64,
+) -> (Vec<ui::UiNode>, EngineFrame) {
     let font = ui_engine::test_support::fixture_font();
     let mut layouts = ui::TextLayoutCache::new(128, 1024 * 1024);
-    move |screen, source, items, input| {
+    move |screen, source, items, input, now| {
         let (mut nodes, mut next) = (Vec::new(), 1);
         let frame = screen
             .paint(
@@ -159,7 +178,7 @@ fn painter() -> impl FnMut(
                     content: [320.0, 240.0],
                     translate: &|_| None,
                     language: [0; 3],
-                    now: 0.0,
+                    now,
                     nodes: &mut nodes,
                     next: &mut next,
                     renderers: &mut [],
@@ -332,6 +351,70 @@ fn a_bundle_tooltip_draws_its_icons_at_the_pointer() {
 
     screen.hide_item_tooltip = Some(true);
     assert_eq!(corners(&mut screen, &tooltip, [100.0, 50.0]), [None, None]);
+}
+
+/// What a panel holds is sized from it, so the tooltip must be laid out again as a pack grows the
+/// panel from nothing, though its data and the pointer stay the same.
+#[test]
+fn a_bundle_tooltip_follows_its_size_animations() {
+    use crate::containers::bundle_tooltip::{BundleCell, BundleTooltip};
+    let engine = engine_with(|catalog| {
+        catalog.overlay_text(
+            "ui/gameplay_common.json",
+            r##"{"namespace":"gameplay","bundle_slot":{"type":"panel","size":[20,20],"controls":[
+                {"grown":{"type":"panel",
+                    "size":{"anim_type":"size","from":[0,0],"to":[20,20],"duration":1},"controls":[
+                    {"icon":{"type":"custom","renderer":"inventory_item_renderer","size":["100%","100%"],
+                        "bindings":[{"binding_type":"collection","binding_collection_name":"bundle_items",
+                            "binding_name":"#item_renderer_data"}]}}
+                ]}}
+            ]}}"##,
+        );
+    });
+    let icon = IconRef {
+        page: 1,
+        color_mask: None,
+        glint: false,
+        uv: [1, 0, 2, 1],
+    };
+    let tooltip = BundleTooltip {
+        name: "Bundle".to_owned(),
+        grid: inventory::inventory_ledger::BundleGrid {
+            columns: 4,
+            rows: 1,
+            hidden: 0,
+        },
+        cells: vec![BundleCell {
+            index: 3,
+            stack: NetworkItemStack {
+                network_id: 1,
+                count: 1,
+                ..NetworkItemStack::empty()
+            },
+            icon: Some(icon),
+            durability: None,
+        }],
+        selected: None,
+        caption: String::new(),
+        fill: (1, 64),
+        empty_description: String::new(),
+    };
+    let (source, inputs) = (source(), Inputs::default());
+    let (mut screen, mut paint) = (ContainerScreen::default(), painter_of(engine));
+    let mut width = |now| {
+        let input = ContainerInput {
+            pointer: Some([100.0, 50.0]),
+            bundle: Some(&tooltip),
+            ..inputs.input(ScreenLayout::Personal { book: false })
+        };
+        let (nodes, frame) = paint(&mut screen, &source, &inputs.items(), input, now);
+        let drawn = nodes
+            .iter()
+            .find(|node| node.visual() == &icon.visual([255; 4]))?;
+        Some((drawn.bounds().max().x() - drawn.bounds().min().x()) / frame.scale)
+    };
+    width(0.0);
+    assert_eq!([0.5, 1.0].map(&mut width), [Some(10.0), Some(20.0)]);
 }
 
 /// Stationary and pointer-only frames rebuild no rows. A server correction replaces just one.
