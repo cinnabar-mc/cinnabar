@@ -239,7 +239,9 @@ fn prepare(
         }
         if point_light.is_changed() || gpu.is_added() {
             let point_light_uniform = PointLightUniform::from(*point_light);
-            if gpu.point_light_input != point_light_uniform {
+            if bytemuck::bytes_of(&gpu.point_light_input)
+                != bytemuck::bytes_of(&point_light_uniform)
+            {
                 uploads.write(
                     &gpu.point_light,
                     0,

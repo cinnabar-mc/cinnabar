@@ -11,7 +11,7 @@ struct Layer {
 }
 
 struct Overlays {
-    // layer count, clock seconds, pumpkin present (0/1), spyglass present (0/1)
+    // layer count, reserved, pumpkin present (0/1), spyglass present (0/1)
     header: vec4<f32>,
     // current frame, next frame, frame blend, fire present
     fire: vec4<f32>,
@@ -116,7 +116,7 @@ fn portal_cube_uv(uv: vec2<f32>) -> vec2<f32> {
 }
 
 // Returns rgb and coverage for one layer before its own alpha scale.
-fn shade(kind: u32, tint: vec3<f32>, uv: vec2<f32>, aspect: f32, clock: f32, textured: bool) -> vec4<f32> {
+fn shade(kind: u32, tint: vec3<f32>, uv: vec2<f32>, aspect: f32, textured: bool) -> vec4<f32> {
     let centred = uv - vec2<f32>(0.5);
     let round_r = length(centred * vec2<f32>(aspect, 1.0));
     var result = vec4<f32>(tint, 1.0);
@@ -150,7 +150,6 @@ fn overlay_fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let derivative = fwidth(in.uv);
     let aspect = max(derivative.y / max(derivative.x, 1.0e-8), 1.0e-3);
     let count = u32(overlays.header.x);
-    let clock = overlays.header.y;
     var rgb = vec3<f32>(0.0);
     var alpha = 0.0;
     for (var i = 0u; i < 8u; i = i + 1u) {
@@ -159,7 +158,7 @@ fn overlay_fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         }
         let layer = overlays.layers[i];
         let textured = select(overlays.header.z, overlays.header.w, u32(layer.params.x) == KIND_SPYGLASS) > 0.5;
-        let shaded = shade(u32(layer.params.x), layer.color.rgb, in.uv, aspect, clock, textured);
+        let shaded = shade(u32(layer.params.x), layer.color.rgb, in.uv, aspect, textured);
         let src_alpha = clamp(shaded.a * layer.color.a, 0.0, 1.0);
         let out_alpha = src_alpha + alpha * (1.0 - src_alpha);
         rgb = (shaded.rgb * src_alpha + rgb * alpha * (1.0 - src_alpha)) / max(out_alpha, 1.0e-5);

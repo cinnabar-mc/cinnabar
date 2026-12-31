@@ -403,12 +403,14 @@ fn supports_bgra(backend: wgpu::Backend) -> bool {
 
 /// Refresh the supported sample counts when Bevy acquires a new device.
 fn init_bgra_scene_samples(mut commands: Commands, adapter: Option<Res<RenderAdapter>>) {
-    if let Some(adapter) = adapter
-        && supports_bgra(adapter.get_info().backend)
+    if let Some((adapter, backend)) = adapter
+        .as_deref()
+        .map(|adapter| (adapter, adapter.get_info().backend))
+        && supports_bgra(backend)
     {
         commands.insert_resource(BgraSceneSamples {
-            backend: adapter.get_info().backend,
-            flags: resolve_lut::resolve_flags(&adapter, render_scene::SCENE_BGRA_FORMAT),
+            backend,
+            flags: resolve_lut::resolve_flags(adapter, render_scene::SCENE_BGRA_FORMAT),
         });
     } else {
         commands.remove_resource::<BgraSceneSamples>();
@@ -456,9 +458,13 @@ fn prepare_scene_formats(
             SCENE_COLOR_FORMAT
         };
         // Bevy's separate tonemapping pass requires a floating-point main texture.
-        camera.tonemap_in_shader =
-            !camera.hdr && tonemapping.is_some_and(|method| method.is_enabled());
-        view.target_format = format;
+        let tonemap = !camera.hdr && tonemapping.is_some_and(|method| method.is_enabled());
+        if camera.tonemap_in_shader != tonemap {
+            camera.tonemap_in_shader = tonemap;
+        }
+        if view.target_format != format {
+            view.target_format = format;
+        }
         formats.insert(entity, format);
     }
 }

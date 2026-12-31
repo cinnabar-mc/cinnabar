@@ -31,12 +31,18 @@ fn storage_without_memory_waits_until_it_grows() {
     let (device, queue) = wgpu::Device::noop(&wgpu::DeviceDescriptor::default());
     let (device, queue) = (RenderDevice::from(device), RenderQueue::new(queue));
     let mut cull = GpuCull::new(&device, GpuCullSubmission::Fixed);
+    let mut world = World::new();
+    world.insert_resource(device);
+    world.insert_resource(queue);
+    let mut state =
+        bevy::ecs::system::SystemState::<crate::upload_staging::FrameUploads>::new(&mut world);
+    let uploads = state.get(&world).unwrap();
     {
         let _failure = crate::gpu_allocation::inject(|label, _| label == "terrain cull storage");
-        assert!(upload_records(&mut cull, &device, &queue).is_err());
+        assert!(upload_records(&mut cull, &uploads).is_err());
     }
     assert!(cull.storage.is_none());
-    assert!((0..8).any(|_| upload_records(&mut cull, &device, &queue).is_ok()));
+    assert!((0..8).any(|_| upload_records(&mut cull, &uploads).is_ok()));
     assert!(cull.storage.is_some());
 }
 
@@ -46,7 +52,13 @@ fn failed_growth_keeps_storage_without_publishing_partial_records() {
     let (device, queue) = wgpu::Device::noop(&wgpu::DeviceDescriptor::default());
     let (device, queue) = (RenderDevice::from(device), RenderQueue::new(queue));
     let mut cull = GpuCull::new(&device, GpuCullSubmission::Fixed);
-    upload_records(&mut cull, &device, &queue).unwrap();
+    let mut world = World::new();
+    world.insert_resource(device);
+    world.insert_resource(queue);
+    let mut state =
+        bevy::ecs::system::SystemState::<crate::upload_staging::FrameUploads>::new(&mut world);
+    let uploads = state.get(&world).unwrap();
+    upload_records(&mut cull, &uploads).unwrap();
     let capacity = cull.storage.as_ref().expect("initial storage").capacity;
     cull.table.update(
         Entity::PLACEHOLDER,
@@ -57,12 +69,12 @@ fn failed_growth_keeps_storage_without_publishing_partial_records() {
     );
     {
         let _failure = crate::gpu_allocation::inject(|label, _| label == "terrain cull storage");
-        assert!(upload_records(&mut cull, &device, &queue).is_err());
+        assert!(upload_records(&mut cull, &uploads).is_err());
     }
     let held = cull.storage.as_ref().map(|storage| storage.capacity);
     assert_eq!(held, Some(capacity));
     assert_eq!(cull.slot_count(), capacity + 11);
-    assert!((0..8).any(|_| upload_records(&mut cull, &device, &queue).is_ok()));
+    assert!((0..8).any(|_| upload_records(&mut cull, &uploads).is_ok()));
     assert_eq!(cull.slot_count(), capacity + 11);
 }
 
@@ -73,7 +85,7 @@ fn uniform_uploads_follow_phase_bytes_and_storage_lifetime() {
     use std::{cell::Cell, rc::Rc};
     let (device, queue) = wgpu::Device::noop(&Default::default());
     let device = bevy::render::renderer::RenderDevice::from(device);
-    use crate::upload_staging::{BufferUploadStaging, FrameUploads};
+    use crate::upload_staging::BufferUploadStaging;
     let mut world = World::new();
     world.insert_resource(BufferUploadStaging::new(&device));
     world.insert_resource(device.clone());
@@ -110,4 +122,61 @@ fn uniform_uploads_follow_phase_bytes_and_storage_lifetime() {
     // The injected failure is reported after its write, so the retry must overwrite it.
     assert_eq!(stats.staged_writes, writes.get());
     assert_eq!(stats.fallback_writes, 0);
+}
+
+/// The first consumer in the frame encoder sees the new table without a queue transfer.
+#[test]
+fn cull_table_stages_once_before_the_first_consumer() {
+    use crate::upload_staging::BufferUploadStaging;
+    let (device, queue) = wgpu::Device::noop(&Default::default());
+    let device = RenderDevice::from(device);
+    let mut world = World::new();
+    world.insert_resource(BufferUploadStaging::new(&device));
+    world.insert_resource(device.clone());
+    world.insert_resource(RenderQueue::new(queue));
+    let mut state = bevy::ecs::system::SystemState::<FrameUploads>::new(&mut world);
+    let uploads = state.get(&world).unwrap();
+    let staging = world.resource::<BufferUploadStaging>();
+    let mut cull = GpuCull::new(&device, GpuCullSubmission::Fixed);
+    let tint = ChunkBiomeTintIdentity::default();
+    let hidden = HashSet::new();
+    cull.table.set_tint(tint, &hidden);
+    let record = CullRecord::new(&super::super::model::CullRecordSource {
+        origin: [16, -32, 48],
+        cube: 0..1,
+        ..default()
+    })
+    .unwrap();
+    cull.table
+        .update(Entity::PLACEHOLDER, 0, tint, record, &hidden);
+    upload_records(&mut cull, &uploads).unwrap();
+    let first = staging.stats();
+    assert_eq!(first.staged_writes, 2);
+    assert_eq!(first.fallback_writes, 0);
+    cull.table
+        .update(Entity::PLACEHOLDER, 0, tint, record, &hidden);
+    upload_records(&mut cull, &uploads).unwrap();
+    assert_eq!(staging.stats(), first);
+
+    let storage = cull.storage.as_ref().unwrap();
+    let bytes = std::mem::size_of::<CullRecord>() as u64;
+    let readback = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("cull table first consumer"),
+        size: bytes + 4,
+        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+    let mut encoder = device.create_command_encoder(&Default::default());
+    staging.encode_pending(&mut encoder);
+    encoder.copy_buffer_to_buffer(&storage.records, 0, &readback, 0, bytes);
+    encoder.copy_buffer_to_buffer(&storage.enabled, 0, &readback, bytes, 4);
+    encoder.map_buffer_on_submit(&readback, wgpu::MapMode::Read, .., |result| result.unwrap());
+    uploads.queue.submit([encoder.finish()]);
+    device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+    let data = readback.slice(..).get_mapped_range().unwrap();
+    assert_eq!(&data[..bytes as usize], bytemuck::bytes_of(&record));
+    assert_eq!(
+        &data[bytes as usize..],
+        bytemuck::bytes_of(&cull.table.enabled()[0])
+    );
 }

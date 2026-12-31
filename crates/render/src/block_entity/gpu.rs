@@ -150,6 +150,8 @@ fn install(app: &mut App) {
         );
 }
 
+#[path = "gpu/portal.rs"]
+mod portal;
 #[path = "gpu/vertices.rs"]
 mod vertices;
 use vertices::VertexList;
@@ -276,26 +278,12 @@ pub(crate) fn prepare_resources(
 ) {
     let raw_views = crate::actor::gpu::ArtworkRawViews::current(raw_views);
     if !frame.portal.is_empty() {
-        let atmosphere = atmosphere.as_deref().copied().unwrap_or_default();
-        let [red, green, blue] = atmosphere.fog_color();
-        let portal_parameters = [
-            frame.portal_star_rect,
-            [frame.portal_time_seconds, 0.0, 0.0, 0.0],
-            [red, green, blue, atmosphere.fog_start()],
-            [atmosphere.fog_end(), 0.0, 0.0, 0.0],
-        ];
-        if gpu.portal_parameters != Some(portal_parameters) {
-            uploads.write(
-                &gpu.portal_uniform,
-                0,
-                bytemuck::cast_slice(&portal_parameters),
-            );
-            gpu.portal_parameters = Some(portal_parameters);
-            #[cfg(test)]
-            {
-                gpu.portal_uploads += 1;
-            }
-        }
+        portal::prepare(
+            &mut gpu,
+            &uploads,
+            &frame,
+            atmosphere.as_deref().copied().unwrap_or_default(),
+        );
     }
     let atlas = frame
         .atlas

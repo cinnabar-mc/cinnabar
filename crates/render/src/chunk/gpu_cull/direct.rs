@@ -406,15 +406,13 @@ type ChangedAllocations<'w, 's> = Query<
 >;
 
 /// Publishes complete occlusion storage before deciding whether to reroute direct draws.
-#[allow(clippy::too_many_arguments)]
 fn upload_direct_occlusion(
     mut occlusion: ResMut<DirectOcclusion>,
     hidden: Res<ChunkHiddenEntities>,
     changed: ChangedAllocations,
     mut removed: RemovedComponents<GpuChunkAllocation>,
     biome_tints: Res<ChunkBiomeTints>,
-    device: Res<RenderDevice>,
-    queue: Res<RenderQueue>,
+    uploads: crate::upload_staging::FrameUploads,
     profiler: Option<Res<RuntimeStageProfiler>>,
 ) {
     let _timer = profiler
@@ -431,8 +429,7 @@ fn upload_direct_occlusion(
         biome_tints.table_identity(),
         &hidden,
     );
-    occlusion.ready =
-        occlusion.table.slot_count() != 0 && occlusion.upload(&device, &queue).is_ok();
+    occlusion.ready = occlusion.table.slot_count() != 0 && occlusion.upload(&uploads).is_ok();
     // Readbacks mapped by the previous frame's device poll.
     occlusion.apply_verdicts();
 }

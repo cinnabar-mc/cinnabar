@@ -5,7 +5,9 @@ use bevy::{
     prelude::*,
     render::{
         Render, RenderStartup, RenderSystems,
-        render_phase::{SortedRenderPhase, ViewSortedRenderPhases, sort_phase_system},
+        render_phase::{
+            SortedPhaseItem, SortedRenderPhase, ViewSortedRenderPhases, sort_phase_system,
+        },
         sync_world::MainEntity,
     },
 };
@@ -48,7 +50,12 @@ pub(crate) fn sort(
             .and_then(|pending| pending.0.get_mut(view))
         {
             draws.merge(phase);
-        } else if phase.items.len() > 1 {
+        } else if phase.items.len() > 1
+            && !phase
+                .items
+                .values()
+                .is_sorted_by_key(|item| item.sort_key())
+        {
             phase.sort();
         }
     }
@@ -127,6 +134,8 @@ mod tests {
             );
         }
         app.insert_resource(phases).add_systems(Render, sort);
+        app.world_mut().run_schedule(Render);
+        // The second pass sees the already ordered map and must preserve equal-depth ties.
         app.world_mut().run_schedule(Render);
         let phases = app
             .world()

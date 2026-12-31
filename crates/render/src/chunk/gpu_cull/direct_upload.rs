@@ -107,9 +107,9 @@ impl DirectOcclusion {
     /// Keeps old storage on failure without publishing an incomplete table.
     pub(super) fn upload(
         &mut self,
-        device: &RenderDevice,
-        queue: &RenderQueue,
+        uploads: &crate::upload_staging::FrameUploads,
     ) -> Result<(), crate::gpu_allocation::TerrainWriteError> {
+        let device = &*uploads.device;
         let slots = self.table.slot_count();
         if self
             .storage
@@ -146,7 +146,7 @@ impl DirectOcclusion {
             self.table.mark_all_dirty();
         }
         let storage = self.storage.as_ref().expect("storage was just ensured");
-        let uploaded = write_dirty_records(&mut self.table, device, queue, &storage.records);
+        let uploaded = write_dirty_records(&mut self.table, uploads, &storage.records);
         if uploaded.is_err() {
             self.table.mark_all_dirty();
         }

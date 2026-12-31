@@ -22,37 +22,46 @@ pub(crate) struct WorkerSubmitGate(Arc<Gate>);
 
 #[derive(Default)]
 struct Gate {
-    closed: Mutex<bool>,
+    state: Mutex<State>,
     opened: Condvar,
-    /// Workers waiting for the gate to open, for tests that prove a submission was held back.
-    #[cfg(test)]
-    waiting: std::sync::atomic::AtomicUsize,
+}
+
+#[derive(Default)]
+struct State {
+    closed: bool,
+    /// Set under the gate lock before sleeping so an opener cannot miss a waiter.
+    waiting: bool,
 }
 
 impl WorkerSubmitGate {
     /// Holds back worker submissions; waits for one already being made.
     fn close(&self) {
-        *self.0.closed.lock().unwrap_or_else(PoisonError::into_inner) = true;
+        self.0
+            .state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .closed = true;
     }
 
     /// Lets held-back worker submissions reach the queue.
     fn open(&self) {
-        *self.0.closed.lock().unwrap_or_else(PoisonError::into_inner) = false;
-        self.0.opened.notify_all();
+        let mut state = self.0.state.lock().unwrap_or_else(PoisonError::into_inner);
+        state.closed = false;
+        if std::mem::take(&mut state.waiting) {
+            drop(state);
+            self.0.opened.notify_all();
+        }
     }
 
     /// Submits `commands` once the gate is open, keeping it open until the submission is made.
     fn submit(&self, queue: &RenderQueue, commands: impl IntoIterator<Item = wgpu::CommandBuffer>) {
-        let mut closed = self.0.closed.lock().unwrap_or_else(PoisonError::into_inner);
-        while *closed {
-            #[cfg(test)]
-            self.0
-                .waiting
-                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            closed = self
+        let mut state = self.0.state.lock().unwrap_or_else(PoisonError::into_inner);
+        while state.closed {
+            state.waiting = true;
+            state = self
                 .0
                 .opened
-                .wait(closed)
+                .wait(state)
                 .unwrap_or_else(PoisonError::into_inner);
         }
         queue.submit(commands);
@@ -106,7 +115,6 @@ pub(super) fn open_worker_submissions(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::Ordering;
 
     fn queue() -> RenderQueue {
         let (_, queue) = wgpu::Device::noop(&Default::default());
@@ -126,7 +134,7 @@ mod tests {
             done.send(()).unwrap();
         });
         test_time::eventually("the worker to wait on the closed gate", || {
-            gate.0.waiting.load(Ordering::Relaxed) > 0
+            gate.0.state.lock().unwrap().waiting
         });
         assert!(
             submitted.try_recv().is_err(),
@@ -143,6 +151,6 @@ mod tests {
         let gate = WorkerSubmitGate::default();
         gate.close();
         submit(&queue(), []);
-        assert_eq!(gate.0.waiting.load(Ordering::Relaxed), 0);
+        assert!(!gate.0.state.lock().unwrap().waiting);
     }
 }

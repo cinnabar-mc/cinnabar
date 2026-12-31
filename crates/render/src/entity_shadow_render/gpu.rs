@@ -410,8 +410,9 @@ pub(crate) fn prepare_shadow_buffers(
                 visible.truncate(capacity as usize);
             }
         }
-        if batch.uploaded != *visible {
-            uploads.write(&batch.instances, 0, bytemuck::cast_slice(&visible));
+        let bytes = bytemuck::cast_slice::<_, u8>(&visible);
+        if bytemuck::cast_slice::<_, u8>(&batch.uploaded) != bytes {
+            uploads.write(&batch.instances, 0, bytes);
             batch.uploaded.clone_from(&visible);
             gpu.uploads += 1;
         }

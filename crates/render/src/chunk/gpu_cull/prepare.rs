@@ -1,6 +1,6 @@
 //! Per-frame preparation: record sync, uploads, the depth pyramid and the cull uniforms.
 
-use crate::queue_writes::ProfiledQueue as _;
+use crate::upload_staging::FrameUploads;
 use render_scene::{ChunkBiomeTints, ChunkRenderInstance, RuntimeStageProfiler};
 
 use bevy::{
@@ -143,7 +143,7 @@ impl GpuCull {
     /// so neither the old nor the new value is trustworthy until the next success.
     fn prepare_uniform(
         &mut self,
-        uploads: &crate::upload_staging::FrameUploads,
+        uploads: &FrameUploads,
         phase: CullPhase,
         uniform: &CullViewUniform,
     ) -> Result<(), crate::gpu_allocation::TerrainWriteError> {
@@ -308,7 +308,6 @@ pub(super) type CullViewComponents = (
 );
 
 /// Publishes cull storage before queueing, so failure selects ordinary terrain draws.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn upload_gpu_cull(
     mut cull: ResMut<GpuCull>,
     hidden: Res<ChunkHiddenEntities>,
@@ -318,8 +317,7 @@ pub(super) fn upload_gpu_cull(
     >,
     mut removed: RemovedComponents<GpuChunkAllocation>,
     biome_tints: Res<ChunkBiomeTints>,
-    device: Res<RenderDevice>,
-    queue: Res<RenderQueue>,
+    uploads: FrameUploads,
     profiler: Option<Res<RuntimeStageProfiler>>,
 ) {
     let _timer = profiler
@@ -348,7 +346,7 @@ pub(super) fn upload_gpu_cull(
     cull.table.trim();
     // Drain edits even while hidden, so dirty records cannot accumulate behind a disabled stream.
     cull.ready = cull.slot_count() != 0
-        && upload_records(cull, &device, &queue).is_ok()
+        && upload_records(cull, &uploads).is_ok()
         && cull.table.draw_bounds() != [0; STREAM_COUNT];
 }
 
@@ -361,7 +359,7 @@ pub(super) fn prepare_gpu_cull(
         Query<CullViewComponents>,
         Option<Res<visibility::fog::FogCulledViews>>,
     ),
-    uploads: crate::upload_staging::FrameUploads,
+    uploads: FrameUploads,
     profiler: Option<Res<RuntimeStageProfiler>>,
 ) {
     let _timer = profiler
@@ -533,9 +531,9 @@ pub(super) fn prepare_gpu_cull(
 /// Grows storage and writes a complete table, retaining the old buffers on failure.
 fn upload_records(
     cull: &mut GpuCull,
-    device: &RenderDevice,
-    queue: &RenderQueue,
+    uploads: &FrameUploads,
 ) -> Result<(), crate::gpu_allocation::TerrainWriteError> {
+    let device = &*uploads.device;
     let slots = cull.slot_count();
     if cull
         .storage
@@ -559,7 +557,7 @@ fn upload_records(
     }
     let storage = cull.storage.as_ref().expect("storage was just ensured");
     let uploaded = (|| {
-        write_dirty_records(&mut cull.table, device, queue, &storage.records)?;
+        write_dirty_records(&mut cull.table, uploads, &storage.records)?;
         if cull.table.take_enabled_dirty() {
             let enabled = cull.table.enabled();
             let words = enabled.len().min((storage.capacity as usize).div_ceil(32));
@@ -574,13 +572,7 @@ fn upload_records(
                     device,
                     "terrain cull enabled upload",
                     words as u64 * 4,
-                    || {
-                        queue.profiled_write_buffer(
-                            &storage.enabled,
-                            0,
-                            bytemuck::cast_slice(&enabled[..words]),
-                        )
-                    },
+                    || uploads.write(&storage.enabled, 0, bytemuck::cast_slice(&enabled[..words])),
                 )?;
             }
         }
@@ -609,8 +601,7 @@ pub(super) fn sampleable_depth<'a>(
 /// Writes every dirty CPU record in contiguous runs after storage capacity is ensured.
 pub(super) fn write_dirty_records(
     table: &mut CullSlots,
-    device: &RenderDevice,
-    queue: &RenderQueue,
+    uploads: &FrameUploads,
     records: &wgpu::Buffer,
 ) -> Result<(), crate::gpu_allocation::TerrainWriteError> {
     let record_bytes = std::mem::size_of::<CullRecord>() as u64;
@@ -627,11 +618,11 @@ pub(super) fn write_dirty_records(
         )
         .entered();
         crate::gpu_allocation::terrain_write(
-            device,
+            &uploads.device,
             "terrain cull records upload",
             run.len() as u64 * record_bytes,
             || {
-                queue.profiled_write_buffer(
+                uploads.write(
                     records,
                     first as u64 * record_bytes,
                     bytemuck::cast_slice(&source[first..=last]),
@@ -656,6 +647,12 @@ pub(super) fn prepare_pyramid(
     };
     let size = depth.texture().size();
     let depth_size = [size.width, size.height];
+    let view = crate::scene_sampling::view_depth(depth);
+    if prepared.as_ref().is_some_and(|prepared| {
+        prepared.depth == view.id() && prepared.pyramid.depth_size == depth_size
+    }) {
+        return;
+    }
     let limits = device.limits();
     if depth_size.iter().any(|&side| {
         side.checked_next_power_of_two()
@@ -664,12 +661,6 @@ pub(super) fn prepare_pyramid(
                 > limits.max_compute_workgroups_per_dimension
     }) {
         *prepared = None;
-        return;
-    }
-    let view = crate::scene_sampling::view_depth(depth);
-    if prepared.as_ref().is_some_and(|prepared| {
-        prepared.depth == view.id() && prepared.pyramid.depth_size == depth_size
-    }) {
         return;
     }
     let pyramid = prepared

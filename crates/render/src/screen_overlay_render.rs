@@ -81,6 +81,7 @@ fn install(app: &mut App) {
     if render_app.world().contains_resource::<Installed>() {
         return;
     }
+    crate::upload_staging::install(app);
     crate::pipeline_warmup::register::<OverlayPipeline>(app);
     app.add_plugins(ExtractResourcePlugin::<ScreenOverlayScene>::default());
     load_internal_asset!(
@@ -111,6 +112,7 @@ fn install(app: &mut App) {
 #[derive(Resource)]
 struct OverlayGpu {
     uniform: Buffer,
+    uploaded: OverlayUniform,
     sampler: Sampler,
     _texture: Texture,
     texture_view: TextureView,
@@ -170,6 +172,7 @@ fn init_gpu(mut commands: Commands, device: Res<RenderDevice>, queue: Res<Render
     let (fire_texture, fire_view) = texture_array(&device, &queue, 1, 1, &[0; 4]);
     let (portal_texture, portal_texture_view) = texture_array(&device, &queue, 1, 1, &[0; 4]);
     commands.insert_resource(OverlayGpu {
+        uploaded: OverlayUniform::default(),
         uniform: device.create_buffer_with_data(&BufferInitDescriptor {
             label: Some("screen overlay layers"),
             contents: bytemuck::bytes_of(&OverlayUniform::default()),
@@ -292,18 +295,25 @@ fn prepare_overlay(
     if count == 0 {
         return;
     }
+    let active = |kind| scene.layers[..count].iter().any(|layer| layer.kind == kind);
+    let fire = active(render_scene::ScreenOverlayKind::Fire);
+    let portal = active(render_scene::ScreenOverlayKind::Portal);
     let mut uniform = OverlayUniform {
         fire: scene
             .fire
             .as_ref()
-            .filter(|_| gpu.fire_present)
+            .filter(|_| fire && gpu.fire_present)
             .map_or([0.0; 4], |fire| {
                 fire.sample(clock.as_deref().copied().unwrap_or_default())
             }),
-        projection: [scene.fire_projection[0], scene.fire_projection[1], 0.0, 0.0],
+        projection: if fire {
+            [scene.fire_projection[0], scene.fire_projection[1], 0.0, 0.0]
+        } else {
+            [0.0; 4]
+        },
         header: [
             count as f32,
-            scene.clock_seconds,
+            0.0,
             if scene
                 .textures
                 .as_ref()
@@ -323,16 +333,22 @@ fn prepare_overlay(
                 0.0
             },
         ],
-        portal_frames: gpu.portal.as_ref().zip(assets.as_deref()).map_or(
-            [0.0; 4],
-            |(portal, assets)| {
+        portal_frames: gpu
+            .portal
+            .as_ref()
+            .filter(|_| portal)
+            .zip(assets.as_deref())
+            .map_or([0.0; 4], |(portal, assets)| {
                 portal.frame_uniform(
                     assets.assets(),
                     clock.as_deref().copied().unwrap_or_default(),
                 )
-            },
-        ),
-        portal_from_clip: scene.portal_from_clip.to_cols_array_2d(),
+            }),
+        portal_from_clip: if portal {
+            scene.portal_from_clip.to_cols_array_2d()
+        } else {
+            [[0.0; 4]; 4]
+        },
         layers: [[0.0; 8]; MAX_SCREEN_OVERLAY_LAYERS],
     };
     for (slot, layer) in uniform.layers.iter_mut().zip(&scene.layers) {
@@ -347,7 +363,10 @@ fn prepare_overlay(
             0.0,
         ];
     }
-    uploads.write(&gpu.uniform, 0, bytemuck::bytes_of(&uniform));
+    if bytemuck::bytes_of(&gpu.uploaded) != bytemuck::bytes_of(&uniform) {
+        uploads.write(&gpu.uniform, 0, bytemuck::bytes_of(&uniform));
+        gpu.uploaded = uniform;
+    }
 }
 
 struct OverlayPipelineSpecializer;
@@ -768,35 +787,37 @@ mod review_tests {
         let staging = BufferUploadStaging::new(world.resource::<RenderDevice>());
         world.insert_resource(staging);
         world.run_system_once(init_gpu).unwrap();
-        let frame = |world: &mut World, visible: bool| {
+        let frame = |world: &mut World, visible: bool, writes: u64| {
             let layer = render_scene::ScreenOverlayLayer {
                 kind: render_scene::ScreenOverlayKind::Flat,
                 rgb: [1.0; 3],
                 alpha: 1.0,
             };
+            let clock = world.resource::<ScreenOverlayScene>().clock_seconds + 1.0;
             world
                 .resource_mut::<ScreenOverlayScene>()
-                .set_layers(visible.then_some(layer), 0.0);
+                .set_layers(visible.then_some(layer), clock);
             let before = world.resource::<BufferUploadStaging>().stats();
             world.run_system_once(prepare_overlay).unwrap();
             world.run_system_once(prepare_bind_group).unwrap();
             let after = world.resource::<BufferUploadStaging>().stats();
             assert_eq!(
                 after.staged_bytes - before.staged_bytes,
-                u64::from(visible) * UNIFORM_BYTES as u64
+                writes * UNIFORM_BYTES as u64
             );
             assert_eq!(after.fallback_writes, 0);
             let gpu = world.resource::<OverlayGpu>();
             assert_eq!(gpu.layer_count, u32::from(visible));
             gpu.bind_group.as_ref().map(|group| group.id())
         };
-        assert_eq!(frame(world, false), None);
-        let first = frame(world, true).unwrap();
-        assert_eq!(frame(world, false), Some(first));
-        assert_eq!(frame(world, true), Some(first));
+        assert_eq!(frame(world, false, 0), None);
+        let first = frame(world, true, 1).unwrap();
+        assert_eq!(frame(world, true, 0), Some(first));
+        assert_eq!(frame(world, false, 0), Some(first));
+        assert_eq!(frame(world, true, 0), Some(first));
         world.resource_mut::<ScreenOverlayScene>().textures_revision += 1;
-        assert_eq!(frame(world, false), None);
-        assert_ne!(frame(world, true).unwrap(), first);
+        assert_eq!(frame(world, false, 0), None);
+        assert_ne!(frame(world, true, 0).unwrap(), first);
     }
 
     #[test]

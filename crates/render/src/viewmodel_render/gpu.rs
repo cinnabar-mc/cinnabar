@@ -1,7 +1,7 @@
 //! Retained GPU resources, uploads and pipeline variants for the camera-local hand.
 
-use crate::queue_writes::ProfiledQueue as _;
 use crate::scene_target::HAND_VARIANTS;
+use crate::upload_staging::FrameUploads;
 use render_scene::{
     ViewmodelCompletionGate, ViewmodelScene, ViewmodelToken, viewmodel_depth_bytes,
 };
@@ -28,6 +28,7 @@ pub(crate) struct HandGpu {
     pub(super) device: wgpu::Device,
     pub(super) device_observation: DeviceObservation,
     pub(super) projection: Buffer,
+    projection_bits: Option<[u32; 16]>,
     #[cfg(test)]
     pub(super) projection_writes: usize,
     pub(super) sampler: Sampler,
@@ -63,6 +64,7 @@ pub(super) fn init_gpu(
         device_observation: DeviceObservation::new(tick.this_run()),
         #[cfg(test)]
         projection_writes: 0,
+        projection_bits: None,
         projection: device.create_buffer(&BufferDescriptor {
             label: Some("neutral hand projection"),
             size: 64,
@@ -106,9 +108,8 @@ type HandPrepareView = (
 pub(super) struct PrepareViewmodel<'w, 's> {
     pub(super) scene: Res<'w, ViewmodelScene>,
     pub(super) background: Option<Res<'w, render_scene::PanoramaScene>>,
-    pub(super) device: Res<'w, RenderDevice>,
+    pub(super) uploads: FrameUploads<'w>,
     pub(super) adapter: Res<'w, RenderAdapter>,
-    pub(super) queue: Res<'w, RenderQueue>,
     pub(super) cache: Res<'w, PipelineCache>,
     pub(super) gpu: ResMut<'w, HandGpu>,
     pub(super) gate: Res<'w, ViewmodelCompletionGate>,
@@ -123,9 +124,8 @@ pub(super) fn prepare(params: PrepareViewmodel) {
     let PrepareViewmodel {
         scene,
         background,
-        device,
+        uploads,
         adapter,
-        queue,
         cache,
         mut gpu,
         gate,
@@ -134,6 +134,7 @@ pub(super) fn prepare(params: PrepareViewmodel) {
         coverage,
         tick,
     } = params;
+    let device = &uploads.device;
     let same_device = &gpu.device == device.wgpu_device();
     let device_valid =
         gpu.device_observation
@@ -223,8 +224,8 @@ pub(super) fn prepare(params: PrepareViewmodel) {
         gpu.depth = None;
         return;
     }
-    if !ensure_skin(&mut gpu, &device, &queue, token, &frame.skin)
-        || !ensure_depth(&mut gpu, &device, token.owner, render_size, token.samples)
+    if !ensure_skin(&mut gpu, device, &uploads.queue, token, &frame.skin)
+        || !ensure_depth(&mut gpu, device, token.owner, render_size, token.samples)
     {
         gate.reject(token);
         gpu.token = None;
@@ -242,14 +243,16 @@ pub(super) fn prepare(params: PrepareViewmodel) {
     }
     // Projection depends on output size, even when internal render scale changes.
     if gpu.token.is_none_or(|old| old.viewport != token.viewport) {
-        queue.profiled_write_buffer(
-            &gpu.projection,
-            0,
-            bytemuck::cast_slice(&hand_projection(token.viewport).to_cols_array()),
-        );
-        #[cfg(test)]
-        {
-            gpu.projection_writes += 1;
+        let projection = hand_projection(token.viewport)
+            .to_cols_array()
+            .map(f32::to_bits);
+        if gpu.projection_bits != Some(projection) {
+            uploads.write(&gpu.projection, 0, bytemuck::cast_slice(&projection));
+            gpu.projection_bits = Some(projection);
+            #[cfg(test)]
+            {
+                gpu.projection_writes += 1;
+            }
         }
     }
     if gpu.bind_group.is_none() {

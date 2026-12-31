@@ -31,8 +31,8 @@ fn surface_repair_pending(
     device: Res<RenderDevice>,
 ) -> bool {
     surfaces.iter().any(|(window, surface)| {
-        window.is_drawable(device.limits().max_texture_dimension_2d)
-            && surface.needs_reconfiguration()
+        surface.needs_reconfiguration()
+            && window.is_drawable(device.limits().max_texture_dimension_2d)
     })
 }
 

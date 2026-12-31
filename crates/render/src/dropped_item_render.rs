@@ -174,6 +174,8 @@ struct ItemGpu {
     draws: Vec<ItemDraw>,
     /// Reused per-frame instance staging for the instance buffer upload.
     instance_scratch: Vec<GpuItemInstance>,
+    next_instances: Vec<GpuItemInstance>,
+    uploaded_dynamic: Option<std::sync::Arc<[ItemMeshVertex]>>,
     /// Reused per-frame marks of the model slots current instances reference.
     current_scratch: Vec<bool>,
     /// Bit patterns last written to `environment`; equal frames skip the write.
@@ -313,6 +315,8 @@ fn init_gpu(mut commands: Commands, device: Res<RenderDevice>) {
         dynamic_draws: Vec::new(),
         draws: Vec::new(),
         instance_scratch: Vec::new(),
+        next_instances: Vec::new(),
+        uploaded_dynamic: None,
         current_scratch: Vec::new(),
         environment_bits: None,
         prepared: false,
@@ -346,6 +350,21 @@ fn prepare_items(
     uploads: crate::upload_staging::FrameUploads,
     mut gpu: ResMut<ItemGpu>,
 ) {
+    // A hidden catalog can still need prewarming or a retry after an allocation failure.
+    if scene.instances.is_empty()
+        && scene.dynamic.is_empty()
+        && scene.terrain_instances.is_empty()
+        && !scene.is_changed()
+        && !gpu.upload.failed()
+        && gpu.models_revision == scene.models_revision
+    {
+        if !gpu.draws.is_empty() || gpu.dynamic_count != 0 {
+            gpu.draws.clear();
+            gpu.dynamic_count = 0;
+            gpu.dynamic_draws.clear();
+        }
+        return;
+    }
     // Terrain candidates can change visibility without a new scene.
     if gpu.prepared && !scene.is_changed() && scene.terrain_instances.is_empty() {
         return;
@@ -383,7 +402,8 @@ fn prepare_items(
         gpu.dynamic_draws.clear();
         return;
     }
-    let mut instances = std::mem::take(&mut gpu.instance_scratch);
+    let previous_buffer = gpu.instance_buffer.id();
+    let mut instances = std::mem::take(&mut gpu.next_instances);
     instances.clear();
     let mut draws = std::mem::take(&mut gpu.draws);
     draws.clear();
@@ -396,27 +416,7 @@ fn prepare_items(
         &mut instances,
     );
     dynamic_light_draws(&scene, &mut instances, &mut gpu.dynamic_draws);
-    uploads.write(
-        &gpu.instance_buffer,
-        0,
-        bytemuck::cast_slice::<GpuItemInstance, u8>(&instances),
-    );
-    #[cfg(test)]
-    {
-        gpu.upload_calls += 1;
-    }
-    gpu.dynamic_count = scene.dynamic.len() as u32;
-    if !scene.dynamic.is_empty() {
-        uploads.write(
-            &gpu.dynamic_buffer,
-            0,
-            bytemuck::cast_slice::<ItemMeshVertex, u8>(&scene.dynamic),
-        );
-        #[cfg(test)]
-        {
-            gpu.upload_calls += 1;
-        }
-    }
+    batching::upload_instances(&mut gpu, &uploads, &scene, previous_buffer, &instances);
     gpu.draws = draws;
     gpu.instance_scratch = instances;
     let environment = [
@@ -869,6 +869,9 @@ fn dynamic_light_draws(
     draws: &mut Vec<(Range<u32>, u32)>,
 ) {
     draws.clear();
+    if scene.dynamic.is_empty() {
+        return;
+    }
     let count = scene.dynamic.len() as u32;
     let mut light_instances = [None; DYNAMIC_LIGHT_LEVELS];
     let mut start = 0;
