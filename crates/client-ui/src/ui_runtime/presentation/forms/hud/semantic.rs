@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use json_ui::{Catalog, HudChanges, HudGamepad, HudModel, HudSlot, HudText, HudTitle, Timed};
 use launcher::menu::settings_options::{BindingId, SettingId, SettingsOptions, control_emoticon};
+use semantic_input::PhysicalControl;
 use ui::{BossBarView, IconRef, MAX_SHOWN_BOSS_BARS, TimedText};
 use ui_screens::text::bounded_text;
 
@@ -24,11 +25,15 @@ pub(super) fn gamepad_buttons(
     }
     let icon = |binding: BindingId| {
         let control = settings.key_control(binding.row(true)?)?;
-        // The two trigger textures use a different word order from their text glyphs.
-        Some(match control_emoticon(control)? {
-            "xbox_trigger_left" => "xbox_left_trigger",
-            "xbox_trigger_right" => "xbox_right_trigger",
-            name => name,
+        Some(match control {
+            PhysicalControl::GamepadButton(6) => "xbox_select_button",
+            PhysicalControl::GamepadButton(7) => "xbox_start_button",
+            // The two trigger textures use a different word order from their text glyphs.
+            _ => match control_emoticon(control)? {
+                "xbox_trigger_left" => "xbox_left_trigger",
+                "xbox_trigger_right" => "xbox_right_trigger",
+                name => name,
+            },
         })
     };
     Some(HudGamepad {
