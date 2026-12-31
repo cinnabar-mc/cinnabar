@@ -790,6 +790,29 @@ fn the_tooltip_grid_counts_hidden_stacks_and_the_weight_held() {
     assert_eq!(ledger.bundle_fill(bundle), (22, 64));
 }
 
+/// Vanilla's bundles register without component data, and an empty one carries no contents id.
+#[test]
+fn an_empty_vanilla_bundle_without_component_data_is_a_bundle() {
+    let retail = protocol::vanilla_item_registry();
+    let mut ledger = PlayerInventoryLedger::default();
+    ledger.apply_registry(&ItemRegistryEvent {
+        entries: Arc::clone(&retail),
+    });
+    for (identifier, expected) in [
+        ("minecraft:bundle", true),
+        ("minecraft:light_blue_bundle", true),
+        ("minecraft:dirt", false),
+    ] {
+        let entry = retail
+            .iter()
+            .find(|entry| &*entry.identifier == identifier)
+            .unwrap();
+        assert!(entry.components.is_none(), "{identifier}");
+        let item = stack(entry.network_id, 90, 1);
+        assert_eq!(ledger.is_bundle(&item), expected, "{identifier}");
+    }
+}
+
 /// Leaving the gap open would make later requests name slots the server has already emptied.
 #[test]
 fn taking_the_selected_stack_moves_later_stacks_down_in_the_same_request() {

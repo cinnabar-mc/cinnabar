@@ -303,13 +303,6 @@ impl ItemStateStore {
     }
 }
 
-/// Admits a retail identity only when the negotiated payload is canonically empty.
-pub(super) fn unmodified_native(entry: &protocol::ItemRegistryEntry) -> bool {
-    !matches!(entry.version, protocol::ItemRegistryVersion::Unknown(_))
-        && entry.canonical_empty_component_data
-        && protocol::vanilla_item_capacity(&entry.identifier, 0).is_some()
-}
-
 /// Applies explicit fields while duration alone leaves consumption unresolved.
 fn overlay_authored(
     profile: &mut ItemUseProfile,

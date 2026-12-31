@@ -244,12 +244,16 @@ impl PlayerInventoryLedger {
         (blanks..).zip(filled).take(shown).collect()
     }
 
-    /// Whether `stack` is a bundle, even one never filled.
+    /// Whether `stack` is a bundle, even one never filled. Vanilla's own need no component data.
     #[must_use]
     pub fn is_bundle(&self, stack: &NetworkItemStack) -> bool {
         self.negotiated_item_entry(stack.network_id)
-            .and_then(|entry| entry.components.as_ref())
-            .is_some_and(|components| components.storage_container)
+            .is_some_and(|entry| {
+                let components = entry.components.as_ref();
+                components.is_some_and(|components| components.storage_container)
+                    || (entry.is_unmodified_native()
+                        && assets::facts::is_bundle_item(&entry.identifier))
+            })
     }
 
     /// How many stacks the tooltip of `bundle` lists before it counts the rest.
