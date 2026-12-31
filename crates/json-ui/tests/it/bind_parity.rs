@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use json_ui::{
     BindState, CollectionItem, ControlLibrary, ControlRef, DataSource, EmptyLibrary, Factory,
-    ResolvedControl, Scalar, bind, bind_reporting, bind_stateful,
+    HudModel, ResolvedControl, Scalar, bind, bind_reporting, bind_stateful, hud_data_source,
 };
 use serde_json::{Value, json};
 
@@ -766,6 +766,75 @@ fn toggle_publishes_its_default_state() {
     let root = ctrl("root", "panel", json!({}), vec![toggle, mirror]);
     let bound = bind(&root, &DataSource::new(), &EmptyLibrary);
     assert_eq!(get(find(&bound, "mirror"), "#value"), Some(&json!(true)));
+}
+
+/// A pack panel whose visibility follows the adjacent toggle's property bag.
+fn toggle_panel(props: Value, visibility: &str) -> ResolvedControl {
+    let toggle = leaf("switch", "toggle", props);
+    let panel = leaf(
+        "linked",
+        "panel",
+        json!({ "bindings": [view("switch", visibility, "#visible")] }),
+    );
+    ctrl("root", "panel", json!({}), vec![toggle, panel])
+}
+
+#[test]
+fn hud_toggle_bag_seed_shows_the_linked_panel_on_open() {
+    let root = toggle_panel(
+        json!({ "property_bag": { "#toggle_state": true } }),
+        "#toggle_state",
+    );
+    let bound = bind(&root, &hud_data_source(&HudModel::default()), &EmptyLibrary);
+    assert_eq!(get(find(&bound, "linked"), "visible"), Some(&json!(true)));
+}
+
+#[test]
+fn hud_toggle_unanswered_expression_keeps_a_checked_default() {
+    let data = hud_data_source(&HudModel::default());
+    for binding in [
+        json!({ "binding_name": "(#missing)", "binding_name_override": "#toggle_state" }),
+        json!({ "binding_name": "(#toggle_state)" }),
+    ] {
+        let root = toggle_panel(
+            json!({ "toggle_default_state": true, "bindings": [binding] }),
+            "#toggle_state",
+        );
+        let bound = refresh(&root, &data, &data);
+        assert_eq!(get(find(&bound, "linked"), "visible"), Some(&json!(true)));
+        assert_eq!(
+            get(find(&bound, "switch"), "#toggle_state"),
+            Some(&json!(true)),
+            "{binding}"
+        );
+    }
+}
+
+#[test]
+fn hud_toggle_keyboard_hint_returns_after_gamepad_input() {
+    let gamepad = hud_data_source(&HudModel {
+        gamepad: Some(Default::default()),
+        ..Default::default()
+    });
+    let keyboard = hud_data_source(&HudModel::default());
+    for flag in ["#is_using_gamepad", "#is_gamepad_tip"] {
+        let root = toggle_panel(
+            json!({ "bindings": [{ "binding_name": flag, "binding_name_override": "#toggle_state" }] }),
+            "(not #toggle_state)",
+        );
+        let bound = bind(&root, &gamepad, &EmptyLibrary);
+        assert_eq!(
+            get(find(&bound, "linked"), "visible"),
+            Some(&json!(false)),
+            "{flag}"
+        );
+        let bound = refresh(&root, &gamepad, &keyboard);
+        assert_eq!(
+            get(find(&bound, "linked"), "visible"),
+            Some(&json!(true)),
+            "{flag}"
+        );
+    }
 }
 
 // B43/B44/B45: a widget's published bag value reaches views on the next refresh.

@@ -164,13 +164,15 @@ impl Binder<'_> {
         let strict = self.data.strict;
         for (rank, property) in source.properties().enumerate() {
             let target = if rename.is_empty() { property } else { rename };
+            let mut replacement = rename;
             match answer(property) {
                 Some((value, inputs)) => {
                     memory.write_inputs(target, inputs);
                     own.insert(target.to_owned(), value);
                 }
-                // Strict screens default unknown visibility flags and expression
-                // operands to false. An unanswered toggle keeps its component value.
+                // An unanswered toggle keeps its bag value. An expression must
+                // read that same value even without a binding name override.
+                None if strict && target == "#toggle_state" => replacement = target,
                 None if strict
                     && (target == "#visible" || matches!(source, Source::Expression { .. })) =>
                 {
@@ -181,10 +183,14 @@ impl Binder<'_> {
             }
             let value = match source {
                 Source::Simple(_) => own.get(target).map_or(Value::Null, Scalar::to_json),
-                Source::Expression { text, .. } => {
-                    predicate::eval_rewritten(text, rank + 1, rename, &self.env, &BagScope(own))
-                        .map_or(Value::Null, |value| value.to_json())
-                }
+                Source::Expression { text, .. } => predicate::eval_rewritten(
+                    text,
+                    rank + 1,
+                    replacement,
+                    &self.env,
+                    &BagScope(own),
+                )
+                .map_or(Value::Null, |value| value.to_json()),
             };
             native::apply(target, &value, control, own, native);
         }
@@ -257,8 +263,13 @@ pub(super) fn widget_defaults(control: &ResolvedControl, own: &mut Bag) {
     if control.control_type.as_deref() == Some("scrollbar_box") {
         own.insert("#is_scroll_bar_box".to_owned(), Scalar::Bool(true));
     }
-    if control.control_type.as_deref() == Some("toggle") {
-        // The toggle publishes its initial state over the template's bag placeholder.
+    // An explicit initial state replaces the template placeholder. Otherwise a pack
+    // can supply the starting state in the bag.
+    if control.control_type.as_deref() == Some("toggle")
+        && (!own.contains_key("#toggle_state")
+            || control.properties.contains_key("#toggle_state")
+            || control.properties.contains_key("toggle_default_state"))
+    {
         own.insert(
             "#toggle_state".to_owned(),
             Scalar::Bool(crate::widgets::toggle_checked(control)),

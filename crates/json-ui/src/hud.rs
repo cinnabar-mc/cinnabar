@@ -479,6 +479,10 @@ fn hotbar_data(data: &mut DataSource, model: &HudModel, _: Option<&DataSource>) 
         "offhand_items",
         model.offhand.iter().map(slot_item).collect(),
     );
+    // Retained toggles need an explicit off value when gamepad input ends.
+    for flag in ["#is_using_gamepad", "#is_gamepad_tip"] {
+        data.set_global(flag, Scalar::Bool(model.gamepad.is_some()));
+    }
     if let Some(buttons) = model.gamepad {
         gamepad_data(data, model, buttons);
     }
@@ -486,8 +490,6 @@ fn hotbar_data(data: &mut DataSource, model: &HudModel, _: Option<&DataSource>) 
 
 /// Supplies the HUD's two helper factories, retaining the indices of hidden actions.
 fn gamepad_data(data: &mut DataSource, model: &HudModel, buttons: HudGamepad) {
-    data.set_global("#is_using_gamepad", Scalar::Bool(true));
-    data.set_global("#is_gamepad_tip", Scalar::Bool(true));
     let holding_item = model
         .hotbar
         .iter()
