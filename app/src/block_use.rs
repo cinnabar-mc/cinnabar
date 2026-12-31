@@ -84,6 +84,27 @@ pub(crate) struct BlockUseContext<'w, 's> {
     brush_dust: bevy::prelude::MessageWriter<'w, crate::particles::LocalBrushDust>,
 }
 
+impl BlockUseContext<'_, '_> {
+    /// Checks the melee delay, allowing a block placement to follow an admitted actor attack.
+    fn blocks_use_after_attack(&self, places_block: bool) -> bool {
+        let now = u64::try_from(self.time.elapsed().as_millis()).unwrap_or(u64::MAX);
+        if places_block {
+            self.melee.blocks_placement_at(now)
+        } else {
+            self.melee.blocks_use_at(now)
+        }
+    }
+
+    /// Retires a press suppressed by the melee delay instead of replaying it later.
+    fn suppress_after_attack(&self, runtime: &mut BlockUseRuntime, places_block: bool) -> bool {
+        if !self.blocks_use_after_attack(places_block) {
+            return false;
+        }
+        runtime.clear_press();
+        true
+    }
+}
+
 /// Drains physical interactions before physics, then evaluates the buffered held picks.
 pub(crate) fn produce_block_use(
     world: &mut bevy::prelude::World,

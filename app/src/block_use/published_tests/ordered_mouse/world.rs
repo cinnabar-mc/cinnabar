@@ -91,6 +91,186 @@ fn held_count(world: &World) -> u16 {
         .count()
 }
 
+/// The target leaves the ray after the hit, exposing a solid face for the next press.
+fn place_after_hit(block: &str, ordered: bool, piercing: bool) {
+    let (mut app, mut captured) = app_fixture(16);
+    if piercing {
+        let world = app.world_mut();
+        let identifier = "fixture:piercing";
+        item_use_tests::hold_air_item(world, identifier, 1, [].into());
+        world
+            .resource_mut::<session_world::ClientWorld>()
+            .stream_mut()
+            .unwrap()
+            .set_item_attack_timings(std::sync::Arc::new(
+                [(
+                    identifier.into(),
+                    protocol::ItemAttackTiming {
+                        piercing_weapon: true,
+                        ..Default::default()
+                    },
+                )]
+                .into_iter()
+                .collect(),
+            ));
+    }
+    set_hotbar_stack(app.world_mut(), 1, Some(block));
+    tap(app.world_mut(), MouseButton::Left);
+    frame(&mut app);
+    if piercing {
+        use protocol::test_support::transactions::ItemUseAction;
+
+        let attacks = captured
+            .drain()
+            .iter()
+            .filter_map(item_use)
+            .map(|tx| (tx.action, tx.slot))
+            .collect::<Vec<_>>();
+        assert_eq!(attacks, [(ItemUseAction::UseAsAttack, 0)]);
+        let melee = app.world().resource::<MeleeRuntime>();
+        assert_eq!(melee.admitted_attack().unwrap().hit.runtime_id, 99);
+    } else {
+        assert_eq!(actor_order(&mut captured), [(ActorUseAction::Attack, 0)]);
+    }
+
+    update(app.world_mut(), [4, 2, 6], block_id("minecraft:stone"));
+    remove_actor(app.world_mut());
+    app.world_mut()
+        .resource_mut::<Time<Real>>()
+        .advance_by(Duration::from_millis(50));
+    next_slot(app.world_mut());
+    if ordered {
+        tap(app.world_mut(), MouseButton::Right);
+        frame(&mut app);
+    } else {
+        frame(&mut app);
+        let input = hold(app.world_mut(), &mut Default::default(), vec![], vec![2]);
+        assert!(input.ordered.is_none() && input.phases[Action::Use as usize].pressed);
+        app.world_mut()
+            .run_system_cached(crate::hotbar::flush_hotbar_selection)
+            .unwrap();
+        app.world_mut()
+            .run_system_cached(produce_block_use)
+            .unwrap();
+    }
+    assert_eq!(selected(&app), Some(1));
+    let packets = captured.drain();
+    assert!(
+        packets
+            .iter()
+            .filter_map(equipment)
+            .any(|report| report.selected_slot == 1)
+    );
+    let placements = packets
+        .iter()
+        .filter_map(frame_picks::successful_placement)
+        .map(|tx| (tx.slot, tx.position, tx.item.block_runtime_id))
+        .collect::<Vec<_>>();
+    assert_eq!(placements, [(1, [4, 2, 6], block_id(block))]);
+    assert_eq!(cell(app.world(), [4, 2, 7]).unwrap(), block_id(block));
+}
+
+#[test]
+fn placement_after_hit_uses_the_new_slot_on_the_first_mouse_press() {
+    place_after_hit("minecraft:stone", true, false);
+}
+
+#[test]
+fn placement_after_hit_keeps_the_unordered_cobweb_press() {
+    place_after_hit("minecraft:web", false, false);
+}
+
+#[test]
+fn placement_after_piercing_hit_uses_the_first_press_after_switching_slots() {
+    place_after_hit("minecraft:stone", true, true);
+    place_after_hit("minecraft:web", false, true);
+}
+
+#[test]
+fn post_attack_ordered_use_pulse_throws_without_a_block_pick() {
+    use protocol::test_support::transactions::ItemUseAction;
+
+    let (mut app, mut captured) = app_fixture(16);
+    item_use_tests::hold_snowball(app.world_mut());
+    tap(app.world_mut(), MouseButton::Left);
+    frame(&mut app);
+    assert_eq!(actor_order(&mut captured), [(ActorUseAction::Attack, 0)]);
+
+    let world = app.world_mut();
+    mouse_frame(world, MouseButton::Right, &[ButtonState::Pressed]);
+    assert!(transaction_targets(&mut captured).is_empty());
+    world.resource_mut::<BlockUseRuntime>().unavailable_pick();
+    route_mouse(world, MouseButton::Right, &[], |_| {});
+    let pulsed = world
+        .resource_mut::<SemanticInputSnapshot>()
+        .filter_actions(
+            &mut Default::default(),
+            None,
+            0,
+            [false, true],
+            false,
+            |_| unreachable!(),
+        );
+    assert_eq!(pulsed, [false, true]);
+    world.insert_resource(crate::item_use::ModItemUsePolicy { pulse: true });
+    world.run_system_cached(produce_block_use).unwrap();
+    let uses = captured
+        .drain()
+        .iter()
+        .filter_map(item_use)
+        .map(|use_on| use_on.action)
+        .collect::<Vec<_>>();
+    assert_eq!(uses, [ItemUseAction::ClickAir]);
+}
+
+#[test]
+fn post_attack_controller_tap_without_a_pick_cannot_open_a_chest_after_release() {
+    let (mut app, mut captured) = app_fixture(16);
+    tap(app.world_mut(), MouseButton::Left);
+    frame(&mut app);
+    assert_eq!(actor_order(&mut captured), [(ActorUseAction::Attack, 0)]);
+    let world = app.world_mut();
+    remove_actor(world);
+    world.resource_mut::<BlockUseRuntime>().unavailable_pick();
+
+    let mut router = crate::semantic_controls::SemanticInputRuntime::default();
+    let mut use_trigger = |world: &mut World, held: bool| {
+        let mut controller = semantic_input::ControllerFrame {
+            activity_sequence: 1,
+            ..Default::default()
+        };
+        controller.axes[4] = if held { 1.0 } else { 0.0 };
+        let input = router
+            .route_and_finalize(semantic_input::DeviceFrame {
+                controllers: vec![controller],
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(input.input_mode, semantic_input::InputMode::GamePad);
+        assert!(input.ordered.is_none());
+        let phase = input.phases[Action::Use as usize];
+        assert_eq!(phase.held, held);
+        world.insert_resource(SemanticInputSnapshot(
+            semantic_input::finalized::FinalizedInput::from_finalized(input),
+        ));
+        world.run_system_cached(produce_block_use).unwrap();
+        phase
+    };
+    assert!(use_trigger(world, true).pressed);
+    assert!(use_trigger(world, false).released);
+    assert!(transaction_targets(&mut captured).is_empty());
+
+    world
+        .resource_mut::<Time<Real>>()
+        .advance_by(Duration::from_millis(201));
+    frame_picks::retain(world, [4.5, 2.5, 8.5], Quat::IDENTITY);
+    use_trigger(world, false);
+    assert!(transaction_targets(&mut captured).is_empty());
+
+    assert!(use_trigger(world, true).pressed);
+    assert_eq!(transaction_targets(&mut captured), [[4, 2, 6]]);
+}
+
 /// One top-face press followed by the server's single replacement must leave air above it.
 #[test]
 fn the_last_crafting_table_does_not_leave_a_phantom_above_leaf_litter() {
