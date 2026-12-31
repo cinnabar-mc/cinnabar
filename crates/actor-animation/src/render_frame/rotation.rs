@@ -15,13 +15,13 @@ pub(super) fn is_walk_query(assets: &RuntimeEntityAssets, symbol: u32) -> bool {
 }
 
 impl ActorTickInput {
-    /// Interpolates limb motion and samples walk distance for the actor's view.
+    /// Interpolates limb motion and samples walk distance using the selected stride interval.
     pub(super) fn sample_walk(
         self,
         previous: Self,
         current: Self,
         alpha: f32,
-        first_person: bool,
+        interpolate_distance: bool,
     ) -> Self {
         let sample = |from: f32, to: f32| from + (to - from) * alpha;
         Self {
@@ -31,7 +31,7 @@ impl ActorTickInput {
                 previous.walk_distance,
                 current.walk_distance,
                 alpha,
-                first_person,
+                interpolate_distance,
             ),
             ..self
         }

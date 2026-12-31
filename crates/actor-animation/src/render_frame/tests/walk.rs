@@ -4,9 +4,62 @@ use assets::{
     MolangSymbolKind,
 };
 
-/// Expose the walk phase as a bone offset, without other motion queries driving frame sampling.
+const WALK_STEPS: [f32; 4] = [0.25, 0.0, 0.25, -0.05];
+const WALK_FRACTIONS: [(f32, f32); 4] = [(0.0, 0.9), (0.25, 0.99), (0.5, 0.0), (1.0, 0.2)];
+
 #[test]
-fn first_person_walk_distance_follows_the_step_at_the_physics_fraction() {
+fn first_person_spear_walk_distance_stays_continuous_when_steps_shorten() {
+    for physics_owned in [true, false] {
+        let poses = walk_distance_samples("minecraft:wooden_spear", true, true, physics_owned);
+        let stop_jump = poses[1][0] - poses[0][3];
+        let reverse_jump = poses[3][0] - poses[2][3];
+        assert!(
+            stop_jump.abs() < 1e-5 && reverse_jump.abs() < 1e-5,
+            "walk phase jumps at tick boundaries: stop {stop_jump}, reverse {reverse_jump}"
+        );
+        assert_walk_distance(poses, false);
+    }
+}
+
+#[test]
+fn bow_and_third_person_spear_keep_their_projected_walk_distance() {
+    for physics_owned in [true, false] {
+        for (item, first_person, spear) in [
+            ("minecraft:bow", true, false),
+            ("minecraft:wooden_spear", false, true),
+        ] {
+            assert_walk_distance(
+                walk_distance_samples(item, first_person, spear, physics_owned),
+                true,
+            );
+        }
+    }
+}
+
+/// Check the full stride curve, including which side of the completed tick it samples.
+fn assert_walk_distance(poses: [[f32; 4]; 4], projected: bool) {
+    let mut travel = 0.0;
+    for (delta, samples) in WALK_STEPS.into_iter().zip(poses) {
+        let step = delta.abs();
+        let start = if projected { travel + step } else { travel };
+        for ((fraction, _), drawn) in WALK_FRACTIONS.into_iter().zip(samples) {
+            let expected = render_api::BEDROCK_112.walk_gain * (start + step * fraction);
+            assert!(
+                (drawn - expected).abs() < 1e-5,
+                "travel {travel}, step {delta}, fraction {fraction}: {drawn} vs {expected}"
+            );
+        }
+        travel += step;
+    }
+}
+
+/// Expose the walk phase as a bone offset, without other motion queries driving frame sampling.
+fn walk_distance_samples(
+    item: &str,
+    first_person: bool,
+    spear: bool,
+    physics_owned: bool,
+) -> [[f32; 4]; 4] {
     use simulation_clock::identity::{PositionAuthorityGeneration, SessionGeneration};
 
     let mut compiled = crate::test_support::counting_random_compiled("minecraft:player");
@@ -26,42 +79,54 @@ fn first_person_walk_distance_follows_the_step_at_the_physics_fraction() {
         ..Default::default()
     };
     store.insert(1, 0, &actor);
-    let actors = HashMap::from([(1, actor)]);
+    let mut actors = HashMap::from([(1, actor)]);
     let authority = (
         SessionGeneration::new(1),
         PositionAuthorityGeneration::new(1),
     );
-    store.set_local_motion_authority(1, Some(authority));
+    if physics_owned {
+        store.set_local_motion_authority(1, Some(authority));
+    }
     let context = ActorTickContext {
         is_local: true,
         is_local_player: true,
-        is_local_first_person: true,
-        main_hand: Some("minecraft:wooden_spear".into()),
-        main_hand_is_spear: true,
+        is_local_first_person: first_person,
+        main_hand: Some(item.into()),
+        main_hand_is_spear: spear,
         ..Default::default()
     };
     store.advance_tick(&actors, None, Some(1), true, true, |_| context.clone());
-    let steps = [(1, 0.25_f32), (2, 0.0), (3, 0.25), (4, -0.05)];
-    let fractions = [(0.0, 0.9), (0.25, 0.99), (0.5, 0.0), (1.0, 0.2)];
-    let poses = steps.map(|(tick, delta)| {
-        fractions.map(|(physics, actor)| {
-            let step = LocalSwingMotionSample {
-                tick,
-                delta: [0.0, 0.0, delta],
-                yaw: 0.0,
-                jumping: false,
-                progress: LocalSwingProgress {
-                    frame_alpha: Some(physics),
-                    ..Default::default()
-                },
+    let mut tick = 0;
+    WALK_STEPS.map(|delta| {
+        tick += 1;
+        if !physics_owned {
+            let actor = actors.get_mut(&1).unwrap();
+            actor.previous_position = actor.position;
+            actor.position[2] += delta;
+        }
+        WALK_FRACTIONS.map(|(fraction, actor_fraction)| {
+            let alpha = if physics_owned {
+                let step = LocalSwingMotionSample {
+                    tick,
+                    delta: [0.0, 0.0, delta],
+                    yaw: 0.0,
+                    jumping: false,
+                    progress: LocalSwingProgress {
+                        frame_alpha: Some(fraction),
+                        ..Default::default()
+                    },
+                };
+                store.sync_local_swing_motion(1, authority, [step]);
+                actor_fraction
+            } else {
+                fraction
             };
-            store.sync_local_swing_motion(1, authority, [step]);
-            if physics == 0.0 {
+            if fraction == 0.0 {
                 store.advance_tick(&actors, None, Some(1), true, false, |_| context.clone());
             }
             let mut budget = MAX_MOLANG_OPS_PER_RENDER_FRAME;
             let layers = store
-                .render_layers(&actors[&1], actor, [0.0; 2], [0.0; 3], &mut budget, false)
+                .render_layers(&actors[&1], alpha, [0.0; 2], [0.0; 3], &mut budget, false)
                 .unwrap();
             let layer = &layers.render[0];
             let rig = store.get(1).unwrap();
@@ -71,27 +136,9 @@ fn first_person_walk_distance_follows_the_step_at_the_physics_fraction() {
             } else {
                 (y(&layer.previous_pose), y(&layer.pose))
             };
-            from + (to - from) * actor
+            from + (to - from) * alpha
         })
-    });
-    let stop_jump = poses[1][0] - poses[0][3];
-    let reverse_jump = poses[3][0] - poses[2][3];
-    assert!(
-        stop_jump.abs() < 1e-5 && reverse_jump.abs() < 1e-5,
-        "walk phase jumps at tick boundaries: stop {stop_jump}, reverse {reverse_jump}"
-    );
-    let mut travel = 0.0;
-    for ((tick, delta), samples) in steps.into_iter().zip(poses) {
-        let step = delta.abs();
-        for ((physics, _), drawn) in fractions.into_iter().zip(samples) {
-            let expected = render_api::BEDROCK_112.walk_gain * (travel + step * physics);
-            assert!(
-                (drawn - expected).abs() < 1e-5,
-                "tick {tick}, physics {physics}: {drawn} vs {expected}"
-            );
-        }
-        travel += step;
-    }
+    })
 }
 
 /// A limb swinging as `cos(stride·38.17)·speed·57.3`, the vanilla walk curve, under a layer

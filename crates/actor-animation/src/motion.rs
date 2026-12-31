@@ -107,14 +107,14 @@ impl WalkState {
     }
 }
 
-/// The first-person hand stays within the completed step so adjacent samples meet at tick edges.
+/// Samples a completed step for continuity or projects it from the current tick for the usual bob.
 pub(super) fn sample_walk_distance(
     previous: f32,
     current: f32,
     alpha: f32,
-    first_person: bool,
+    interpolate: bool,
 ) -> f32 {
-    let start = if first_person { previous } else { current };
+    let start = if interpolate { previous } else { current };
     start + (current - previous) * alpha
 }
 

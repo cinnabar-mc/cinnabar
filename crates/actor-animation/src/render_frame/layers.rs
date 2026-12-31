@@ -168,7 +168,8 @@ impl ActorAnimationStore {
             || walk_changed
             || partial_tick != frame.motion.context.frame_alpha;
         let previous_motion = frame.previous_motion.as_ref().unwrap_or(&frame.motion);
-        let first_person = frame.motion.context.is_local_first_person;
+        let context = &frame.motion.context;
+        let interpolate_walk_distance = context.is_local_first_person && context.main_hand_is_spear;
         // Both endpoints read the frame's rotation and walk, retaining their other inputs.
         let sample_frame = |input: ActorTickInput| {
             let current = frame.motion.input;
@@ -185,7 +186,7 @@ impl ActorAnimationStore {
                         input,
                         &state.motion,
                         state.java.motion.body_frame_alpha.unwrap_or(partial_tick),
-                        first_person,
+                        interpolate_walk_distance,
                     )
                     .unwrap_or(input);
                 if query::actor_flag(actor, protocol_ids::ActorFlag::Baby.wire_value()) {
@@ -193,14 +194,18 @@ impl ActorAnimationStore {
                 }
                 input
             } else if walk_changed {
-                input.sample_walk(frame.previous_walk, current, partial_tick, first_person)
+                input.sample_walk(
+                    frame.previous_walk,
+                    current,
+                    partial_tick,
+                    interpolate_walk_distance,
+                )
             } else {
                 input
             }
         };
         let current_input = sample_frame(frame.motion.input);
         let previous_input = sample_frame(previous_motion.input);
-        let context = &frame.motion.context;
         let camera_read = std::cell::Cell::new(false);
         let evaluator = evaluation::Evaluator {
             assets,

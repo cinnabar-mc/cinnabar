@@ -96,7 +96,7 @@ impl State {
         input: ActorTickInput,
         walk: &MotionState,
         alpha: f32,
-        first_person: bool,
+        interpolate_distance: bool,
     ) -> Option<ActorTickInput> {
         let previous = self.previous_walk?;
         let alpha = render_model::legacy_combat::partial_tick(alpha);
@@ -108,7 +108,7 @@ impl State {
                 previous.walk_distance(),
                 walk.walk_distance(),
                 alpha,
-                first_person,
+                interpolate_distance,
             ),
             ..input
         })
