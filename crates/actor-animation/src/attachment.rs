@@ -220,7 +220,7 @@ pub fn compose_parent(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     /// Supplies independent item and head frames.
     fn owner_parents() -> (Vec<Box<str>>, [RenderBoneTransform; 3]) {
@@ -294,7 +294,7 @@ mod tests {
     }
 
     /// A controller layer drawing the fixture's own `geometry.item` model, posed at `pose`.
-    fn model_layer(geometry: Option<u32>, pose: BoneTransform) -> RenderTextureLayer {
+    pub(crate) fn model_layer(geometry: Option<u32>, pose: BoneTransform) -> RenderTextureLayer {
         let pose: std::sync::Arc<[BoneTransform]> = std::sync::Arc::from([pose]);
         RenderTextureLayer {
             material: Default::default(),

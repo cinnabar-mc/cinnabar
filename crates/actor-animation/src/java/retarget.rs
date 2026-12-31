@@ -144,12 +144,14 @@ impl JavaRetargetCache {
         self.models.retain(|_, (_, used)| *used >= oldest);
     }
 
-    /// Retargets each of `layers` drawing a model of its own by the targets `targets` writes from
-    /// the model's biped indices and rest pose. One it declines keeps its authored pose.
+    /// Retargets each of `layers`, a copy of `authored`, that draws a model of its own by the
+    /// targets `targets` writes from the model's biped indices and rest pose. One it declines
+    /// keeps its authored pose.
     pub(crate) fn retarget_models(
         &mut self,
         runtime_id: u64,
         skeletons: &BTreeMap<u32, Option<Arc<LayerSkeleton>>>,
+        authored: &[RenderTextureLayer],
         layers: &mut [RenderTextureLayer],
         alpha: f32,
         mut targets: impl FnMut(
@@ -164,8 +166,15 @@ impl JavaRetargetCache {
             let Some(geometry) = layer.geometry else {
                 continue;
             };
-            // Layers drawing one model share its pose.
-            if let Some(shared) = done.iter().find(|done| done.geometry == layer.geometry) {
+            // Layers drawing one model share its pose. One that took the model this tick has no
+            // earlier pose of it to move from, so its ends differ.
+            let shares = |authored: &RenderTextureLayer| {
+                authored.geometry == layer.geometry
+                    && Arc::ptr_eq(&authored.previous_pose, &layer.previous_pose)
+                    && Arc::ptr_eq(&authored.pose, &layer.pose)
+            };
+            let mut finished = done.iter().zip(authored);
+            if let Some((shared, _)) = finished.find(|(_, authored)| shares(authored)) {
                 layer.previous_pose = Arc::clone(&shared.previous_pose);
                 layer.pose = Arc::clone(&shared.pose);
                 continue;

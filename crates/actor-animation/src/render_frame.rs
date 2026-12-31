@@ -484,7 +484,14 @@ impl<'a> ActorRenderFrame<'a> {
         };
         let mut render = layers.render.to_vec();
         let skeletons = &state.layer_models.skeletons;
-        cache.retarget_models(runtime_id, skeletons, &mut render, self.alpha, targets);
+        cache.retarget_models(
+            runtime_id,
+            skeletons,
+            &layers.render,
+            &mut render,
+            self.alpha,
+            targets,
+        );
         let layers = SharedRenderLayers::from(ActorRenderLayers {
             render: Cow::Owned(render),
             skin: layers.skin.clone(),

@@ -654,7 +654,7 @@ pub(super) fn evaluate_state(
         &mut variables,
         &mut server_animations,
         super::server_animation::SelectionInput {
-            geometry: state.geometry_binding,
+            rig: state,
             clocks: previous_clocks,
             advance: advance_clocks || replay.is_some(),
         },

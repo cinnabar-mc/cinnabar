@@ -300,10 +300,15 @@ fn a_server_animation_poses_the_body_only_while_it_plays() {
     assert_eq!(posed.bones[arm].translation_scale[3], 0.5);
 }
 
-/// An uploaded model may hang the body from a bone the pack hangs from the body.
+/// An uploaded model may hang the body from a bone the pack hangs from the body, whether the
+/// player wears it when the animation starts or puts it on later.
 #[test]
 fn a_server_animation_poses_the_body_as_the_uploaded_skeleton_hangs_it() {
+    let assets = pack(BODY, native_pose());
     let mut feed = super::tests::uploaded_skin_feed(false);
+    let mut changing = walking(&assets, true, feed.clone());
+    play(&mut changing, 1, "animation.wag");
+    assert!(takes_java(&changing), "only the pack's own tail moves");
     let protocol::PlayerSkin::Standard(skin) = &mut feed.skin else {
         unreachable!("an uploaded skin")
     };
@@ -312,10 +317,15 @@ fn a_server_animation_poses_the_body_as_the_uploaded_skeleton_hangs_it() {
     assert!(source.geometry_data.contains(body));
     let hung = r#"{"name":"tail","pivot":[0,12,2]},{"name":"body","parent":"tail","#;
     source.geometry_data = source.geometry_data.replace(body, hung).into();
-    let mut stream = walking(&pack(BODY, native_pose()), true, feed);
+    changing.sync_local_player_pose(&feed);
+    changing.prepare_actor_appearance_fixture();
+    changing.advance_actor_interpolation_frame(1);
+    let mut stream = walking(&assets, true, feed);
     assert!(takes_java(&stream));
     play(&mut stream, 1, "animation.wag");
-    assert!(!takes_java(&stream), "the tail turns the body it carries");
+    for stream in [changing, stream] {
+        assert!(!takes_java(&stream), "the tail turns the body it carries");
+    }
 }
 
 /// The models a pack draws beside the body.

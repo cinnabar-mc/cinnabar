@@ -376,7 +376,7 @@ impl Controller {
 }
 
 pub(super) struct SelectionInput<'a> {
-    pub(super) geometry: usize,
+    pub(super) rig: &'a ActorRigState,
     pub(super) clocks: &'a clock::ClipClocks,
     pub(super) advance: bool,
 }
@@ -390,7 +390,7 @@ pub(super) fn select(
     budget: &mut EvalBudget<'_>,
 ) -> Result<(), EvalError> {
     let SelectionInput {
-        geometry,
+        rig,
         clocks,
         advance,
     } = input;
@@ -400,7 +400,8 @@ pub(super) fn select(
             let transition = if let Some(playing) = controller.current.as_mut() {
                 let definition = &controller.definitions[playing.definition];
                 if let Some(stop) = definition.request.stop.as_ref() {
-                    let clip_index = resolve(evaluator.assets, geometry, definition.symbol)?;
+                    let clip_index =
+                        resolve(evaluator.assets, rig.geometry_binding, definition.symbol)?;
                     let clip = &evaluator.assets.animation_clips()[clip_index];
                     let elapsed = elapsed(evaluator.life_tick, playing.started);
                     let clock = clocks.get(&(clip_index, playing.started, clock::Basis::Lifetime));
@@ -447,9 +448,9 @@ pub(super) fn select(
         });
         if let Some(outgoing) = controller.outgoing.as_ref() {
             append(
+                rig,
                 evaluator.assets,
-                geometry,
-                &controller.definitions[outgoing.playing.definition],
+                &mut controller.definitions[outgoing.playing.definition],
                 &outgoing.playing,
                 1.0 - amount,
                 clips,
@@ -457,9 +458,9 @@ pub(super) fn select(
         }
         if let Some(playing) = controller.current.as_ref() {
             append(
+                rig,
                 evaluator.assets,
-                geometry,
-                &controller.definitions[playing.definition],
+                &mut controller.definitions[playing.definition],
                 playing,
                 amount,
                 clips,
@@ -501,17 +502,21 @@ fn resolve(assets: &RuntimeEntityAssets, geometry: usize, symbol: u32) -> Result
         .ok_or(EvalError::Invalid)
 }
 
+/// Adds a playing clip to the ones `rig` samples this tick.
 fn append(
+    rig: &ActorRigState,
     assets: &RuntimeEntityAssets,
-    geometry: usize,
-    definition: &Definition,
+    definition: &mut Definition,
     playing: &Playing,
     weight: f32,
     clips: &mut Vec<WeightedClip>,
 ) -> Result<(), EvalError> {
     if weight > f32::EPSILON {
+        let clip = resolve(assets, rig.geometry_binding, definition.symbol)?;
+        // A skin worn since the clip started can hang the body from other bones.
+        definition.poses_biped = clip_poses_biped(rig, assets, &assets.animation_clips()[clip]);
         clips.push(WeightedClip {
-            clip: resolve(assets, geometry, definition.symbol)?,
+            clip,
             weight,
             started_tick: playing.started,
             clock: clock::Basis::Lifetime,
