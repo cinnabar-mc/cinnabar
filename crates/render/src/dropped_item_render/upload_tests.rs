@@ -463,12 +463,27 @@ fn steady_uploads_empty_item_scene_allocates_and_uploads_nothing() {
     assert_eq!(gpu.dynamic_count, 3);
     assert_eq!(gpu.dynamic_draws, [(0..3, 0)]);
     assert_eq!(gpu.upload_calls, 3);
+    // Re-publishing identical vertices in a new allocation leaves each stream clean.
+    world.resource_mut::<DroppedItemScene>().dynamic = Arc::from([vertex; 3]);
+    system.run((), &mut world).unwrap();
+    assert_eq!(world.resource::<ItemGpu>().upload_calls, 3);
     world.resource_mut::<DroppedItemScene>().clear();
     let allocated = test_alloc::thread_allocations();
     system.run((), &mut world).unwrap();
     assert_eq!(test_alloc::thread_allocations() - allocated, 0);
     assert_eq!(world.resource::<ItemGpu>().upload_calls, 3);
     assert_eq!(world.resource::<ItemGpu>().dynamic_count, 0);
+    system.run((), &mut world).unwrap();
+    let mut changed = vertex;
+    changed.position[0] = -0.0;
+    world.resource_mut::<DroppedItemScene>().dynamic = Arc::from([changed; 3]);
+    system.run((), &mut world).unwrap();
+    let gpu = world.resource::<ItemGpu>();
+    assert_eq!(gpu.dynamic_draws, [(0..3, 0)]);
+    assert_eq!(
+        gpu.upload_calls, 4,
+        "only the changed vertex bits need uploading"
+    );
 }
 
 #[test]

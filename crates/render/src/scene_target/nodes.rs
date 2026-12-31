@@ -116,6 +116,25 @@ pub(crate) fn scene_opaque<const AFTER_PACK: bool>(
         // queued geometry write every colour sample before anything reads or stores it.
         color.ops.load = LoadOp::DontCare(unsafe { wgpu::LoadOpDontCare::enabled() });
     }
+    // Acquiring attachments can schedule a first-use clear or a final resolve even when
+    // a pack replaced the native draws. Only load-and-store passes are disposable.
+    if (!draw_native
+        || matches!(viewport, Some(None))
+        || (!sky && !draws_sky && phases.is_none_or(|(a, b)| a.is_empty() && b.is_empty())))
+        && color.resolve_target.is_none()
+        && matches!(color.ops.load, LoadOp::Load)
+        && color.ops.store == StoreOp::Store
+        && depth
+            .depth_ops
+            .as_ref()
+            .is_none_or(|ops| matches!(ops.load, LoadOp::Load) && ops.store == StoreOp::Store)
+        && depth
+            .stencil_ops
+            .as_ref()
+            .is_none_or(|ops| matches!(ops.load, LoadOp::Load) && ops.store == StoreOp::Store)
+    {
+        return;
+    }
     let diagnostics = context.diagnostic_recorder();
     let diagnostics = diagnostics.as_deref();
     let colors = [Some(color)];
@@ -185,11 +204,13 @@ pub(crate) fn scene_opaque<const AFTER_PACK: bool>(
 
 type SceneFinishQuery = (&'static ViewTarget, &'static SceneTarget);
 
-/// A previous draw can fold the resolve into its colour attachment. In that case even the
-/// marker pair around the final resolve would time an empty pass.
+/// A direct single-sample draw already writes the output. A multisample draw can fold the
+/// resolve into its colour attachment. Neither needs a finish pass or its timestamp pair.
 pub(super) fn needs_finish(view: bevy::render::renderer::ViewQuery<Option<&SceneTarget>>) -> bool {
-    view.into_inner()
-        .is_some_and(|scene| !scene.resolved.load(std::sync::atomic::Ordering::Relaxed))
+    view.into_inner().is_some_and(|scene| {
+        !scene.resolved.load(std::sync::atomic::Ordering::Relaxed)
+            && (scene.direct_output().is_none() || scene.texture.sample_count() != 1)
+    })
 }
 
 /// Resolves the final scene samples before single-sample post-processing.

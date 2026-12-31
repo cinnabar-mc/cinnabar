@@ -20,6 +20,9 @@ const NO_BOUNDS: [f64; 4] = [
 pub(super) struct VertexUses {
     first: Vec<u32>,
     next: Vec<u32>,
+    visited: Vec<u8>,
+    generation: u8,
+    pub(super) glyph_triangles: Vec<(usize, [u32; 3])>,
 }
 
 /// Conservative changes to pixels and batch state for one pair of admitted publications.
@@ -50,11 +53,19 @@ impl VertexUses {
             self.first.clear();
             self.first.resize(new.vertices.len(), u32::MAX);
             self.next.clear();
+            self.visited.resize(new.indices.len() / 3, 0);
             for (i, &v) in new.indices.iter().enumerate() {
                 self.next
                     .push(std::mem::replace(&mut self.first[v as usize], i as u32));
             }
         }
+        self.glyph_triangles.clear();
+        self.generation = self.generation.wrapping_add(1);
+        if self.generation == 0 {
+            self.visited.fill(0);
+            self.generation = 1;
+        }
+        let mut cached: Option<&UiRenderBatch> = None;
         let mut patch = Patch {
             before: Arc::downgrade(old),
             after: Arc::downgrade(new),
@@ -71,12 +82,16 @@ impl VertexUses {
         for v in ranges.iter().cloned().flatten() {
             let mut at = self.first[v];
             while at != u32::MAX {
-                let batch =
-                    &new.batches[new.batches.partition_point(|batch| batch.first_index <= at) - 1];
-                patch.glyph_uv |= old.vertices[v].uv != new.vertices[v].uv
-                    && new.textures.pages()[batch.texture_page as usize]
-                        .font_atlas_side()
-                        .is_some();
+                let batch = if let Some(batch) = cached.filter(|batch| {
+                    at >= batch.first_index && at < batch.first_index + batch.index_count
+                }) {
+                    batch
+                } else {
+                    let batch = &new.batches
+                        [new.batches.partition_point(|batch| batch.first_index <= at) - 1];
+                    cached = Some(batch);
+                    batch
+                };
                 if !batch.index_count.is_multiple_of(3) {
                     patch.pixels = UiDamage::Full;
                     patch.glint = true;
@@ -84,8 +99,22 @@ impl VertexUses {
                 }
                 let start = at - (at - batch.first_index) % 3;
                 if start + 3 <= batch.first_index + batch.index_count {
-                    let triangle = &new.indices[start as usize..start as usize + 3];
-                    patch.include(old, new, batch, triangle.try_into().unwrap());
+                    // Complete triangles have disjoint three-index runs, even after a partial batch.
+                    let stamp = &mut self.visited[start as usize / 3];
+                    if *stamp != self.generation {
+                        *stamp = self.generation;
+                        let triangle: [u32; 3] = new.indices[start as usize..start as usize + 3]
+                            .try_into()
+                            .unwrap();
+                        let page = batch.texture_page as usize;
+                        if new.textures.pages()[page].font_atlas_side().is_some() {
+                            self.glyph_triangles.push((page, triangle));
+                            patch.glyph_uv |= triangle.iter().any(|&i| {
+                                old.vertices[i as usize].uv != new.vertices[i as usize].uv
+                            });
+                        }
+                        patch.include(old, new, batch, triangle);
+                    }
                 }
                 at = self.next[at as usize];
             }
@@ -232,13 +261,29 @@ impl UiTiles {
 
     /// Converts occupied tiles into nonoverlapping half-open spans on coverage changes only.
     pub(super) fn sparse_spans(&self, extent: [u32; 2]) -> Option<Vec<[u8; 4]>> {
+        self.tile_spans(extent, false)
+    }
+
+    /// Dense HUDs use full-width spans only on rows with possible coverage.
+    pub(super) fn direct_spans(&self, extent: [u32; 2]) -> Option<Vec<[u8; 4]>> {
+        self.tile_spans(extent, true)
+    }
+
+    /// Above the sparse threshold only the direct draw needs full-width spans.
+    fn tile_spans(&self, extent: [u32; 2], dense: bool) -> Option<Vec<[u8; 4]>> {
         let [cols, rows] = extent.map(|n| n.div_ceil(Self::SIDE));
         if cols == 0 || rows == 0 || cols > Self::SIDE || rows > Self::SIDE {
             return None;
         }
         let occupied = self.0.iter().map(|row| row.count_ones()).sum::<u32>();
         if occupied * 100 > cols * rows * 35 {
-            return None;
+            let mask = u64::MAX >> (Self::SIDE - cols);
+            return dense.then(|| {
+                (0..rows)
+                    .filter(|&y| u64::from_le(self.0[y as usize]) & mask != 0)
+                    .map(|y| [0, cols as u8, y as u8, 0])
+                    .collect()
+            });
         }
         let mut spans = Vec::with_capacity(occupied as usize);
         for (y, row) in self.0[..rows as usize].iter().enumerate() {
@@ -872,3 +917,15 @@ mod tests;
 #[cfg(test)]
 #[path = "damage/raster_tests.rs"]
 mod raster_tests;
+
+#[test]
+fn dense_hud_skips_empty_rows_and_preserves_the_last_partial_row() {
+    let mut tiles = UiTiles::EMPTY;
+    tiles.mark(UiScissor::new(0, 0, 640, 64));
+    tiles.mark(UiScissor::new(639, 128, 1, 1));
+    assert_eq!(tiles.sparse_spans([640, 129]), None);
+    assert_eq!(
+        tiles.direct_spans([640, 129]).unwrap(),
+        [[0, 10, 0, 0], [0, 10, 2, 0]]
+    );
+}

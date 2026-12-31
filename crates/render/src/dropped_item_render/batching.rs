@@ -153,3 +153,43 @@ fn reserve_instances(
     }
     (buffer.size() / stride) as usize
 }
+
+/// Compare packed bytes because terrain handoffs can change draws without changing the scene.
+/// A replacement buffer needs its own copy even when its active prefix matches.
+pub(super) fn upload_instances(
+    gpu: &mut ItemGpu,
+    uploads: &crate::upload_staging::FrameUploads,
+    scene: &DroppedItemScene,
+    previous_buffer: BufferId,
+    instances: &[GpuItemInstance],
+) {
+    let bytes = bytemuck::cast_slice::<GpuItemInstance, u8>(instances);
+    if !bytes.is_empty()
+        && (gpu.instance_buffer.id() != previous_buffer
+            || bytemuck::cast_slice::<_, u8>(&gpu.instance_scratch) != bytes)
+    {
+        uploads.write(&gpu.instance_buffer, 0, bytes);
+        #[cfg(test)]
+        {
+            gpu.upload_calls += 1;
+        }
+    }
+    gpu.dynamic_count = scene.dynamic.len() as u32;
+    if !scene.dynamic.is_empty() {
+        let bytes = bytemuck::cast_slice::<ItemMeshVertex, u8>(&scene.dynamic);
+        if gpu.uploaded_dynamic.as_ref().is_none_or(|old| {
+            !std::sync::Arc::ptr_eq(old, &scene.dynamic)
+                && bytemuck::cast_slice::<_, u8>(old) != bytes
+        }) {
+            uploads.write(&gpu.dynamic_buffer, 0, bytes);
+            #[cfg(test)]
+            {
+                gpu.upload_calls += 1;
+            }
+        }
+        gpu.uploaded_dynamic = Some(scene.dynamic.clone());
+    } else {
+        gpu.uploaded_dynamic = None;
+    }
+    gpu.next_instances = std::mem::take(&mut gpu.instance_scratch);
+}

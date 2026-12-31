@@ -13,7 +13,7 @@ use bevy::render::render_resource::{
 use bytemuck::{Pod, Zeroable};
 use render_model::ActorGpuInstance;
 use wgpu::util::DeviceExt;
-use wgpu::{CommandEncoder, Device, TextureView};
+use wgpu::{Device, TextureView};
 
 use super::skin::SkinKernels;
 
@@ -168,7 +168,7 @@ pub(crate) fn layout() -> BindGroupLayoutDescriptor {
 /// returns it with its view; `None` when an allocation fails.
 pub(super) fn record(
     device: &Device,
-    encoder: &mut CommandEncoder,
+    pass: &mut wgpu::ComputePass<'_>,
     kernels: &SkinKernels<'_>,
     texture: &wgpu::Texture,
     layer: u32,
@@ -203,7 +203,7 @@ pub(super) fn record(
     };
     let view = composed.create_view(&Default::default());
     let kernel = (&**kernels.compose, &**kernels.compose_layout);
-    dispatch(device, encoder, kernel, texture, layer, compose, &view)?;
+    dispatch(device, pass, kernel, texture, layer, compose, &view)?;
     Some((composed, view))
 }
 
@@ -211,7 +211,7 @@ pub(super) fn record(
 /// storage view of the same size; `None` when its parameters cannot be allocated.
 fn dispatch(
     device: &Device,
-    encoder: &mut CommandEncoder,
+    pass: &mut wgpu::ComputePass<'_>,
     (pipeline, layout): (&wgpu::ComputePipeline, &wgpu::BindGroupLayout),
     texture: &wgpu::Texture,
     layer: u32,
@@ -258,10 +258,6 @@ fn dispatch(
         ],
     });
     let size = texture.size();
-    let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-        label: Some("shader-pack actor layer composition"),
-        timestamp_writes: None,
-    });
     pass.set_pipeline(pipeline);
     pass.set_bind_group(0, &group, &[]);
     pass.dispatch_workgroups(

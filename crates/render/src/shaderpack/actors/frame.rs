@@ -117,9 +117,7 @@ pub(crate) fn prepare(
         actors.draws.clear();
         return;
     }
-    if skin(device, queue, encoder, actors, sources, kernels, output).is_none()
-        || actors.compose_layers(device, encoder, &kernels).is_none()
-    {
+    if skin(device, queue, encoder, actors, sources, kernels, output).is_none() {
         actors.allocation_failed = true;
         actors.draws.clear();
         actors.jobs.clear();
@@ -172,6 +170,7 @@ pub(crate) fn prepare(
                     usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
                     mapped_at_creation: false,
                 }),
+                uploaded: Vec::new(),
                 texture: None,
                 groups: Default::default(),
             });
@@ -181,7 +180,10 @@ pub(crate) fn prepare(
             actors.scratch.clone_from(&bindings.draws[index].base);
             actors.scratch.resize(block.size as usize, 0);
             pack.uniform_plans.draws[index].patch(&draw.values.uniforms(), &mut actors.scratch);
-            queue.write_buffer(&slot.uniforms, 0, &actors.scratch);
+            if slot.uploaded != actors.scratch {
+                queue.write_buffer(&slot.uniforms, 0, &actors.scratch);
+                std::mem::swap(&mut slot.uploaded, &mut actors.scratch);
+            }
         }
         let texture = (draw.texture, view.generation);
         if slot.texture != Some(texture) {
@@ -223,19 +225,25 @@ fn skin(
         .min(device.limits().max_buffer_size);
     let pages = super::pages::plan(&actors.jobs, &actors.dispatches, output, limit);
     actors.pages.resize_with(pages.len(), Default::default);
-    for (page, buffers) in pages.iter().zip(&mut actors.pages) {
-        skin_page(device, queue, encoder, buffers, page, sources, kernels)?;
+    // Pages have disjoint outputs. Layer composition samples artwork, independent of
+    // the skinning buffers, and follows the final page in this same compute pass.
+    let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+        label: Some("shader-pack actor skinning and composition"),
+        timestamp_writes: None,
+    });
+    for (page, buffers) in pages.into_iter().zip(&mut actors.pages) {
+        skin_page(device, queue, &mut pass, buffers, page, sources, kernels)?;
     }
-    Some(())
+    actors.compose_layers(device, &mut pass, &kernels)
 }
 
 /// Uploads and dispatches only the jobs touching one output page.
 fn skin_page(
     device: &Device,
     queue: &Queue,
-    encoder: &mut CommandEncoder,
+    pass: &mut wgpu::ComputePass<'_>,
     buffers: &mut super::view::PageBuffers,
-    page: &super::pages::Page,
+    page: super::pages::Page,
     sources: &ActorSources<'_>,
     kernels: skin::SkinKernels<'_>,
 ) -> Option<()> {
@@ -260,9 +268,19 @@ fn skin_page(
             storage,
         )?
         .clone();
-    queue.write_buffer(&jobs, 0, bytemuck::cast_slice(&page.jobs));
+    if buffers.uploaded_jobs != page.jobs {
+        if !page.jobs.is_empty() {
+            queue.write_buffer(&jobs, 0, bytemuck::cast_slice(&page.jobs));
+        }
+        buffers.uploaded_jobs = page.jobs;
+    }
     let stride =
         u64::from(device.limits().min_uniform_buffer_offset_alignment).max(SKIN_PARAMS_BYTES);
+    // A larger dispatch list may replace the uniform allocation, including its prefix.
+    if page.dispatches.len() > buffers.uploaded_params.len() {
+        buffers.uploaded_params.clear();
+    }
+    buffers.uploaded_params.resize(page.dispatches.len(), None);
     let params = buffers
         .params
         .ensure(
@@ -276,10 +294,6 @@ fn skin_page(
     let block_lists = sources
         .block_entities
         .map(|source| source.layers().map(|(_, list)| list));
-    let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-        label: Some("shader-pack actor skinning"),
-        timestamp_writes: None,
-    });
     for (index, dispatch) in page.dispatches.iter().enumerate() {
         let (pipeline, vertices, counts, source_group) = match *dispatch {
             Dispatch::Rig { hand, first, count } => {
@@ -300,7 +314,8 @@ fn skin_page(
                         (4, rig.current_bones.as_entire_buffer_binding()),
                     ],
                 );
-                let vertices = rig_vertices(&page.jobs[first as usize..(first + count) as usize]);
+                let vertices =
+                    rig_vertices(&buffers.uploaded_jobs[first as usize..(first + count) as usize]);
                 (
                     kernels.rig,
                     vertices,
@@ -336,11 +351,12 @@ fn skin_page(
             }
         };
         let offset = stride * index as u64;
-        queue.write_buffer(
-            &params,
-            offset,
-            bytemuck::bytes_of(&SkinParams { camera, counts }),
-        );
+        let values = SkinParams { camera, counts };
+        let uploaded = &mut buffers.uploaded_params[index];
+        if uploaded.as_ref().map(bytemuck::bytes_of) != Some(bytemuck::bytes_of(&values)) {
+            queue.write_buffer(&params, offset, bytemuck::bytes_of(&values));
+            *uploaded = Some(values);
+        }
         let output_group = buffers.bindings.buffers(
             device,
             "shader-pack actor skinning output",

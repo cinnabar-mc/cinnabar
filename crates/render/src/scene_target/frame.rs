@@ -18,16 +18,26 @@ use bevy::{
         },
     },
 };
+use render_scene::RawHalMiss as Skip;
 use render_scene::{
     CameraMotionBlur, ModRenderScene, SCENE_BGRA_FORMAT, SCENE_COLOR_FORMAT,
     shaderpack::ShaderPackRendering,
 };
 
-#[derive(Default)]
 pub(super) struct Frame {
-    output: Option<Output>,
+    output: Result<Output, Skip>,
     depth: Option<WorldPass>,
     resolve: Option<WorldPass>,
+}
+
+impl Default for Frame {
+    fn default() -> Self {
+        Self {
+            output: Err(Skip::NotDirectOutput),
+            depth: None,
+            resolve: None,
+        }
+    }
 }
 
 /// Only the pass that produces native pixels can write the acquired image.
@@ -37,18 +47,30 @@ enum Output {
 }
 
 impl SceneTarget {
+    /// The opaque pass owns depth through discard, without later depth readers.
+    #[cfg(any(target_os = "windows", target_os = "linux", target_os = "android"))]
+    pub(crate) fn opaque_only_depth(&self) -> bool {
+        self.frame.depth == Some(WorldPass::Opaque)
+    }
+
     /// The acquired output, if the scene bypasses Bevy's main texture this frame.
     pub(crate) fn direct_output(&self) -> Option<&DirectOutput> {
+        self.planned_output().ok()
+    }
+
+    /// Native replay needs the world itself to target the acquired image.
+    pub(crate) fn planned_output(&self) -> Result<&DirectOutput, Skip> {
         match &self.frame.output {
-            Some(Output::Scene(output)) => Some(output),
-            _ => None,
+            Ok(Output::Scene(output)) => Ok(output),
+            Ok(Output::Upscale(_)) => Err(Skip::DirectUpscale),
+            Err(reason) => Err(*reason),
         }
     }
 
     /// A reduced world keeps its own colour and depth until the final upscale pass.
     pub(crate) fn upscale_output(&self) -> Option<&DirectOutput> {
         match &self.frame.output {
-            Some(Output::Upscale(output)) => Some(output),
+            Ok(Output::Upscale(output)) => Some(output),
             _ => None,
         }
     }
@@ -56,8 +78,8 @@ impl SceneTarget {
     /// A failed upscale leaves the HUD on the ordinary fallback path.
     pub(crate) fn hud_output(&self, upscaled: bool) -> Option<&DirectOutput> {
         match &self.frame.output {
-            Some(Output::Scene(output)) => Some(output),
-            Some(Output::Upscale(output)) if upscaled => Some(output),
+            Ok(Output::Scene(output)) => Some(output),
+            Ok(Output::Upscale(output)) if upscaled => Some(output),
             _ => None,
         }
     }
@@ -268,7 +290,7 @@ pub(super) fn output_pair(
     format == scene.remove_srgb_suffix()
         && view == Some(scene)
         && usage.contains(TextureUsages::RENDER_ATTACHMENT)
-        && !usage.contains(TextureUsages::TRANSIENT_ATTACHMENT)
+        && !usage.intersects(TextureUsages::TRANSIENT_ATTACHMENT | TextureUsages::COPY_SRC)
 }
 
 /// Vulkan can resolve to the image's native transfer function even through an sRGB view.
@@ -276,10 +298,12 @@ fn direct_resolve_supported(backend: wgpu::Backend, samples: u32, storage: Textu
     samples != 2 || backend != wgpu::Backend::Vulkan || storage.has_srgb_suffix()
 }
 
-/// A mask can read depth and a styled mask can also read the scene.
-fn mod_consumers(world: &World) -> bool {
+/// Disabled post effects can keep compiled pipelines without reading scene colour.
+fn mod_color_consumers(world: &World) -> bool {
     world.get_resource::<ModRenderScene>().is_some_and(|mods| {
-        !mods.passes.is_empty() || !mods.masks.is_empty() || !mods.retained.is_empty()
+        mods.passes.iter().any(|pass| pass.enabled)
+            || !mods.masks.is_empty()
+            || !mods.retained.is_empty()
     })
 }
 
@@ -293,20 +317,42 @@ fn direct_sdr(world: &World, view: Entity) -> bool {
 }
 
 /// A world drawn on the window cannot supply a resolved scene to later passes.
-fn direct_view(world: &World, view: Entity, samples: u32, format: TextureFormat) -> bool {
-    matches!(samples, 1 | 2)
-        && (samples == 1
-            || world
-                .get_resource::<resolve_lut::ResolveLut>()
-                .and_then(|lut| lut.get(format))
-                .is_some())
-        && world.get::<RenderScaleOutput>(view).is_none()
-        && direct_sdr(world, view)
+fn direct_view(
+    world: &World,
+    view: Entity,
+    samples: u32,
+    format: TextureFormat,
+) -> Result<(), Skip> {
+    if !matches!(samples, 1 | 2) {
+        return Err(Skip::DirectSamples);
+    }
+    if samples == 2
         && world
-            .get_resource::<render_scene::ScreenOverlayScene>()
-            .is_none_or(|overlay| overlay.layers.is_empty())
-        && !mod_consumers(world)
-        && crate::hand_rig_render::node::permits_direct(world, samples, format)
+            .get_resource::<resolve_lut::ResolveLut>()
+            .and_then(|lut| lut.get(format))
+            .is_none()
+    {
+        return Err(Skip::DirectResolveLut);
+    }
+    if world.get::<RenderScaleOutput>(view).is_some() {
+        return Err(Skip::DirectScale);
+    }
+    if !direct_sdr(world, view) {
+        return Err(Skip::DirectSdr);
+    }
+    if world
+        .get_resource::<render_scene::ScreenOverlayScene>()
+        .is_some_and(|overlay| !overlay.layers.is_empty())
+    {
+        return Err(Skip::DirectOverlay);
+    }
+    if mod_color_consumers(world) {
+        return Err(Skip::DirectModColor);
+    }
+    if !crate::hand_rig_render::node::permits_direct(world, samples, format) {
+        return Err(Skip::DirectHand);
+    }
+    Ok(())
 }
 
 /// The upscaler reads the resolved world and writes the same SDR format at native size.
@@ -325,48 +371,79 @@ fn direct_output(
     camera: &ExtractedCamera,
     scene: &SceneTarget,
     ui: BatchUse,
-) -> Option<Output> {
-    if !matches!(camera.target, Some(NormalizedRenderTarget::Window(_)))
-        || camera.viewport.is_some()
-        || matches!(camera.clear_color, ClearColorConfig::None)
-        || !world.contains_resource::<crate::chunk::transparent::gamma_pass::TransparentInstalled>()
-        || world.get::<ViewUpscalingPipeline>(view).is_none()
-    {
-        return None;
+) -> Result<Output, Skip> {
+    let Some(NormalizedRenderTarget::Window(window)) = &camera.target else {
+        return Err(Skip::DirectWindow);
+    };
+    if camera.viewport.is_some() {
+        return Err(Skip::DirectViewport);
     }
-    let target = world.get::<ViewTarget>(view)?;
-    let output = target.out_texture()?;
+    if matches!(camera.clear_color, ClearColorConfig::None) {
+        return Err(Skip::DirectNoClear);
+    }
+    if world
+        .get_resource::<bevy::render::view::window::screenshot::RenderScreenshotTargets>()
+        .is_some_and(|targets| targets.captures_window(window.entity()))
+    {
+        return Err(Skip::DirectScreenshot);
+    }
+    if !world.contains_resource::<crate::chunk::transparent::gamma_pass::TransparentInstalled>() {
+        return Err(Skip::DirectTransparentPass);
+    }
+    if world.get::<ViewUpscalingPipeline>(view).is_none() {
+        return Err(Skip::DirectUpscalingPipeline);
+    }
+    let target = world.get::<ViewTarget>(view).ok_or(Skip::DirectTarget)?;
+    let output = target.out_texture().ok_or(Skip::DirectTexture)?;
     let texture = output.texture();
-    let backend = world.get_resource::<RenderAdapterInfo>()?.backend;
+    let backend = world
+        .get_resource::<RenderAdapterInfo>()
+        .ok_or(Skip::DirectAdapter)?
+        .backend;
     let samples = scene.texture.sample_count();
-    if !direct_resolve_supported(backend, samples, texture.format())
-        || !output_pair(
-            scene.format(),
-            encoded_format(texture)?,
-            target.out_texture_view_format(),
-            texture.usage(),
-        )
-        || texture.sample_count() != 1
-        || texture.mip_level_count() != 1
-        || surface_format(
-            backend,
-            world
-                .get_resource::<RenderAdapter>()?
-                .get_downlevel_capabilities()
-                .flags,
-            scene.format(),
-        ) != Some(scene.format())
-    {
-        return None;
+    if !direct_resolve_supported(backend, samples, texture.format()) {
+        return Err(Skip::DirectResolveFormat);
     }
+    let raw = encoded_format(texture).ok_or(Skip::DirectEncodedView)?;
+    if !output_pair(
+        scene.format(),
+        raw,
+        target.out_texture_view_format(),
+        texture.usage(),
+    ) {
+        return Err(Skip::DirectFormatOrUsage);
+    }
+    if texture.sample_count() != 1 || texture.mip_level_count() != 1 {
+        return Err(Skip::DirectTextureShape);
+    }
+    let flags = world
+        .get_resource::<RenderAdapter>()
+        .ok_or(Skip::DirectAdapter)?
+        .get_downlevel_capabilities()
+        .flags;
+    if surface_format(backend, flags, scene.format()) != Some(scene.format()) {
+        return Err(Skip::DirectSurfaceFormat);
+    }
+    route_output(world, view, scene, ui, output)
+}
+
+/// Route a compatible acquired view to the pass producing native pixels.
+fn route_output(
+    world: &World,
+    view: Entity,
+    scene: &SceneTarget,
+    ui: BatchUse,
+    output: &TextureView,
+) -> Result<Output, Skip> {
+    let samples = scene.texture.sample_count();
     if direct_upscale(world, view, samples, crate::render_bounds::extent(output)) {
-        DirectOutput::prepare(world, view, output, ui).map(Output::Upscale)
-    } else if texture.size() == scene.texture.size()
-        && direct_view(world, view, samples, scene.format())
-    {
-        DirectOutput::prepare(world, view, output, ui).map(Output::Scene)
+        DirectOutput::try_prepare(world, view, output, ui).map(Output::Upscale)
     } else {
-        None
+        if output.texture().size() != scene.texture.size() {
+            return Err(Skip::DirectExtent);
+        }
+        direct_view(world, view, samples, scene.format())?;
+        DirectOutput::try_prepare(world, view, output, ui).map(Output::Scene)
     }
 }
 
@@ -394,7 +471,8 @@ impl DepthUsers {
             blur: world.get::<CameraMotionBlur>(entity).is_some(),
             smaa: world.get::<Smaa>(entity).is_some(),
             pack: world.get::<ShaderPackRendering>(entity).is_some(),
-            mods: mod_consumers(world),
+            // Mod preparation retires the depth resolve when its last enabled reader leaves.
+            mods: mod_color_consumers(world),
             viewmodel: world
                 .get_resource::<render_scene::ViewmodelScene>()
                 .is_some_and(|scene| scene.frame.is_some()),
@@ -438,31 +516,75 @@ impl DepthUsers {
     }
 }
 
-type Cameras = QueryState<(Entity, &'static ExtractedCamera)>;
+/// Reject shared or sampled attachments before choosing their last writer.
+fn plan_inputs<'a>(
+    world: &'a World,
+    entity: Entity,
+    camera: &ExtractedCamera,
+) -> Result<&'a ExtractedView, Skip> {
+    let view = world
+        .get::<ExtractedView>(entity)
+        .ok_or(Skip::DirectViewMissing)?;
+    let depth = world
+        .get::<ViewDepthStencilTexture>(entity)
+        .ok_or(Skip::DirectDepthMissing)?;
+    if camera.schedule != Core3d.intern() {
+        return Err(Skip::DirectSchedule);
+    }
+    if !super::opaque_pass_installed(world) {
+        return Err(Skip::DirectOpaquePass);
+    }
+    if crate::gpu_timing::splits_opaque_pass(world) {
+        return Err(Skip::DirectSplitPass);
+    }
+    if world
+        .get_resource::<render_scene::PanoramaScene>()
+        .is_some_and(|p| !p.game_visible())
+    {
+        return Err(Skip::DirectPanorama);
+    }
+    if depth.attachment.previous_frame_texture.is_some() {
+        return Err(Skip::DirectDepthHistory);
+    }
+    if depth.texture().usage().contains(TextureUsages::COPY_SRC) {
+        return Err(Skip::DirectDepthCopy);
+    }
+    Ok(view)
+}
+
+type Cameras = QueryState<(
+    Entity,
+    &'static ExtractedCamera,
+    Option<&'static mut SceneTarget>,
+)>;
 
 /// Stacked cameras can share both colour and depth. Admit only a single active camera.
 pub(super) fn plan(world: &mut World, mut cameras: Local<Option<Cameras>>) {
-    let Ok((entity, camera)) = cameras.get_or_insert_with(|| world.query()).single(world) else {
+    let cameras = cameras.get_or_insert_with(|| world.query());
+    let Ok((entity, camera, scene)) = cameras.single(world) else {
+        for (_, _, scene) in cameras.iter_mut(world) {
+            if let Some(mut scene) = scene {
+                scene.frame = Frame {
+                    output: Err(Skip::DirectCameraCount),
+                    ..default()
+                };
+            }
+        }
         return;
     };
-    let (Some(scene), Some(view), Some(depth)) = (
-        world.get::<SceneTarget>(entity),
-        world.get::<ExtractedView>(entity),
-        world.get::<ViewDepthStencilTexture>(entity),
-    ) else {
+    let Some(scene) = scene else {
         return;
     };
-    if camera.schedule != Core3d.intern()
-        || !super::opaque_pass_installed(world)
-        || crate::gpu_timing::splits_opaque_pass(world)
-        || world
-            .get_resource::<render_scene::PanoramaScene>()
-            .is_some_and(|panorama| !panorama.game_visible())
-        || depth.attachment.previous_frame_texture.is_some()
-        || depth.texture().usage().contains(TextureUsages::COPY_SRC)
-    {
-        return;
-    }
+    let view = match plan_inputs(world, entity, camera) {
+        Ok(view) => view,
+        Err(reason) => {
+            world.get_mut::<SceneTarget>(entity).unwrap().frame = Frame {
+                output: Err(reason),
+                ..default()
+            };
+            return;
+        }
+    };
     let ui = BatchUse::current(world);
     let output = direct_output(world, entity, camera, scene, ui);
     let depth = match world
@@ -475,7 +597,7 @@ pub(super) fn plan(world: &mut World, mut cameras: Local<Option<Cameras>>) {
         _ => None,
     };
     // Colour can outlive world depth. Even a depth-free projected batch needs the samples.
-    let resolve = if matches!(output, Some(Output::Scene(_)))
+    let resolve = if matches!(output, Ok(Output::Scene(_)))
         && scene.texture.sample_count() == 2
         && world
             .get_resource::<render_scene::HandRigScene>()
@@ -504,3 +626,34 @@ pub(super) fn release(mut scenes: Query<&mut SceneTarget>) {
 #[cfg(test)]
 #[path = "frame_tests.rs"]
 mod tests;
+
+#[test]
+fn disabled_post_effect_releases_opaque_depth() {
+    let (mut world, entity, _, _) = super::tests::view_fixture();
+    let mut mods = ModRenderScene::default();
+    mods.passes = [::mod_render::Pass {
+        name: String::new(),
+        order: 0,
+        depth: true,
+        masks: vec![],
+        source: "".into(),
+        shader: "".into(),
+        revision: 1,
+        enabled: true,
+        params: default(),
+    }]
+    .into();
+    world.insert_resource(mods);
+    let writer = |world: &World| {
+        DepthUsers::for_view(
+            world,
+            entity,
+            world.get(entity).unwrap(),
+            BatchUse::default(),
+        )
+        .last_writer()
+    };
+    assert_eq!(writer(&world), None);
+    std::sync::Arc::make_mut(&mut world.resource_mut::<ModRenderScene>().passes)[0].enabled = false;
+    assert_eq!(writer(&world), Some(WorldPass::Opaque));
+}

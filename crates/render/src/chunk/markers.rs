@@ -43,7 +43,7 @@ use bevy::{
             SpecializerKey, TextureSampleType, TextureViewDimension, Variants, VertexAttribute,
             VertexFormat, VertexState, VertexStepMode,
         },
-        renderer::{RenderDevice, RenderQueue},
+        renderer::RenderDevice,
         sync_world::MainEntity,
         view::{ExtractedView, ViewUniform, ViewUniformOffset, ViewUniforms},
     },
@@ -475,8 +475,7 @@ fn marker_work_pending(batch: Res<MarkerBatch>, gpu: Res<MarkerGpu>) -> bool {
 /// Writes a changed batch into its instance buffers and tables, and frees them once hidden.
 fn prepare_markers(
     mut batch: ResMut<MarkerBatch>,
-    device: Res<RenderDevice>,
-    queue: Res<RenderQueue>,
+    uploads: crate::upload_staging::FrameUploads,
     mut gpu: ResMut<MarkerGpu>,
 ) {
     if batch.instances.is_empty() {
@@ -491,6 +490,7 @@ fn prepare_markers(
     if batch.uploaded {
         return;
     }
+    let device = &uploads.device;
     let needed = batch.instances.len().div_ceil(CHUNK_INSTANCES);
     gpu.chunks.truncate(needed);
     while gpu.chunks.len() < needed {
@@ -502,13 +502,15 @@ fn prepare_markers(
         });
         gpu.chunks.push(buffer);
     }
-    for (buffer, instances) in gpu
-        .chunks
-        .iter()
-        .zip(batch.instances.chunks(CHUNK_INSTANCES))
-    {
-        queue.write_buffer(buffer, 0, bytemuck::cast_slice(instances));
-    }
+    uploads.write_generated(needed, |index| {
+        let start = index * CHUNK_INSTANCES;
+        let end = (start + CHUNK_INSTANCES).min(batch.instances.len());
+        (
+            &gpu.chunks[index],
+            0,
+            bytemuck::cast_slice(&batch.instances[start..end]),
+        )
+    });
     let table = |label, contents: &[u8]| {
         device.create_buffer_with_data(&BufferInitDescriptor {
             label: Some(label),

@@ -141,14 +141,14 @@ impl UnitMasks {
         visibility: bool,
         count: u32,
     ) {
-        self.encode_pages(device, encoder, visibility, [(bindings, count)]);
+        self.encode_pages(device, || encoder, visibility, [(bindings, count)]);
     }
 
     /// Shares a pass across independent pages. Fallback must clear retained, unselected slots.
-    pub fn encode_pages<'a>(
+    pub fn encode_pages<'a, 'e>(
         &self,
         device: &wgpu::Device,
-        encoder: &mut wgpu::CommandEncoder,
+        encoder: impl FnOnce() -> &'e mut wgpu::CommandEncoder,
         visibility: bool,
         pages: impl IntoIterator<Item = (&'a UnitMaskBindings, u32)>,
     ) -> bool {
@@ -166,7 +166,7 @@ impl UnitMasks {
         if pages.peek().is_none() {
             return false;
         }
-        let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+        let mut pass = encoder().begin_compute_pass(&wgpu::ComputePassDescriptor {
             label: Some("ordinary terrain visibility"),
             timestamp_writes: None,
         });
@@ -310,14 +310,24 @@ mod tests {
             bindings.unwrap()
         });
         let mut encoder = device.create_command_encoder(&Default::default());
-        assert!(!masks.encode_pages(&device, &mut encoder, true, []));
-        assert!(!masks.encode_pages(&device, &mut encoder, true, [(&a, 0), (&b, 0)]));
-        assert!(masks.encode_pages(&device, &mut encoder, true, [(&a, 0), (&b, 1), (&a, 1)]));
+        assert!(!masks.encode_pages(
+            &device,
+            || panic!("empty pages requested an encoder"),
+            true,
+            []
+        ));
+        assert!(!masks.encode_pages(
+            &device,
+            || panic!("empty pages requested an encoder"),
+            true,
+            [(&a, 0), (&b, 0)]
+        ));
+        assert!(masks.encode_pages(&device, || &mut encoder, true, [(&a, 0), (&b, 1), (&a, 1)]));
         assert_eq!(
             masks.dispatches[1].load(std::sync::atomic::Ordering::Relaxed),
             2
         );
-        assert!(masks.encode_pages(&device, &mut encoder, false, [(&a, 0)]));
+        assert!(masks.encode_pages(&device, || &mut encoder, false, [(&a, 0)]));
         queue.submit([encoder.finish()]);
     }
 

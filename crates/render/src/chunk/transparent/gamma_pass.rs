@@ -74,11 +74,26 @@ type GammaView = (
 
 type GammaTransparentQuery = GammaView;
 
+/// Draw commands are registered during plugin setup and retain their IDs for the render world.
+pub(crate) struct NativeDraws {
+    encoded: [Option<DrawFunctionId>; 8],
+    retained: Option<DrawFunctionId>,
+    nametag: Option<DrawFunctionId>,
+}
+
+impl NativeDraws {
+    /// Native material shaders already encode their output for the UNORM view.
+    pub(crate) fn encoded(&self, draw: DrawFunctionId) -> bool {
+        self.retained == Some(draw) || self.encoded.contains(&Some(draw))
+    }
+}
+
 /// Keeps sorted transparency in its native blend colour space.
 pub(crate) fn gamma_transparent<const NAMETAGS_ONLY: bool, const AFTER_PACK: bool>(
     world: &World,
     query: bevy::render::renderer::ViewQuery<GammaTransparentQuery>,
     mut render_context: RenderContext,
+    mut commands: Local<Option<NativeDraws>>,
 ) -> bevy::ecs::error::Result {
     let view_entity = query.entity();
     if !crate::shaderpack::native_pass_enabled(world, view_entity, AFTER_PACK) {
@@ -100,29 +115,27 @@ pub(crate) fn gamma_transparent<const NAMETAGS_ONLY: bool, const AFTER_PACK: boo
     if phase.items.is_empty() {
         return Ok(());
     }
-    let gamma = admitted(camera.hdr, *msaa);
-    let draws = gamma.then(|| native_draws(world));
-    let retained = (!camera.hdr)
-        .then(|| {
-            world
-                .resource::<DrawFunctions<Transparent3d>>()
-                .read()
-                .get_id::<crate::chunk::blocks::transparent::DrawCommands>()
-        })
-        .flatten();
+    // A deferred-only pass cannot draw without a registered nametag command.
     let filtered = blur || smaa.is_some() || overlay;
-    let nametag = filtered
-        .then(|| crate::nametag_render::draw_function(world))
-        .flatten();
+    let draws = if admitted(camera.hdr, *msaa) {
+        Some(&*commands.get_or_insert_with(|| native_draws(world)))
+    } else {
+        None
+    };
+    let nametag = match (filtered, draws) {
+        (false, _) => None,
+        (true, Some(draws)) => draws.nametag,
+        (true, None) => crate::nametag_render::draw_function(world),
+    };
+    if NAMETAGS_ONLY && nametag.is_none() {
+        return Ok(());
+    }
     let nametags_only = NAMETAGS_ONLY;
     // Each drawn range of equal colour space, in sorted order.
     let ranges = move || {
         contiguous_ranges(phase.items.values(), move |item| {
             (
-                draws
-                    .as_ref()
-                    .is_some_and(|draws| draws.contains(&Some(item.draw_function())))
-                    || retained == Some(item.draw_function()),
+                draws.is_some_and(|draws| draws.encoded(item.draw_function())),
                 crate::nametag_render::deferred_by_world_filter(
                     filtered,
                     nametag,
@@ -154,6 +167,10 @@ pub(crate) fn gamma_transparent<const NAMETAGS_ONLY: bool, const AFTER_PACK: boo
         client.plot(plot_name!("transparent passes"), counts[2] as f64);
         client.plot(plot_name!("transparent pipeline switches"), switches as f64);
     }
+    let mut ranges = ranges().peekable();
+    if ranges.peek().is_none() {
+        return Ok(());
+    }
     // `None` keeps the full target; `Some(None)` is a camera viewport outside the attachment.
     let viewport = Viewport::from_viewport_and_override(camera.viewport.as_ref(), resolution).map(
         |viewport| {
@@ -165,7 +182,6 @@ pub(crate) fn gamma_transparent<const NAMETAGS_ONLY: bool, const AFTER_PACK: boo
     );
     // Phase encoding holds the shared draw-functions lock, so worker ranges cannot draw
     // concurrently. Keep their ordered colour-space passes in one encoder without a worker wait.
-    let mut ranges = ranges().peekable();
     while let Some((range, gamma)) = ranges.peek() {
         let gamma = *gamma;
         let stage = if range.end == phase.items.len() {
@@ -209,21 +225,25 @@ pub(crate) fn gamma_transparent<const NAMETAGS_ONLY: bool, const AFTER_PACK: boo
 }
 
 /// Native transparent families output encoded colour and blend through the compatible UNORM view.
-fn native_draws(world: &World) -> [Option<DrawFunctionId>; 8] {
+pub(crate) fn native_draws(world: &World) -> NativeDraws {
     use crate::chunk::transparent::mixed::DrawMixedTerrainCommands;
     let nametags = crate::nametag_render::draw_function(world);
     let primitives = crate::primitive_shapes::draw_function(world);
     let draws = world.resource::<DrawFunctions<Transparent3d>>().read();
-    [
-        Some(draws.id::<DrawTransparentLiquidCommands>()),
-        Some(draws.id::<DrawTransparentLiquidDirectCommands>()),
-        Some(draws.id::<DrawTransparentLiquidIndirectCommands>()),
-        Some(draws.id::<DrawTransparentModelCommands>()),
-        Some(draws.id::<DrawMixedTerrainCommands>()),
-        draws.get_id::<crate::actor_render::phase::DrawTransparentActorCommands>(),
-        nametags,
-        primitives,
-    ]
+    NativeDraws {
+        retained: draws.get_id::<crate::chunk::blocks::transparent::DrawCommands>(),
+        nametag: nametags,
+        encoded: [
+            Some(draws.id::<DrawTransparentLiquidCommands>()),
+            Some(draws.id::<DrawTransparentLiquidDirectCommands>()),
+            Some(draws.id::<DrawTransparentLiquidIndirectCommands>()),
+            Some(draws.id::<DrawTransparentModelCommands>()),
+            Some(draws.id::<DrawMixedTerrainCommands>()),
+            draws.get_id::<crate::actor_render::phase::DrawTransparentActorCommands>(),
+            nametags,
+            primitives,
+        ],
+    }
 }
 
 /// Keeps sorted items contiguous without auxiliary per-item storage or crossing colour spaces.
@@ -231,14 +251,15 @@ pub(crate) fn contiguous_ranges<'a, T: 'a, M: Copy + PartialEq + 'a>(
     mut items: impl Iterator<Item = &'a T> + 'a,
     mut classify: impl FnMut(&T) -> M + 'a,
 ) -> impl Iterator<Item = (Range<usize>, M)> + 'a {
-    let mut pending = items.next();
+    let mut pending = items.next().map(&mut classify);
     let mut start = 0;
     std::iter::from_fn(move || {
-        let mode = classify(pending.take()?);
+        let mode = pending.take()?;
         let mut end = start + 1;
         for item in items.by_ref() {
-            if classify(item) != mode {
-                pending = Some(item);
+            let next = classify(item);
+            if next != mode {
+                pending = Some(next);
                 break;
             }
             end += 1;

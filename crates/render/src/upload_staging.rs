@@ -417,6 +417,17 @@ fn empty_batches_do_not_enter_the_pool() {
     assert_eq!(staging.stats().staged_bytes, 12);
 }
 
+/// Unencoded copies require the graph's upload pass even when the camera is steady.
+#[cfg(any(target_os = "windows", target_os = "linux", target_os = "android"))]
+pub(crate) fn copies_pending(world: &World) -> bool {
+    world
+        .get_resource::<BufferUploadStaging>()
+        .is_some_and(|pool| pool.lock().has_copies())
+        || world
+            .get_resource::<TerrainUploadStaging>()
+            .is_some_and(|pool| pool.lock().has_copies())
+}
+
 /// Records all pending copies before any camera reads their destination buffers.
 fn upload_buffers(
     frame: Option<Res<BufferUploadStaging>>,

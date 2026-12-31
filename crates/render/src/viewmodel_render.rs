@@ -77,8 +77,8 @@ fn install(app: &mut App) {
         "viewmodel.wgsl",
         crate::shader_safety::from_wgsl
     );
+    crate::upload_staging::install(app);
     let render_app = app.sub_app_mut(RenderApp);
-    crate::device_poll::install(render_app);
     render_app
         .insert_resource(Installed)
         .insert_resource(gate)

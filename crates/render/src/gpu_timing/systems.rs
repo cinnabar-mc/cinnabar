@@ -28,7 +28,23 @@ where
     // Without node plots, an unlabelled system never needs a timing context. Metal uses
     // timestamps on owned passes instead of graph markers, even with detailed timing.
     #[cfg(not(feature = "tracy"))]
-    if stage.is_none() || cfg!(target_os = "macos") {
+    if stage.is_none() {
+        return system.into_configs();
+    }
+    profiled_dynamic(system, move |_| stage, name)
+}
+
+/// Choose the stage after view planning so direct presentation can identify the work it records.
+pub(crate) fn profiled_dynamic<S, M>(
+    system: S,
+    stage: impl Fn(&World) -> Option<RuntimeStage> + Send + Sync + 'static,
+    name: &'static str,
+) -> ScheduleConfigs<ScheduleSystem>
+where
+    S: IntoSystem<(), (), M>,
+{
+    #[cfg(not(feature = "tracy"))]
+    if cfg!(target_os = "macos") {
         return system.into_configs();
     }
     let marker = Arc::new(AtomicU32::new(NO_SPAN));
@@ -41,10 +57,9 @@ where
     let _ = name;
     let begin = move |world: &World, mut context: RenderContext| {
         let mut closing = NO_SPAN;
-        if let Some(stage) = stage
-            && let Some((span, close)) = world
-                .get_resource::<GpuTimestamps>()
-                .and_then(|timestamps| timestamps.open_graph_span(stage))
+        if let Some(timestamps) = world.get_resource::<GpuTimestamps>()
+            && let Some(stage) = stage(world)
+            && let Some((span, close)) = timestamps.open_graph_span(stage)
         {
             mark(
                 context.command_encoder(),

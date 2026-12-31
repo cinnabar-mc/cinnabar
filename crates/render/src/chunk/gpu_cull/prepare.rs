@@ -1,6 +1,6 @@
 //! Per-frame preparation: record sync, uploads, the depth pyramid and the cull uniforms.
 
-use crate::queue_writes::ProfiledQueue as _;
+use crate::upload_staging::FrameUploads;
 use render_scene::{ChunkBiomeTints, ChunkRenderInstance, RuntimeStageProfiler};
 
 use bevy::{
@@ -74,7 +74,7 @@ pub(in crate::chunk) struct GpuCull {
     pub(super) kernels: CullKernels,
     pub(super) submission: GpuCullSubmission,
     storage: Option<CullStorage>,
-    uploaded_uniforms: [Option<CullViewUniform>; super::model::PHASE_COUNT],
+    pub(super) uploaded_uniforms: [Option<CullViewUniform>; super::model::PHASE_COUNT],
     pub(super) ready: bool,
     failed: crate::gpu_allocation::FailedRequests<u32>,
     args: Option<Buffer>,
@@ -86,6 +86,9 @@ pub(in crate::chunk) struct GpuCull {
     pub(super) raster: Option<super::raster::RasterCull>,
     pub(super) raster_enabled: bool,
     pub(super) raster_orders: [Vec<u32>; 2],
+    pub(super) raster_orders_dirty: bool,
+    /// A failed publication leaves old visibility on the device until its next consumer.
+    reset_history: std::sync::atomic::AtomicBool,
     pub(super) depth_pipelines: HashMap<CachedRenderPipelineId, CachedRenderPipelineId>,
     pub(super) raster_viewport: [f32; 4],
     pub(super) bind_groups: Option<[wgpu::BindGroup; 2]>,
@@ -111,6 +114,8 @@ impl GpuCull {
             raster: None,
             raster_enabled: false,
             raster_orders: Default::default(),
+            raster_orders_dirty: true,
+            reset_history: default(),
             depth_pipelines: Default::default(),
             raster_viewport: [0.0; 4],
             bind_groups: None,
@@ -125,6 +130,8 @@ impl GpuCull {
         self.draw_counts = Some(Buffer::from(storage.draw_counts.clone()));
         self.draw_offsets = Some(Buffer::from(storage.draw_offsets.clone()));
         self.storage = Some(storage);
+        *self.reset_history.get_mut() = false;
+        self.raster_orders_dirty = true;
         self.uploaded_uniforms = default();
         self.bind_groups = None;
         self.raster = None;
@@ -132,37 +139,53 @@ impl GpuCull {
         self.order.mark_stale();
     }
 
-    /// Skips identical phase bytes. A failed scope may already have queued the write,
-    /// so neither the old nor the new value is trustworthy until the next success.
-    fn prepare_uniform(
+    /// Stage changed phases under one error scope and staging lock. A failed batch may have
+    /// queued a prefix, so retry each attempted phase even if its previous bytes return.
+    fn prepare_uniforms(
         &mut self,
-        uploads: &crate::upload_staging::FrameUploads,
-        phase: CullPhase,
-        uniform: &CullViewUniform,
+        uploads: &FrameUploads,
+        uniforms: &[CullViewUniform; super::model::PHASE_COUNT],
     ) -> Result<(), crate::gpu_allocation::TerrainWriteError> {
-        let index = phase as usize;
-        if self.uploaded_uniforms[index]
-            .as_ref()
-            .is_some_and(|old| bytemuck::bytes_of(old) == bytemuck::bytes_of(uniform))
-        {
+        let mut indices = [0; super::model::PHASE_COUNT];
+        let mut count = 0;
+        for (index, (old, uniform)) in self.uploaded_uniforms.iter_mut().zip(uniforms).enumerate() {
+            if old
+                .as_ref()
+                .is_some_and(|old| bytemuck::bytes_of(old) == bytemuck::bytes_of(uniform))
+            {
+                continue;
+            }
+            *old = None;
+            indices[count] = index;
+            count += 1;
+        }
+        if count == 0 {
             return Ok(());
         }
-        self.uploaded_uniforms[index] = None;
+        let storage = self.storage.as_ref().expect("records were uploaded");
         crate::gpu_allocation::terrain_write(
             &uploads.device,
             "terrain cull uniform upload",
-            std::mem::size_of_val(uniform) as u64,
+            (count * size_of::<CullViewUniform>()) as u64,
             || {
-                let storage = self.storage.as_ref().expect("records were uploaded");
-                uploads.write(&storage.uniforms[index], 0, bytemuck::bytes_of(uniform));
+                uploads.write_generated(count, |slot| {
+                    let index = indices[slot];
+                    (
+                        &storage.uniforms[index],
+                        0,
+                        bytemuck::bytes_of(&uniforms[index]),
+                    )
+                });
             },
         )?;
-        self.uploaded_uniforms[index] = Some(*uniform);
+        for &index in &indices[..count] {
+            self.uploaded_uniforms[index] = Some(uniforms[index]);
+        }
         Ok(())
     }
 
     /// Resets derived records and temporal visibility while retaining physical storage.
-    pub(super) fn invalidate_publication(&mut self, device: &RenderDevice, queue: &RenderQueue) {
+    pub(super) fn invalidate_publication(&mut self) {
         self.table = default();
         self.order = default();
         self.failed = default();
@@ -171,11 +194,8 @@ impl GpuCull {
         self.raster = None;
         self.raster_orders = default();
         self.prepared_view = None;
-        if let Some(storage) = &self.storage {
-            let mut encoder = device.create_command_encoder(&Default::default());
-            encoder.clear_buffer(&storage.history, 0, None);
-            queue.submit([encoder.finish()]);
-        }
+        self.raster_orders_dirty = true;
+        *self.reset_history.get_mut() = self.storage.is_some();
     }
 
     /// Enables the experiment only after the adapter and developer override admit it.
@@ -211,7 +231,14 @@ impl GpuCull {
         }
     }
 
-    pub(super) fn clear_fixed_args(&self, encoder: &mut wgpu::CommandEncoder) {
+    /// Clears invalidated history on the selected view's encoder before the early dispatch.
+    pub(super) fn clear_before_cull(&self, encoder: &mut wgpu::CommandEncoder) {
+        use std::sync::atomic::Ordering;
+        if self.reset_history.load(Ordering::Relaxed) {
+            let storage = self.storage.as_ref().expect("prepared cull has storage");
+            encoder.clear_buffer(&storage.history, 0, None);
+            self.reset_history.store(false, Ordering::Relaxed);
+        }
         if self.submission == GpuCullSubmission::Fixed
             && let Some(args) = &self.args
         {
@@ -251,16 +278,26 @@ fn forget_removed_chunks(
     }
 }
 
-type VisibilityInputs<'w, 's> = (visibility::ShownChunks<'w, 's>, Query<'w, 's, RenderEntity>);
+type VisibilityInputs<'w, 's> = (
+    visibility::ShownChunks<'w, 's>,
+    Query<'w, 's, RenderEntity>,
+    Option<Res<'w, visibility::ChunkVisibilitySet>>,
+);
 
 /// Checks change ticks in contiguous runs and resolves render entities only for changed chunks.
 fn extract_hidden_chunks(
     mut hidden: ResMut<ChunkHiddenEntities>,
     inputs: Extract<VisibilityInputs>,
 ) {
-    let (chunks, entities) = &*inputs;
+    use bevy::prelude::DetectChanges;
+    let (chunks, entities, published) = &*inputs;
     if !hidden.changed.is_empty() {
         hidden.changed.clear();
+    }
+    // The main pass already checked inherited visibility. Its resource tick spans skipped
+    // pack frames too. Standalone extractors without the publisher still scan directly.
+    if published.as_ref().is_some_and(|set| !set.is_changed()) {
+        return;
     }
     visibility::for_each_visibility_change(chunks, |main, shown| {
         let Ok(entity) = entities.get(main) else {
@@ -287,7 +324,6 @@ pub(super) type CullViewComponents = (
 );
 
 /// Publishes cull storage before queueing, so failure selects ordinary terrain draws.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn upload_gpu_cull(
     mut cull: ResMut<GpuCull>,
     hidden: Res<ChunkHiddenEntities>,
@@ -297,8 +333,7 @@ pub(super) fn upload_gpu_cull(
     >,
     mut removed: RemovedComponents<GpuChunkAllocation>,
     biome_tints: Res<ChunkBiomeTints>,
-    device: Res<RenderDevice>,
-    queue: Res<RenderQueue>,
+    uploads: FrameUploads,
     profiler: Option<Res<RuntimeStageProfiler>>,
 ) {
     let _timer = profiler
@@ -325,7 +360,10 @@ pub(super) fn upload_gpu_cull(
         cull.table.refresh_entity(entity, &hidden.hidden);
     }
     cull.table.trim();
-    cull.ready = upload_records(cull, &device, &queue).is_ok();
+    // Drain edits even while hidden, so dirty records cannot accumulate behind a disabled stream.
+    cull.ready = cull.slot_count() != 0
+        && upload_records(cull, &uploads).is_ok()
+        && cull.table.draw_bounds() != [0; STREAM_COUNT];
 }
 
 /// Prepares the selected view after queueing has confirmed usable cull storage.
@@ -337,7 +375,7 @@ pub(super) fn prepare_gpu_cull(
         Query<CullViewComponents>,
         Option<Res<visibility::fog::FogCulledViews>>,
     ),
-    uploads: crate::upload_staging::FrameUploads,
+    uploads: FrameUploads,
     profiler: Option<Res<RuntimeStageProfiler>>,
 ) {
     let _timer = profiler
@@ -415,7 +453,7 @@ pub(super) fn prepare_gpu_cull(
         .map_or([1, 1], |prepared| prepared.pyramid.depth_size);
     let input = cull_view_input(extracted, frustum, depth_size, hiz_mips);
     let fog = fog.as_deref().and_then(|culls| culls.of(view.main.id()));
-    for phase in CullPhase::ALL {
+    let uniforms = CullPhase::ALL.map(|phase| {
         let mut uniform =
             CullViewUniform::new(&input, phase, slots, capacity, cull.kernels.workgroup)
                 .with_fog(fog);
@@ -427,9 +465,10 @@ pub(super) fn prepare_gpu_cull(
             };
             uniform.order[2] = cull.raster_orders[0].len() as u32;
         }
-        if cull.prepare_uniform(&uploads, phase, &uniform).is_err() {
-            return;
-        }
+        uniform
+    });
+    if cull.prepare_uniforms(&uploads, &uniforms).is_err() {
+        return;
     }
     let storage = cull.storage.as_ref().expect("records were uploaded");
     let pyramid_id = cull.pyramid.as_ref().map(|prepared| prepared.depth);
@@ -442,26 +481,30 @@ pub(super) fn prepare_gpu_cull(
         cull.bound_pyramid = pyramid_id;
     }
     if cull.raster_enabled {
-        cull.order
-            .set_visible_prefix(&cull.raster_orders[1], cull.table.records().len());
-        if crate::gpu_allocation::terrain_write(
-            device,
-            "terrain cull order upload",
-            storage.enabled.size(),
-            || {
-                uploads.write_generated(cull.raster_orders.len(), |index| {
-                    (
-                        &storage.enabled,
-                        storage.order_offset(index as u32, 0),
-                        bytemuck::cast_slice(&cull.raster_orders[index]),
-                    )
-                });
-            },
-        )
-        .is_err()
+        if cull.raster_orders_dirty || cull.order.slots().len() != cull.table.records().len() {
+            cull.order
+                .set_visible_prefix(&cull.raster_orders[1], cull.table.records().len());
+        }
+        if cull.raster_orders_dirty
+            && crate::gpu_allocation::terrain_write(
+                device,
+                "terrain cull order upload",
+                storage.enabled.size(),
+                || {
+                    uploads.write_generated(cull.raster_orders.len(), |index| {
+                        (
+                            &storage.enabled,
+                            storage.order_offset(index as u32, 0),
+                            bytemuck::cast_slice(&cull.raster_orders[index]),
+                        )
+                    });
+                },
+            )
+            .is_err()
         {
             return;
         }
+        cull.raster_orders_dirty = false;
     } else {
         cull.order.update(
             cull.table.records(),
@@ -505,9 +548,9 @@ pub(super) fn prepare_gpu_cull(
 /// Grows storage and writes a complete table, retaining the old buffers on failure.
 fn upload_records(
     cull: &mut GpuCull,
-    device: &RenderDevice,
-    queue: &RenderQueue,
+    uploads: &FrameUploads,
 ) -> Result<(), crate::gpu_allocation::TerrainWriteError> {
+    let device = &*uploads.device;
     let slots = cull.slot_count();
     if cull
         .storage
@@ -531,7 +574,7 @@ fn upload_records(
     }
     let storage = cull.storage.as_ref().expect("storage was just ensured");
     let uploaded = (|| {
-        write_dirty_records(&mut cull.table, device, queue, &storage.records)?;
+        write_dirty_records(&mut cull.table, uploads, &storage.records)?;
         if cull.table.take_enabled_dirty() {
             let enabled = cull.table.enabled();
             let words = enabled.len().min((storage.capacity as usize).div_ceil(32));
@@ -546,13 +589,7 @@ fn upload_records(
                     device,
                     "terrain cull enabled upload",
                     words as u64 * 4,
-                    || {
-                        queue.profiled_write_buffer(
-                            &storage.enabled,
-                            0,
-                            bytemuck::cast_slice(&enabled[..words]),
-                        )
-                    },
+                    || uploads.write(&storage.enabled, 0, bytemuck::cast_slice(&enabled[..words])),
                 )?;
             }
         }
@@ -581,8 +618,7 @@ pub(super) fn sampleable_depth<'a>(
 /// Writes every dirty CPU record in contiguous runs after storage capacity is ensured.
 pub(super) fn write_dirty_records(
     table: &mut CullSlots,
-    device: &RenderDevice,
-    queue: &RenderQueue,
+    uploads: &FrameUploads,
     records: &wgpu::Buffer,
 ) -> Result<(), crate::gpu_allocation::TerrainWriteError> {
     let record_bytes = std::mem::size_of::<CullRecord>() as u64;
@@ -599,11 +635,11 @@ pub(super) fn write_dirty_records(
         )
         .entered();
         crate::gpu_allocation::terrain_write(
-            device,
+            &uploads.device,
             "terrain cull records upload",
             run.len() as u64 * record_bytes,
             || {
-                queue.profiled_write_buffer(
+                uploads.write(
                     records,
                     first as u64 * record_bytes,
                     bytemuck::cast_slice(&source[first..=last]),
@@ -628,6 +664,12 @@ pub(super) fn prepare_pyramid(
     };
     let size = depth.texture().size();
     let depth_size = [size.width, size.height];
+    let view = crate::scene_sampling::view_depth(depth);
+    if prepared.as_ref().is_some_and(|prepared| {
+        prepared.depth == view.id() && prepared.pyramid.depth_size == depth_size
+    }) {
+        return;
+    }
     let limits = device.limits();
     if depth_size.iter().any(|&side| {
         side.checked_next_power_of_two()
@@ -636,12 +678,6 @@ pub(super) fn prepare_pyramid(
                 > limits.max_compute_workgroups_per_dimension
     }) {
         *prepared = None;
-        return;
-    }
-    let view = crate::scene_sampling::view_depth(depth);
-    if prepared.as_ref().is_some_and(|prepared| {
-        prepared.depth == view.id() && prepared.pyramid.depth_size == depth_size
-    }) {
         return;
     }
     let pyramid = prepared

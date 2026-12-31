@@ -116,7 +116,7 @@ fn compose_on_gpu(gpu: &Gpu, compose: LayerCompose) -> Vec<u8> {
     let mut encoder = device.create_command_encoder(&Default::default());
     dispatch(
         device,
-        &mut encoder,
+        &mut encoder.begin_compute_pass(&Default::default()),
         (&pipeline, &layout),
         &artwork,
         0,
