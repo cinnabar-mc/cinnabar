@@ -63,9 +63,6 @@ func TestCacheRejectsWrongPackIdentity(t *testing.T) {
 	pack, key, _ := testPack(t, uuid.New(), "1.0.0", "one")
 	cases := []minecraft.ResourcePackCacheKey{key}
 	cases[0].Version = "2.0.0"
-	wrongSize := key
-	wrongSize.Size++
-	cases = append(cases, wrongSize)
 	wrongID := key
 	wrongID.UUID = uuid.New()
 	cases = append(cases, wrongID)
@@ -73,6 +70,41 @@ func TestCacheRejectsWrongPackIdentity(t *testing.T) {
 		if err := c.Store(context.Background(), bad, pack); err == nil {
 			t.Fatalf("Store accepted mismatched key %+v", bad)
 		}
+	}
+}
+
+// Servers advertise one pack size and send an archive of another. The cache keeps the archive as sent
+// and serves it for the same UUID and version at any advertised size, including for a handoff reference.
+func TestCacheKeepsPackSentAtAnotherSizeThanAdvertised(t *testing.T) {
+	c := newTestCache(t, 1<<20)
+	pack, key, archive := testPack(t, uuid.New(), "1.0.0", "realm")
+	for _, delta := range []int64{123, -123} {
+		advertised := key
+		advertised.Size = uint64(int64(key.Size) + delta)
+		if err := c.Store(context.Background(), advertised, pack); err != nil {
+			t.Fatalf("delta %d: Store = %v", delta, err)
+		}
+		got, err := c.Load(context.Background(), advertised)
+		if err != nil || got == nil {
+			t.Fatalf("delta %d: Load = %v, %v; want hit", delta, got, err)
+		}
+		if got.Size() != len(archive) || got.Checksum() != pack.Checksum() {
+			t.Fatalf("delta %d: loaded %d bytes, want the %d-byte archive as sent", delta, got.Size(), len(archive))
+		}
+		_, checksum, release, err := c.Reference(pack)
+		if err != nil {
+			t.Fatalf("delta %d: Reference = %v", delta, err)
+		}
+		release()
+		if checksum != pack.Checksum() {
+			t.Fatalf("delta %d: reference checksum differs from stored archive", delta)
+		}
+	}
+	processMu.Lock()
+	used := c.used
+	processMu.Unlock()
+	if used != uint64(len(archive)) {
+		t.Fatalf("quota used %d, want the %d-byte archive", used, len(archive))
 	}
 }
 
