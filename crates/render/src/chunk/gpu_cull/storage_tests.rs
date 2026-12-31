@@ -81,7 +81,6 @@ fn failed_growth_keeps_storage_without_publishing_partial_records() {
 /// Each new buffer needs its own upload, including after an ambiguous failure.
 #[test]
 fn uniform_uploads_follow_phase_bytes_and_storage_lifetime() {
-    use CullPhase::{Early, Late};
     use std::{cell::Cell, rc::Rc};
     let (device, queue) = wgpu::Device::noop(&Default::default());
     let device = bevy::render::renderer::RenderDevice::from(device);
@@ -95,32 +94,31 @@ fn uniform_uploads_follow_phase_bytes_and_storage_lifetime() {
     let allocate = || CullStorage::new(device.wgpu_device(), 1, false);
     let mut cull = GpuCull::new(&device, GpuCullSubmission::Fixed);
     cull.install_storage(allocate());
-    let writes = Rc::new(Cell::new(0));
-    let count = writes.clone();
+    let batches = Rc::new(Cell::new(0));
+    let count = batches.clone();
     let _hook = crate::gpu_allocation::inject(move |_, _| {
         count.set(count.get() + 1);
-        count.get() == 3
+        count.get() == 2
     });
     let view = CullViewUniform::default();
-    for phase in [Early, Late, Early, Late] {
-        cull.prepare_uniform(&uploads, phase, &view).unwrap();
-    }
-    assert_eq!(writes.get(), 2);
+    cull.prepare_uniforms(&uploads, &[view, view]).unwrap();
+    cull.prepare_uniforms(&uploads, &[view, view]).unwrap();
+    assert_eq!(batches.get(), 1);
     let mut changed = view;
     changed.viewport[0] = -0.0;
-    assert!(cull.prepare_uniform(&uploads, Early, &changed).is_err());
-    cull.prepare_uniform(&uploads, Early, &view).unwrap();
-    cull.prepare_uniform(&uploads, Late, &view).unwrap();
-    assert_eq!(writes.get(), 4);
-    cull.prepare_uniform(&uploads, Early, &changed).unwrap();
-    cull.prepare_uniform(&uploads, Early, &changed).unwrap();
-    assert_eq!(writes.get(), 5);
+    assert!(cull.prepare_uniforms(&uploads, &[changed, view]).is_err());
+    cull.prepare_uniforms(&uploads, &[view, view]).unwrap();
+    assert_eq!(batches.get(), 3);
+    cull.prepare_uniforms(&uploads, &[changed, view]).unwrap();
+    cull.prepare_uniforms(&uploads, &[changed, view]).unwrap();
+    assert_eq!(batches.get(), 4);
     cull.install_storage(allocate());
-    cull.prepare_uniform(&uploads, Early, &changed).unwrap();
-    assert_eq!(writes.get(), 6);
+    cull.prepare_uniforms(&uploads, &[changed, view]).unwrap();
+    assert_eq!(batches.get(), 5);
     let stats = world.resource::<BufferUploadStaging>().stats();
-    // The injected failure is reported after its write, so the retry must overwrite it.
-    assert_eq!(stats.staged_writes, writes.get());
+    // Initial and replacement storage take two writes each, and only the changed phase
+    // is written on the failed attempt, retry and following change.
+    assert_eq!(stats.staged_writes, 7);
     assert_eq!(stats.fallback_writes, 0);
 }
 

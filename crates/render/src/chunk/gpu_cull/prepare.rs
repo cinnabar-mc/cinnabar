@@ -139,32 +139,48 @@ impl GpuCull {
         self.order.mark_stale();
     }
 
-    /// Skips identical phase bytes. A failed scope may already have queued the write,
-    /// so neither the old nor the new value is trustworthy until the next success.
-    fn prepare_uniform(
+    /// Stage changed phases under one error scope and staging lock. A failed batch may have
+    /// queued a prefix, so retry each attempted phase even if its previous bytes return.
+    fn prepare_uniforms(
         &mut self,
         uploads: &FrameUploads,
-        phase: CullPhase,
-        uniform: &CullViewUniform,
+        uniforms: &[CullViewUniform; super::model::PHASE_COUNT],
     ) -> Result<(), crate::gpu_allocation::TerrainWriteError> {
-        let index = phase as usize;
-        if self.uploaded_uniforms[index]
-            .as_ref()
-            .is_some_and(|old| bytemuck::bytes_of(old) == bytemuck::bytes_of(uniform))
-        {
+        let mut indices = [0; super::model::PHASE_COUNT];
+        let mut count = 0;
+        for (index, (old, uniform)) in self.uploaded_uniforms.iter_mut().zip(uniforms).enumerate() {
+            if old
+                .as_ref()
+                .is_some_and(|old| bytemuck::bytes_of(old) == bytemuck::bytes_of(uniform))
+            {
+                continue;
+            }
+            *old = None;
+            indices[count] = index;
+            count += 1;
+        }
+        if count == 0 {
             return Ok(());
         }
-        self.uploaded_uniforms[index] = None;
+        let storage = self.storage.as_ref().expect("records were uploaded");
         crate::gpu_allocation::terrain_write(
             &uploads.device,
             "terrain cull uniform upload",
-            std::mem::size_of_val(uniform) as u64,
+            (count * size_of::<CullViewUniform>()) as u64,
             || {
-                let storage = self.storage.as_ref().expect("records were uploaded");
-                uploads.write(&storage.uniforms[index], 0, bytemuck::bytes_of(uniform));
+                uploads.write_generated(count, |slot| {
+                    let index = indices[slot];
+                    (
+                        &storage.uniforms[index],
+                        0,
+                        bytemuck::bytes_of(&uniforms[index]),
+                    )
+                });
             },
         )?;
-        self.uploaded_uniforms[index] = Some(*uniform);
+        for &index in &indices[..count] {
+            self.uploaded_uniforms[index] = Some(uniforms[index]);
+        }
         Ok(())
     }
 
@@ -437,7 +453,7 @@ pub(super) fn prepare_gpu_cull(
         .map_or([1, 1], |prepared| prepared.pyramid.depth_size);
     let input = cull_view_input(extracted, frustum, depth_size, hiz_mips);
     let fog = fog.as_deref().and_then(|culls| culls.of(view.main.id()));
-    for phase in CullPhase::ALL {
+    let uniforms = CullPhase::ALL.map(|phase| {
         let mut uniform =
             CullViewUniform::new(&input, phase, slots, capacity, cull.kernels.workgroup)
                 .with_fog(fog);
@@ -449,9 +465,10 @@ pub(super) fn prepare_gpu_cull(
             };
             uniform.order[2] = cull.raster_orders[0].len() as u32;
         }
-        if cull.prepare_uniform(&uploads, phase, &uniform).is_err() {
-            return;
-        }
+        uniform
+    });
+    if cull.prepare_uniforms(&uploads, &uniforms).is_err() {
+        return;
     }
     let storage = cull.storage.as_ref().expect("records were uploaded");
     let pyramid_id = cull.pyramid.as_ref().map(|prepared| prepared.depth);

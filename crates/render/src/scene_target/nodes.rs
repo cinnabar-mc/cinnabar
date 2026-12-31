@@ -204,11 +204,13 @@ pub(crate) fn scene_opaque<const AFTER_PACK: bool>(
 
 type SceneFinishQuery = (&'static ViewTarget, &'static SceneTarget);
 
-/// A previous draw can fold the resolve into its colour attachment. In that case even the
-/// marker pair around the final resolve would time an empty pass.
+/// A direct single-sample draw already writes the output. A multisample draw can fold the
+/// resolve into its colour attachment. Neither needs a finish pass or its timestamp pair.
 pub(super) fn needs_finish(view: bevy::render::renderer::ViewQuery<Option<&SceneTarget>>) -> bool {
-    view.into_inner()
-        .is_some_and(|scene| !scene.resolved.load(std::sync::atomic::Ordering::Relaxed))
+    view.into_inner().is_some_and(|scene| {
+        !scene.resolved.load(std::sync::atomic::Ordering::Relaxed)
+            && (scene.direct_output().is_none() || scene.texture.sample_count() != 1)
+    })
 }
 
 /// Resolves the final scene samples before single-sample post-processing.

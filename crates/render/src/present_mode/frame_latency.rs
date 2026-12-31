@@ -33,9 +33,9 @@ fn surface_latency(
 ) -> Option<NonZeroU32> {
     if matches!(backend, wgpu::Backend::Vulkan | wgpu::Backend::Dx12)
         && mode == bevy::window::PresentMode::Immediate
-        && requested.is_none_or(|depth| depth == frame_latency_for_vsync(false))
+        && requested.is_none()
     {
-        Some(NonZeroU32::MIN)
+        Some(frame_latency_for_vsync(false))
     } else {
         requested
     }

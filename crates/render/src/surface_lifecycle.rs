@@ -16,10 +16,8 @@ use bevy::{
 pub(crate) fn install(render_app: &mut SubApp) {
     render_app.add_systems(
         Render,
-        (
-            release_orphan_targets::<ViewTarget>,
-            release_retained_targets::<ViewTarget>.run_if(surface_repair_pending),
-        )
+        surface_repair_pending
+            .pipe(release_targets::<ViewTarget>)
             .in_set(RenderSystems::PrepareViews)
             .before(create_surfaces),
     );
@@ -36,22 +34,21 @@ fn surface_repair_pending(
     })
 }
 
-/// Drops all retained outputs before repair, since a camera may now name a different target.
-fn release_retained_targets<T: Component>(mut commands: Commands, targets: Query<Entity, With<T>>) {
-    for entity in &targets {
-        commands.entity(entity).remove::<T>();
-    }
-}
-
-/// Inactive, zero-size and oversized cameras lose `ExtractedCamera` during extraction, but Bevy
-/// retains their `ViewTarget`. Its output view must drop before DXGI resizes the window.
-/// Bevy's ordinary resize cleanup only sees targets with an extracted camera.
-fn release_orphan_targets<T: Component>(
+/// A repair also releases active and retargeted cameras. Otherwise only inactive cameras
+/// retain outputs that Bevy's resize cleanup cannot see.
+fn release_targets<T: Component>(
+    In(repair): In<bool>,
     mut commands: Commands,
-    targets: Query<Entity, (With<T>, Without<ExtractedCamera>)>,
+    retained: Query<Entity, With<T>>,
+    orphans: Query<Entity, (With<T>, Without<ExtractedCamera>)>,
 ) {
-    for entity in &targets {
+    let release = |entity: Entity| {
         commands.entity(entity).remove::<T>();
+    };
+    if repair {
+        retained.iter().for_each(release);
+    } else {
+        orphans.iter().for_each(release);
     }
 }
 
@@ -107,12 +104,19 @@ mod tests {
         world.insert_resource(SurfaceOwner(Arc::downgrade(&retained)));
         let entity = world.spawn((RetainedTarget(retained), camera())).id();
         let mut schedule = Schedule::default();
-        schedule.add_systems(release_orphan_targets::<RetainedTarget>);
+        schedule.add_systems((|| false).pipe(release_targets::<RetainedTarget>));
         schedule.run(&mut world);
         assert!(world.entity(entity).contains::<RetainedTarget>());
 
         world.entity_mut(entity).remove::<ExtractedCamera>();
-        schedule.add_systems(configure_surface.after(release_orphan_targets::<RetainedTarget>));
+        let mut schedule = Schedule::default();
+        schedule.add_systems(
+            (
+                (|| false).pipe(release_targets::<RetainedTarget>),
+                configure_surface,
+            )
+                .chain(),
+        );
         schedule.run(&mut world);
         assert!(!world.entity(entity).contains::<RetainedTarget>());
     }
@@ -131,10 +135,13 @@ mod tests {
         ));
         let retargeted = world.spawn((RetainedTarget(retained), changed_target)).id();
         let mut schedule = Schedule::default();
-        schedule.add_systems((
-            release_retained_targets::<RetainedTarget>,
-            configure_surface.after(release_retained_targets::<RetainedTarget>),
-        ));
+        schedule.add_systems(
+            (
+                (|| true).pipe(release_targets::<RetainedTarget>),
+                configure_surface,
+            )
+                .chain(),
+        );
         schedule.run(&mut world);
         assert!(!world.entity(active).contains::<RetainedTarget>());
         assert!(!world.entity(retargeted).contains::<RetainedTarget>());
@@ -230,7 +237,7 @@ mod tests {
             "pinned Bevy retains the orphan"
         );
         let mut cleanup = Schedule::default();
-        cleanup.add_systems(release_orphan_targets::<ViewTarget>);
+        cleanup.add_systems((|| false).pipe(release_targets::<ViewTarget>));
         cleanup.run(&mut world);
         assert!(!world.entity(entity).contains::<ViewTarget>());
     }

@@ -137,20 +137,20 @@ fn adaptive_feedback_preserves_display_link_and_unsynchronized_latency() {
 }
 
 #[test]
-fn immediate_reduces_only_the_default_windows_surface_depth() {
+fn windows_immediate_keeps_two_frames_unless_explicitly_overridden() {
     let default_depth = Some(frame_latency_for_vsync(false));
+    assert_eq!(default_depth, NonZeroU32::new(2));
     for backend in [wgpu::Backend::Vulkan, wgpu::Backend::Dx12] {
-        for depth in [None, default_depth, NonZeroU32::new(1)] {
+        assert_eq!(
+            surface_latency(backend, PresentMode::Immediate, None),
+            default_depth
+        );
+        for depth in [default_depth, NonZeroU32::new(1), NonZeroU32::new(3)] {
             assert_eq!(
                 surface_latency(backend, PresentMode::Immediate, depth),
-                NonZeroU32::new(1)
+                depth
             );
         }
-        let deeper = NonZeroU32::new(3);
-        assert_eq!(
-            surface_latency(backend, PresentMode::Immediate, deeper),
-            deeper
-        );
         for mode in [
             PresentMode::Fifo,
             PresentMode::Mailbox,

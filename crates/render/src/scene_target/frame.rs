@@ -268,7 +268,7 @@ pub(super) fn output_pair(
     format == scene.remove_srgb_suffix()
         && view == Some(scene)
         && usage.contains(TextureUsages::RENDER_ATTACHMENT)
-        && !usage.contains(TextureUsages::TRANSIENT_ATTACHMENT)
+        && !usage.intersects(TextureUsages::TRANSIENT_ATTACHMENT | TextureUsages::COPY_SRC)
 }
 
 /// Vulkan can resolve to the image's native transfer function even through an sRGB view.
@@ -276,10 +276,12 @@ fn direct_resolve_supported(backend: wgpu::Backend, samples: u32, storage: Textu
     samples != 2 || backend != wgpu::Backend::Vulkan || storage.has_srgb_suffix()
 }
 
-/// A mask can read depth and a styled mask can also read the scene.
-fn mod_consumers(world: &World) -> bool {
+/// Disabled post effects can keep compiled pipelines without reading scene colour.
+fn mod_color_consumers(world: &World) -> bool {
     world.get_resource::<ModRenderScene>().is_some_and(|mods| {
-        !mods.passes.is_empty() || !mods.masks.is_empty() || !mods.retained.is_empty()
+        mods.passes.iter().any(|pass| pass.enabled)
+            || !mods.masks.is_empty()
+            || !mods.retained.is_empty()
     })
 }
 
@@ -305,7 +307,7 @@ fn direct_view(world: &World, view: Entity, samples: u32, format: TextureFormat)
         && world
             .get_resource::<render_scene::ScreenOverlayScene>()
             .is_none_or(|overlay| overlay.layers.is_empty())
-        && !mod_consumers(world)
+        && !mod_color_consumers(world)
         && crate::hand_rig_render::node::permits_direct(world, samples, format)
 }
 
@@ -326,9 +328,14 @@ fn direct_output(
     scene: &SceneTarget,
     ui: BatchUse,
 ) -> Option<Output> {
-    if !matches!(camera.target, Some(NormalizedRenderTarget::Window(_)))
-        || camera.viewport.is_some()
+    let Some(NormalizedRenderTarget::Window(window)) = &camera.target else {
+        return None;
+    };
+    if camera.viewport.is_some()
         || matches!(camera.clear_color, ClearColorConfig::None)
+        || world
+            .get_resource::<bevy::render::view::window::screenshot::RenderScreenshotTargets>()
+            .is_some_and(|targets| targets.captures_window(window.entity()))
         || !world.contains_resource::<crate::chunk::transparent::gamma_pass::TransparentInstalled>()
         || world.get::<ViewUpscalingPipeline>(view).is_none()
     {
@@ -359,9 +366,21 @@ fn direct_output(
     {
         return None;
     }
+    route_output(world, view, scene, ui, output)
+}
+
+/// Route a compatible acquired view to the pass producing native pixels.
+fn route_output(
+    world: &World,
+    view: Entity,
+    scene: &SceneTarget,
+    ui: BatchUse,
+    output: &TextureView,
+) -> Option<Output> {
+    let samples = scene.texture.sample_count();
     if direct_upscale(world, view, samples, crate::render_bounds::extent(output)) {
         DirectOutput::prepare(world, view, output, ui).map(Output::Upscale)
-    } else if texture.size() == scene.texture.size()
+    } else if output.texture().size() == scene.texture.size()
         && direct_view(world, view, samples, scene.format())
     {
         DirectOutput::prepare(world, view, output, ui).map(Output::Scene)
@@ -394,7 +413,10 @@ impl DepthUsers {
             blur: world.get::<CameraMotionBlur>(entity).is_some(),
             smaa: world.get::<Smaa>(entity).is_some(),
             pack: world.get::<ShaderPackRendering>(entity).is_some(),
-            mods: mod_consumers(world),
+            // A prepared depth resolve can still run before the enabled-pass check.
+            mods: world.get_resource::<ModRenderScene>().is_some_and(|mods| {
+                !mods.passes.is_empty() || !mods.masks.is_empty() || !mods.retained.is_empty()
+            }),
             viewmodel: world
                 .get_resource::<render_scene::ViewmodelScene>()
                 .is_some_and(|scene| scene.frame.is_some()),

@@ -36,6 +36,12 @@ fn surface_requires_both_views_and_only_render_attachment_usage() {
     let srgb = Some(SCENE_COLOR_FORMAT);
     let render = TextureUsages::RENDER_ATTACHMENT;
     assert!(output_pair(SCENE_COLOR_FORMAT, raw, srgb, render));
+    assert!(!output_pair(
+        SCENE_COLOR_FORMAT,
+        raw,
+        srgb,
+        render | TextureUsages::COPY_SRC
+    ));
     assert!(!output_pair(SCENE_COLOR_FORMAT, raw, None, render));
     assert!(!output_pair(SCENE_COLOR_FORMAT, raw, Some(raw), render));
     assert!(!output_pair(
@@ -383,6 +389,73 @@ fn overlays_and_scene_reading_passes_keep_the_offscreen_scene() {
     .into();
     world.insert_resource(mods);
     assert!(!direct_view(&world, view, 1, SCENE_COLOR_FORMAT));
+    let mut mods = world.resource_mut::<ModRenderScene>();
+    std::sync::Arc::make_mut(&mut mods.passes)[0].enabled = false;
+    assert!(direct_view(&world, view, 1, SCENE_COLOR_FORMAT));
+}
+
+/// With the acquired sRGB/raw pair both world paths target one image and need no end blit.
+#[test]
+fn direct_single_sample_skips_finish_until_the_output_is_released() {
+    use crate::ui_render::{
+        UiRenderPlugin,
+        composite::{UiLayerStore, prepare_ui_layers},
+    };
+    use bevy::{
+        ecs::system::RunSystemOnce,
+        render::renderer::{CurrentView, RenderQueue},
+    };
+    let (mut world, entity, mut schedule, _) = super::super::tests::view_fixture();
+    world.entity_mut(entity).insert(Msaa::Off);
+    schedule.run(&mut world);
+    let device = world.resource::<RenderDevice>().clone();
+    let queue = world.resource::<RenderQueue>().clone().into_inner();
+    let app = crate::render_test_support::owner_app(device.clone(), queue, UiRenderPlugin);
+    let ui = BatchUse::current(app.sub_app(RenderApp).world());
+    world.init_resource::<UiLayerStore>();
+    world.run_system_once(prepare_ui_layers).unwrap();
+    world.insert_resource(CurrentView(entity));
+    world.insert_resource(UiPresentInstalled);
+    let scene = world.get::<SceneTarget>(entity).unwrap();
+    let format = scene.format();
+    let texture = device.create_texture(&TextureDescriptor {
+        label: None,
+        size: scene.texture.size(),
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: TextureDimension::D2,
+        format: format.remove_srgb_suffix(),
+        usage: TextureUsages::RENDER_ATTACHMENT,
+        texture_binding_view_dimension: None,
+        view_formats: &[format],
+    });
+    let view = texture.create_view(&TextureViewDescriptor {
+        format: Some(format),
+        ..default()
+    });
+    let route = |world: &World| route_output(world, entity, world.get(entity).unwrap(), ui, &view);
+    let output = route(&world);
+    world.get_mut::<SceneTarget>(entity).unwrap().frame.output = output;
+    let scene = world.get::<SceneTarget>(entity).unwrap();
+    assert!(scene.direct_output().is_some());
+    assert_eq!(scene.color_view(false).id(), view.id());
+    assert_eq!(scene.color_view(true).texture(), view.texture());
+    assert!(!world.run_system_once(nodes::needs_finish).unwrap());
+    world.run_system_once(release).unwrap();
+    assert!(world.run_system_once(nodes::needs_finish).unwrap());
+    world.entity_mut(entity).insert(ShaderPackRendering);
+    assert!(route(&world).is_none());
+    world
+        .entity_mut(entity)
+        .remove::<ShaderPackRendering>()
+        .insert(RenderScaleOutput(UVec2::splat(4)));
+    assert!(route(&world).is_none());
+    world
+        .entity_mut(entity)
+        .remove::<RenderScaleOutput>()
+        .insert(Msaa::Sample4);
+    schedule.run(&mut world);
+    assert!(route(&world).is_none());
 }
 
 #[test]
