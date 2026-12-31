@@ -206,17 +206,20 @@ pub struct SlowFrameRecorder {
     violations: AtomicU8,
     frame: Mutex<FrameWindow>,
     history: Mutex<FrameHistory>,
+    pub(crate) replay: std::sync::Arc<crate::runtime_profile::replay::Counters>,
 }
 
 impl Default for SlowFrameRecorder {
     /// Allocates only fixed-size timing state when the client starts.
     fn default() -> Self {
+        let history = FrameHistory::default();
         Self {
+            replay: std::sync::Arc::clone(&history.replay),
             totals: std::array::from_fn(|_| AtomicU64::new(0)),
             interval_nanos: AtomicU64::new(0),
             violations: AtomicU8::new(0),
             frame: crate::runtime_profile::initialized_mutex(FrameWindow::default()),
-            history: crate::runtime_profile::initialized_mutex(FrameHistory::default()),
+            history: crate::runtime_profile::initialized_mutex(history),
         }
     }
 }
@@ -264,7 +267,10 @@ impl SlowFrameRecorder {
         self.totals[stage as usize].fetch_add(nanos, Ordering::Relaxed);
         if matches!(
             stage,
-            RuntimeStage::MainFrame | RuntimeStage::RenderFrame | RuntimeStage::GpuFrame
+            RuntimeStage::MainFrame
+                | RuntimeStage::RenderFrame
+                | RuntimeStage::RenderTail
+                | RuntimeStage::GpuFrame
         ) {
             self.history().record(stage, elapsed);
         }

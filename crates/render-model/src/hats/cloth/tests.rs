@@ -3,6 +3,44 @@ use super::*;
 use crate::{ActorRigSurface, ActorRigVertex, EntityRigId};
 
 #[test]
+fn unchanged_substeps_share_output_and_keep_elapsed_time() {
+    let item = crate::hats::fixture::cloth();
+    let base = rig(item).pose(
+        RenderBoneTransform {
+            rotation: Quat::IDENTITY.to_array(),
+            translation_scale: [0.0, 1.5, 0.0, 1.0],
+            axis_scale: UNIT_AXIS_SCALE,
+        },
+        super::super::Motion::default(),
+    );
+    let mut state = ClothState::default();
+    let mut sample = |delta, contacts: &[Collider]| {
+        state
+            .pose(
+                item,
+                [base.clone(), base.clone()],
+                [
+                    [1.0, 0.0, 0.0, 0.0],
+                    [0.0, 1.0, 0.0, 0.0],
+                    [0.0, 0.0, 1.0, 0.0],
+                ],
+                (delta, 0.5),
+                contacts,
+            )
+            .unwrap()
+    };
+    let first = sample(0.0, &[]);
+    let (held, allocations) = test_alloc::count(|| sample(STEP * 0.5, &[]));
+    assert_eq!(allocations, 0);
+    assert!(Arc::ptr_eq(&first.0, &held.0) && Arc::ptr_eq(&first.1, &held.1));
+    let stepped = sample(STEP * 0.5, &[]);
+    assert!(!Arc::ptr_eq(&held.1, &stepped.1));
+    let contacts = [Collider::biped("body", base[0], Mat4::IDENTITY).unwrap()];
+    let changed = sample(0.0, &contacts);
+    assert!(!Arc::ptr_eq(&stepped.1, &changed.1));
+}
+
+#[test]
 fn admitted_cloth_expands_all_pose_channels_and_runs_through_the_native_rig() {
     let item = crate::hats::fixture::cloth();
     let model = rig(item);
@@ -537,4 +575,41 @@ fn extra_solver_steps_use_no_extra_allocations_and_keep_the_same_drape() {
     assert_eq!(reference, actual);
     assert_eq!(separate.points, together.points);
     assert_eq!(separate.old, together.old);
+}
+
+/// The renderer can hold the prior frame while the solver reuses an older released pair.
+#[test]
+fn moving_cloth_recycles_released_endpoints_without_mutating_live_frames() {
+    let item = crate::hats::fixture::cloth();
+    let root = RenderBoneTransform {
+        rotation: Quat::IDENTITY.to_array(),
+        translation_scale: [0.0, 1.5, 0.0, 1.0],
+        axis_scale: UNIT_AXIS_SCALE,
+    };
+    let base = rig(item).pose(root, Default::default());
+    let mut state = ClothState::default();
+    let mut advance = |x| {
+        state
+            .pose(
+                item,
+                [base.clone(), base.clone()],
+                [
+                    [1.0, 0.0, 0.0, x],
+                    [0.0, 1.0, 0.0, 0.0],
+                    [0.0, 0.0, 1.0, 0.0],
+                ],
+                (STEP, 0.5),
+                &[],
+            )
+            .unwrap()
+    };
+    advance(0.0);
+    let live = advance(0.1);
+    let snapshot = live.0.to_vec();
+    let (next, allocations) = test_alloc::count(|| advance(0.2));
+    assert_eq!(allocations, 0);
+    assert!(Arc::ptr_eq(&next.0, &next.1));
+    assert!(!Arc::ptr_eq(&next.0, &live.0));
+    advance(0.3);
+    assert_eq!(&*live.0, snapshot.as_slice());
 }

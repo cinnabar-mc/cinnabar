@@ -83,6 +83,8 @@ pub struct NametagRecord {
     pub anchor_remainder: [f32; 3],
     /// Packed billboard angles for multiline text, or zero for camera-aligned labels.
     pub facing: u32,
+    /// World displacement per tick and the partial tick sampled by `anchor`.
+    pub anchor_motion: [f32; 4],
 }
 
 /// Bedrock's cubic angle approximation, shared with primitive text.
