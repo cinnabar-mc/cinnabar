@@ -93,11 +93,8 @@ pub(super) struct TouchViewport<'a> {
 
 impl TouchViewport<'_> {
     /// Restrict motion to the captured press, even if another control reuses its id.
-    fn positions(&self, id: u64, lifted: bool) -> impl Iterator<Item = [f32; 2]> {
-        let mut events = self.events;
-        if lifted && let Some(&end) = self.world_lifts.iter().rfind(|&&i| events[i].id == id) {
-            events = &events[..=end];
-        }
+    fn positions(&self, id: u64, end: Option<usize>) -> impl Iterator<Item = [f32; 2]> {
+        let events = end.map_or(self.events, |end| &self.events[..=end]);
         let start = events
             .iter()
             .rposition(|e| e.id == id && e.phase == TouchPhase::Started)
@@ -119,6 +116,26 @@ impl TouchViewport<'_> {
                 })
             })
     }
+}
+
+/// The router accepts one sample per id. Combine the motion of separately classified
+/// world swipes and keep the last sample for controls that share an id.
+pub(super) fn coalesce_lifts(lifted: &mut Vec<TouchContact>, mode: TouchControlMode) {
+    lifted.sort_by_key(|sample| sample.contact_id);
+    lifted.dedup_by(|later, earlier| {
+        if earlier.contact_id != later.contact_id {
+            return false;
+        }
+        if mode.interacts_by_touch()
+            && earlier.hit_id == Some(touch::LOOK_SURFACE)
+            && later.hit_id == earlier.hit_id
+        {
+            later.delta[0] += earlier.delta[0];
+            later.delta[1] += earlier.delta[1];
+        }
+        std::mem::swap(earlier, later);
+        true
+    });
 }
 
 /// Gesture state of the fingers on the world, kept between frames.
@@ -157,6 +174,7 @@ impl WorldTouches {
         food: Option<TouchFood>,
     ) -> WorldFrame {
         let mut frame = WorldFrame::default();
+        let mut ends = view.world_lifts.iter().copied();
         lifted.retain_mut(|sample| {
             if sample.hit_id != Some(touch::LOOK_SURFACE) {
                 return true;
@@ -165,7 +183,7 @@ impl WorldTouches {
                 sample,
                 view.mode,
                 view.size,
-                view.positions(sample.contact_id, true),
+                view.positions(sample.contact_id, ends.next()),
                 now,
             );
             let gesture = self.gestures.end(sample.contact_id, now);
@@ -206,7 +224,7 @@ impl WorldTouches {
                 sample,
                 view.mode,
                 view.size,
-                view.positions(sample.contact_id, false),
+                view.positions(sample.contact_id, None),
                 now,
             ) == Some(TouchGesture::HoldStarted)
             {

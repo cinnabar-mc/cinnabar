@@ -69,6 +69,16 @@ struct Gesture {
     holding: bool,
 }
 
+/// Test the minimum displacement after allowing for rounding each endpoint to logical
+/// pixels and back. Only the comparison needs this allowance, not the routed delta.
+fn past_touch_threshold(from: [f32; 2], to: [f32; 2]) -> bool {
+    let distance = |a: f32, b: f32| {
+        let rounding = (a.abs() + b.abs()) * f32::EPSILON;
+        ((a - b).abs() - rounding).max(0.0)
+    };
+    distance(from[0], to[0]).hypot(distance(from[1], to[1])) > TOUCH_DRAG_PIXELS
+}
+
 impl Gesture {
     /// A drag prevents a new tap or hold, but does not interrupt a hold in progress.
     fn dragging(&self) -> bool {
@@ -95,10 +105,10 @@ impl Gesture {
             Motion::Touch { previous, turning } => {
                 // A finger can cross the threshold and return inside it in a single frame.
                 let from = *previous;
-                for [x, y] in positions {
-                    if *turning || (x - from[0]).hypot(y - from[1]) > TOUCH_DRAG_PIXELS {
+                for position in positions {
+                    if *turning || past_touch_threshold(from, position) {
                         *turning = true;
-                        *previous = [x, y];
+                        *previous = position;
                     }
                 }
                 sample.delta = std::array::from_fn(|i| (previous[i] - from[i]) / size[i]);
@@ -241,6 +251,20 @@ mod tests {
             ([-0.001, 0.], None)
         );
         assert_eq!(gestures.end(1, ms(64)), None);
+    }
+
+    #[test]
+    fn scaled_diagonal_at_ten_pixels_waits_and_keeps_the_first_subpixel_turn() {
+        let mut gestures = TouchGestures::default();
+        let physical = |x: f32| x / 3.5 * 3.5;
+        let start = [physical(220.875), 100.];
+        let edge = [physical(228.875), 106.];
+        let turn = [physical(228.875), 106.01];
+        assert_eq!(drag(&mut gestures, Touch, start, edge, 0).0, [0.; 2]);
+        assert_eq!(
+            drag(&mut gestures, Touch, edge, turn, 16).0,
+            std::array::from_fn(|i| (turn[i] - start[i]) / SIZE[i])
+        );
     }
 
     #[test]

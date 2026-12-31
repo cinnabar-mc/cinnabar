@@ -32,7 +32,7 @@ const LOOK_GAIN: [f32; 2] = [4.0, 2.0];
 /// One frame of touch events applied to the captured fingers.
 #[derive(Debug, Default, PartialEq)]
 struct TouchFrame {
-    /// Lifted contacts' last samples, one per id.
+    /// Final samples in lift order, including separate presses that reused an id.
     lifted: Vec<TouchContact>,
     /// Event indices of world lifts, before the platform can reuse their ids.
     world_lifts: Vec<usize>,
@@ -133,10 +133,6 @@ fn apply_touch_events(
                     if sample.hit_id == Some(touch::LOOK_SURFACE) {
                         frame.world_lifts.push(index);
                     }
-                    // A reused id may lift twice in one frame; a frame carries each id once.
-                    frame
-                        .lifted
-                        .retain(|earlier: &TouchContact| earlier.contact_id != id);
                     frame.lifted.push(sample);
                 }
             }
@@ -442,6 +438,7 @@ pub(crate) fn drive_gameplay_touch_targets(
     {
         targets.set_sample(&sample);
     }
+    world_gestures::coalesce_lifts(&mut lifted, mode);
     // A lifted contact whose id already carries a new press routes as that press instead.
     for sample in lifted.into_iter().map(routed) {
         if !held
@@ -585,7 +582,7 @@ mod tests {
             controls,
         )
         .unwrap();
-        let lifted = apply_touch_events(
+        let mut lifted = apply_touch_events(
             &mut state,
             [
                 (3, TouchPhase::Ended, jump),
@@ -597,6 +594,7 @@ mod tests {
         )
         .unwrap()
         .lifted;
+        world_gestures::coalesce_lifts(&mut lifted, semantic_input::TouchControlMode::Touch);
         assert_eq!(lifted.len(), 1);
         let mut touches = state.sample();
         touches.extend(lifted);

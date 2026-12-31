@@ -1,7 +1,10 @@
 //! Gameplay input from touches on the world and on-screen buttons.
 
 use super::*;
-use crate::{camera::freeform_pick::FreeformPickPoint, melee::MeleeTarget};
+use crate::{
+    camera::freeform_pick::FreeformPickPoint, melee::MeleeTarget,
+    ui_runtime::gameplay_touch::world_gestures::RAY_SETTLE_FRAMES,
+};
 use bevy::{
     input::touch::{TouchInput, TouchPhase, touch_screen_input_system},
     prelude::{Entity, PreUpdate, Vec2, With, World},
@@ -163,6 +166,55 @@ fn a_reused_hud_contact_does_not_redirect_the_world_swipe_on_lift() {
 }
 
 #[test]
+fn a_world_tap_reusing_the_swipe_id_keeps_its_own_aim_and_action() {
+    let (mut app, window) = touch_app(client_ui::test_support::mini_hud_presentation());
+    let tap = Vec2::new(600., 360.);
+    touch(&mut app, window, TouchPhase::Started, Vec2::new(800., 360.));
+    touch(&mut app, window, TouchPhase::Moved, Vec2::new(840., 360.));
+    assert_swipe(&app, 40.);
+    touch_frame(
+        &mut app,
+        window,
+        &[
+            (TouchPhase::Ended, Vec2::new(844., 360.)),
+            (TouchPhase::Started, tap),
+            (TouchPhase::Ended, tap),
+        ],
+    );
+    assert_swipe(&app, 4.);
+    assert_eq!(
+        app.world().resource::<FreeformPickPoint>().0,
+        Some((tap / Vec2::new(1280., 720.)).to_array())
+    );
+    for _ in 0..RAY_SETTLE_FRAMES {
+        app.update();
+    }
+    assert!(
+        app.world()
+            .resource::<SemanticInputSnapshot>()
+            .phase(Action::Use)
+            .pressed
+    );
+}
+
+#[test]
+fn two_swipes_reusing_one_id_in_a_frame_turn_by_their_combined_motion() {
+    let (mut app, window) = touch_app(client_ui::test_support::mini_hud_presentation());
+    touch_frame(
+        &mut app,
+        window,
+        &[
+            (TouchPhase::Started, Vec2::new(800., 360.)),
+            (TouchPhase::Ended, Vec2::new(820., 360.)),
+            (TouchPhase::Started, Vec2::new(600., 360.)),
+            (TouchPhase::Ended, Vec2::new(588., 360.)),
+        ],
+    );
+    assert_swipe(&app, 8.);
+    assert_eq!(app.world().resource::<FreeformPickPoint>().0, None);
+}
+
+#[test]
 fn joystick_swipe_keeps_a_reversal_within_one_frame() {
     for phase in [TouchPhase::Moved, TouchPhase::Ended] {
         let (mut app, window) = touch_app(client_ui::test_support::mini_hud_presentation());
@@ -195,6 +247,38 @@ fn scaled_joystick_swipe_waits_through_ten_physical_pixels() {
         assert_swipe(&app, 0.);
         touch(&mut app, window, TouchPhase::Ended, at(10.25));
         assert_swipe(&app, 10.25 / scale);
+    }
+}
+
+#[test]
+fn fractional_joystick_touch_at_ten_pixels_can_still_tap_or_mine() {
+    for hold in [false, true] {
+        let (mut app, window) = touch_app(client_ui::test_support::mini_hud_presentation());
+        let scale = 3.5;
+        let mut win = app.world_mut().get_mut::<Window>(window).unwrap();
+        win.resolution.set_scale_factor(scale);
+        win.resolution.set(1280., 720.);
+        let at = |dx: f32| Vec2::new((1856.25 + dx) / scale, 360.);
+        app.world_mut().resource_mut::<MeleeTarget>().crosshair = Some(Crosshair::Block);
+        touch(&mut app, window, TouchPhase::Started, at(0.));
+        touch(&mut app, window, TouchPhase::Moved, at(10.));
+        assert_swipe(&app, 0.);
+        app.update();
+        if hold {
+            app.world_mut()
+                .resource_mut::<Time<Real>>()
+                .advance_by(Duration::from_millis(400));
+            app.update();
+        } else {
+            touch(&mut app, window, TouchPhase::Ended, at(10.));
+        }
+        let action = if hold { Action::Attack } else { Action::Use };
+        assert!(
+            app.world()
+                .resource::<SemanticInputSnapshot>()
+                .phase(action)
+                .pressed
+        );
     }
 }
 
