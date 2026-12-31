@@ -415,7 +415,7 @@ query_manifest! {
     UnhappyCounter => ("query.unhappy_counter", MolangQueryHandler::Unimplemented, 0, 0, Number, Unimplemented, Tick),
     Variant => ("query.variant", MolangQueryHandler::IntegerMetadata(ActorDataKey::Variant.wire_value()), 0, 0, Number, Implemented, Tick),
     VerticalSpeed => ("query.vertical_speed", MolangQueryHandler::Evaluator, 0, 0, Number, Implemented, Tick),
-    WalkDistance => ("query.walk_distance", MolangQueryHandler::Evaluator, 0, 0, Number, Implemented, Tick),
+    WalkDistance => ("query.walk_distance", MolangQueryHandler::Evaluator, 0, 0, Number, Implemented, Walk),
     WingFlapPosition => ("query.wing_flap_position", MolangQueryHandler::Evaluator, 0, 0, Number, Implemented, Tick),
     WingFlapSpeed => ("query.wing_flap_speed", MolangQueryHandler::Unimplemented, 0, 0, Number, Unimplemented, Tick),
     YawSpeed => ("query.yaw_speed", MolangQueryHandler::Unimplemented, 0, 0, Number, Unimplemented, Tick),
