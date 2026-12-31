@@ -225,9 +225,11 @@ pub(crate) fn arbitrate_gameplay_input_mode(
     let screen_open = !gameplay_active || menu.as_deref().is_some_and(MenuRuntime::is_visible);
     let gameplay_active = !screen_open && window.is_none_or(|window| window.focused);
 
-    // Vanilla sends a held stick again when a screen closes, so it needs no new axis event.
+    // Vanilla sends a held stick again when a screen closes, so it needs no new axis event. A
+    // player on touch controls keeps them: their controller may just be lying there, drifting.
     let stick_resumed = gameplay_active
         && previous.screen_open
+        && effective.0 != InputMode::Touch
         && pads.iter().any(|pad| {
             [pad.left_stick(), pad.right_stick()]
                 .iter()

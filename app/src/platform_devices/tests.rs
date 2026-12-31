@@ -827,9 +827,9 @@ fn a_key_pressed_as_a_menu_closes_wins_over_the_held_stick_on_mobile() {
     }
 }
 
-/// Coming back to the window closes no screen, so the touch controls stay.
+/// A drifting or resting controller does not take over from touch without new input.
 #[test]
-fn refocusing_keeps_touch_controls_beside_a_held_stick_on_mobile() {
+fn touch_controls_stay_beside_a_held_stick_after_a_refocus_or_a_menu_on_mobile() {
     let _globals = ingress::lock_test_globals();
     reset_platform_globals();
     let (mut app, window) = mobile_app(false);
@@ -846,6 +846,12 @@ fn refocusing_keeps_touch_controls_beside_a_held_stick_on_mobile() {
     lift_gameplay_finger(&mut app, 41);
     for focused in [false, true] {
         app.world_mut().get_mut::<Window>(window).unwrap().focused = focused;
+        expect_mode(&mut app, InputMode::Touch);
+    }
+    for visible in [true, false] {
+        app.world_mut()
+            .resource_mut::<MenuRuntime>()
+            .set_visible(visible);
         expect_mode(&mut app, InputMode::Touch);
     }
 }
