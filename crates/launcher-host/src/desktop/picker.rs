@@ -198,11 +198,6 @@ fn selected<T: AsRef<Path>>(
     group_limit: Option<usize>,
 ) -> Result<Vec<T>, String> {
     let picked = paths.len();
-    if let Some(limit) = group_limit
-        && picked > limit
-    {
-        return Err(format!("Choose at most {limit} files."));
-    }
     paths.retain(|path| accepts(filter, path.as_ref()));
     if paths.len() != picked && (paths.is_empty() || group_limit.is_some()) {
         let kinds = filter
@@ -212,6 +207,11 @@ fn selected<T: AsRef<Path>>(
             .collect::<Vec<_>>()
             .join(", ");
         return Err(format!("Choose a {kinds} file."));
+    }
+    if let Some(limit) = group_limit
+        && picked > limit
+    {
+        return Err(format!("Choose at most {limit} files."));
     }
     Ok(paths)
 }
