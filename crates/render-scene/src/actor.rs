@@ -14,11 +14,21 @@ pub mod pipeline_readiness;
 pub use draw_outcome::ActorDrawOutcome;
 pub use pipeline_readiness::ActorPipelineReadiness;
 
+/// Native upload basis for a moving player whose pose is shared across display frames.
+#[derive(Clone, Copy, Debug)]
+pub struct PlacementBasis {
+    pub rows: [[f32; 4]; 3],
+    pub remainder: [f32; 3],
+    pub motion: [f32; 5],
+}
+
 #[derive(Debug, Clone, Resource, ExtractResource)]
 #[extract_app(bevy::render::RenderApp)]
 pub struct ActorRenderFrame {
     /// A retained publication advances the native shared clock without changing rig generation.
     pub retained_clock: Option<f32>,
+    pub placement_bases:
+        Option<Arc<std::collections::HashMap<ActorRenderIdentity, PlacementBasis>>>,
     /// Actors prepared for mask coverage without appearing in the scene's main passes.
     pub mask_only_runtime_ids: Arc<[u64]>,
     /// Actors riding an actor with a closing depth-only layer, such as a boat's passengers.
@@ -65,6 +75,7 @@ impl ActorRenderFrame {
     pub fn same_empty_frame(&self, other: &Self) -> bool {
         let Self {
             retained_clock: _,
+            placement_bases: _,
             mask_only_runtime_ids,
             closing_mask_riders,
             main_pass_instance_count,
@@ -129,6 +140,7 @@ impl Default for ActorRenderFrame {
     fn default() -> Self {
         Self {
             retained_clock: None,
+            placement_bases: None,
             mask_only_runtime_ids: Arc::from([]),
             closing_mask_riders: Arc::from([]),
             main_pass_instance_count: None,

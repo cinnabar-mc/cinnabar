@@ -93,11 +93,22 @@ impl NativePoseCache {
         inputs: &HandInputs<'_>,
         unposed: bool,
     ) -> Option<actor_animation::RenderVisibility> {
+        self.visibility_for_reuse(inputs, unposed, false)
+    }
+
+    /// A previously hidden pack body needs only its gates until it becomes visible again.
+    pub(in super::super) fn visibility_for_reuse(
+        &mut self,
+        inputs: &HandInputs<'_>,
+        unposed: bool,
+        hidden_sprite: bool,
+    ) -> Option<actor_animation::RenderVisibility> {
         let runtime_id = inputs.presentation.submission.input.identity.runtime_id;
         let rig = inputs.stream.authority().actor_rig(runtime_id)?;
         // A pack still draws its player layers over a camera-space item. One full
         // sample supplies both its visibility gates and the subsequent pack draw.
-        let visibility_only = (unposed && !rig.render.iter().any(|layer| layer.pack))
+        let visibility_only = hidden_sprite
+            || (unposed && !rig.render.iter().any(|layer| layer.pack))
             || (inputs.equipment_input.main.is_none()
                 && inputs.equipment_input.off.is_none()
                 && inputs

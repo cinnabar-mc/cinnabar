@@ -23,7 +23,9 @@ thread_local! {
 /// the bodies still awaiting theirs.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn publish(
+    (stream, stacks, paced, artwork): (&WorldStream, &mut RemoteEquipment, bool, [u8; 32]),
     pending: &mut Vec<RemoteBody<'_>>,
+    alpha: f32,
     samples: &[actor_animation::PacedSample],
     frame: Option<&mut actor_animation::ActorRenderFrame<'_>>,
     cull_view: Option<ActorCullView>,
@@ -91,6 +93,24 @@ pub(super) fn publish(
         );
         presentation.submission.overlay_rgba8 =
             crate::presentation::combat::overlay(actor, combat_visuals);
+        if paced
+            && unsampled.is_some()
+            && matches!(actor.kind, protocol::ActorKind::Player { .. })
+            && let Some(layers) = frame.sampled_layers(id)
+            && layers.skin.is_empty()
+            && layers.render.len() <= 1
+            && !layers.render.iter().any(|layer| {
+                layer.geometry.is_some() || layer.material_state.is_some_and(|state| state.glint)
+            })
+            && rig.skin_layers.is_empty()
+            && rig.skin_geometry.is_none()
+            && !actor.is_gliding()
+            && !actor.is_spinning()
+            && !actor.is_on_fire()
+            && actor.status.death_time == 0
+        {
+            stacks.stage_player(stream, &presentation, combat_visuals, artwork, alpha);
+        }
         remotes.push(presentation);
     }
 }

@@ -116,6 +116,28 @@ pub(crate) fn sampled_yaw(rig: &ActorRigSnapshot<'_>, actor: &ActorSnapshot, alp
     }
 }
 
+/// Per-fraction translation and signed rotation of an upright rig.
+pub(crate) fn placement_rate(
+    rig: &ActorRigSnapshot<'_>,
+    actor: &ActorSnapshot,
+) -> Option<[f32; 4]> {
+    let from = actor.interpolated_position(0.0)?.into_inner();
+    let to = actor.interpolated_position(1.0)?.into_inner();
+    let [x, y, z] = std::array::from_fn(|i| to[i] - from[i]);
+    let yaw = |alpha| sampled_yaw(rig, actor, alpha);
+    let rate = [
+        x,
+        y,
+        z,
+        (2.0 * super::wrap_degrees(yaw(0.5) - yaw(0.0))).to_radians(),
+    ];
+    if !rate.iter().all(|v| v.is_finite()) {
+        return None;
+    }
+
+    Some(rate)
+}
+
 /// Bit identities preserve signed zero on mirrored axes.
 pub(super) fn basis_key(yaw: f32, scale: f32, [x, y, z]: [f32; 3]) -> [u32; 5] {
     [yaw, scale, x, y, z].map(f32::to_bits)

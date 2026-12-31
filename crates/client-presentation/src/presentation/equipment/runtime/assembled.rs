@@ -43,6 +43,38 @@ pub(crate) struct Assembly {
 }
 
 impl Assembly {
+    /// A paced player keeps its styled layers until a new owner sample is due.
+    pub(crate) fn held_layers(
+        &mut self,
+        body: &ActorRigSubmission,
+        alpha: f32,
+    ) -> &mut [EquipmentPresentation] {
+        for (layer, original) in self.layers.iter_mut().zip(&self.original) {
+            let draw = &mut layer.submission;
+            draw.material.glint.strength = original.glint.strength;
+            draw.material.glint.speed = original.glint.speed;
+            if draw.input.identity.layer >= LAYER_HELMET {
+                draw.material.glint.time_seconds = (body.input.completed_tick as f32 + alpha)
+                    * simulation_clock::TICK_DURATION.as_secs_f32();
+            }
+            layer.submission.world_from_actor = body.world_from_actor;
+            layer.submission.position_remainder = body.position_remainder;
+        }
+        &mut self.layers
+    }
+
+    /// Dynamic glint and trim registrations still visit their normal animation pass.
+    pub(crate) fn can_replay(&self, runtime: &EquipmentRuntime) -> bool {
+        self.can_hold(runtime)
+            && self.original.iter().all(|original| original.trim.is_none())
+            && self.layers.iter().all(|layer| {
+                let material = &layer.submission.material;
+                material.glint.texture != render_model::GlintTexture::Item
+                    && material.kind != assets::EntityRenderMaterial::Glint
+                    && !material.state.is_some_and(|state| state.glint)
+            })
+    }
+
     /// A stable assembly with no independently advancing dial or texture selection.
     pub(crate) fn can_hold(&self, runtime: &EquipmentRuntime) -> bool {
         self.retained.as_ref().is_some_and(|old| {

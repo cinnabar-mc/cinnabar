@@ -688,6 +688,13 @@ pub fn prepare_actor_render_frame(
             params.equipment.as_deref(),
             step.partial_tick,
         );
+        if pending.retention.is_none() {
+            for draw in &pending.batch.submissions {
+                if let Some(base) = state.body_scratch.remote_equipment.basis(draw, stream) {
+                    pending.bases.insert(draw.input.identity, base);
+                }
+            }
+        }
     }
     finish(
         params,

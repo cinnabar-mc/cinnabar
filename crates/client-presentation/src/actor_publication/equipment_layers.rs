@@ -27,6 +27,7 @@ pub(super) fn attach(
         &mut (equipment, remote_equipment),
         |(equipment, remote_equipment), body, runtime_skin| {
             let runtime_id = body.input.identity.runtime_id;
+            let held = remote_equipment.check_admission(body);
             let mut local;
             let (input, assembly) = if runtime_id == poses.local_runtime_id {
                 local = local_equipment(stream, runtime_id, poses.local_equipment);
@@ -37,6 +38,15 @@ pub(super) fn attach(
             };
             if input.is_empty() {
                 return &mut [];
+            }
+            if held {
+                let layers = assembly
+                    .expect("only remote players replay")
+                    .held_layers(body, partial_tick);
+                for layer in layers.iter_mut() {
+                    animate_glint(&mut layer.submission, partial_tick, glint_settings);
+                }
+                return layers;
             }
             let owner = stream.authority().actor(runtime_id);
             // Occlusion may have measured this actor in a grip its pose did not take.

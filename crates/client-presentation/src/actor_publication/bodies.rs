@@ -381,6 +381,30 @@ pub(super) fn sample<'a>(
                         occlusion_work.hidden_by_occlusion += u32::from(occluded.get());
                         continue;
                     }
+                    let paced = batch_body
+                        .then(|| render_frame.as_mut().unwrap().pace_remote(actor.runtime_id));
+                    if let Some(sample) = paced.filter(|sample| sample.held())
+                        && let Some(presentation) = remote_equipment.held_player(
+                            stream,
+                            &rig,
+                            actor,
+                            partial_tick,
+                            combat_visuals,
+                            equipment.as_deref(),
+                            cull_view,
+                            equipment_in_view,
+                            artwork.identity,
+                        )
+                    {
+                        samples.push(sample);
+                        pending.push(parallel::RemoteBody {
+                            presentation,
+                            rig,
+                            actor,
+                            unsampled: None,
+                        });
+                        continue;
+                    }
                     let remote_emote_pose = (rig.actor.runtime_id != local_runtime_id)
                         .then(|| {
                             let emote = remote_emote?;
@@ -503,7 +527,9 @@ pub(super) fn sample<'a>(
                             && (static_admission
                                 || frame.sampled_layers(rig.actor.runtime_id).is_none())
                         {
-                            samples.push(frame.pace_remote(rig.actor.runtime_id));
+                            samples.push(
+                                paced.unwrap_or_else(|| frame.pace_remote(rig.actor.runtime_id)),
+                            );
                         }
                         pending.push(parallel::RemoteBody {
                             presentation,
@@ -570,7 +596,14 @@ pub(super) fn sample<'a>(
                     }
                 }
                 parallel::publish(
+                    (
+                        stream,
+                        &mut remote_equipment,
+                        animation_lod.is_some(),
+                        artwork.identity,
+                    ),
                     &mut pending,
+                    partial_tick,
                     samples,
                     render_frame.as_mut(),
                     cull_view,

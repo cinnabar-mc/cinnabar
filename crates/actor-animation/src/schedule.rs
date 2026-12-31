@@ -11,6 +11,11 @@ use std::sync::{
 use super::store::recycle;
 use super::*;
 
+mod deferred;
+pub(super) use deferred::Pending;
+mod limits;
+#[cfg(any(test, feature = "test-support"))]
+pub(super) use limits::TestSchedule;
 mod offscreen;
 use offscreen::{hold_culled, hold_pose_history, initially_admitted, out_of_view};
 mod fanout;
@@ -69,19 +74,20 @@ impl ActorAnimationStore {
         exempt: Option<u64>,
         admit: impl Fn(&A) -> bool,
     ) -> bool {
-        self.rigs.pending().any(|(lifetime, state)| {
-            actors.get(&lifetime.runtime_id).is_some_and(|actor| {
-                admit(actor)
-                    && initially_admitted(
-                        state,
-                        actor,
-                        view,
-                        exempt,
-                        self.assets.as_deref(),
-                        self.pack.as_ref(),
-                    )
+        self.pending_visuals.ready()
+            || self.rigs.pending().any(|(lifetime, state)| {
+                actors.get(&lifetime.runtime_id).is_some_and(|actor| {
+                    admit(actor)
+                        && initially_admitted(
+                            state,
+                            actor,
+                            view,
+                            exempt,
+                            self.assets.as_deref(),
+                            self.pack.as_ref(),
+                        )
+                })
             })
-        })
     }
 
     /// [`Self::advance_tick`] with each context built in two parts, so a rig outside the view
@@ -166,6 +172,7 @@ impl ActorAnimationStore {
                     refresh_local,
                 } => (true, false, true, initialize_new, refresh_local),
             };
+        self.publish_visuals(!refresh_view);
         if !refresh_view {
             self.completed_tick = self.completed_tick.saturating_add(1);
         }
@@ -173,12 +180,14 @@ impl ActorAnimationStore {
             return;
         };
         let parallel = self.parallel();
+        let allow_background = self.background_enabled();
         let mut world_left = self.world_budget();
         let Self {
             layout,
             pack,
             rigs,
             tick_scratch,
+            pending_visuals,
             skin_preparation,
             runtime_to_lifetime,
             first_starved,
@@ -385,6 +394,16 @@ impl ActorAnimationStore {
                 parallel,
             )
         };
+        if parallel
+            && !refresh_view
+            && !returning
+            && view.is_some()
+            && motion_revision.is_some()
+            && exempt.is_some()
+            && allow_background
+        {
+            pending_visuals.dispatch(&mut jobs, &catalogs, world_left, self.catalog_revision);
+        }
         let mut next = 0;
         while next < jobs.len() {
             let (mut end, mut evaluating) = (next, 0);
@@ -436,44 +455,6 @@ impl ActorAnimationStore {
         );
         if evaluate && !refresh_view {
             *first_starved = starved;
-        }
-    }
-
-    #[cfg(not(any(test, feature = "test-support")))]
-    const fn parallel(&self) -> bool {
-        true
-    }
-
-    #[cfg(not(any(test, feature = "test-support")))]
-    const fn world_budget(&self) -> usize {
-        MAX_MOLANG_OPS_PER_WORLD_TICK
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    fn parallel(&self) -> bool {
-        !self.schedule.serial
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    fn world_budget(&self) -> usize {
-        self.schedule.world_budget
-    }
-}
-
-/// Test-only overrides proving the parallel schedule matches the serial one.
-#[cfg(any(test, feature = "test-support"))]
-#[derive(Debug)]
-pub(super) struct TestSchedule {
-    pub(super) serial: bool,
-    pub(super) world_budget: usize,
-}
-
-#[cfg(any(test, feature = "test-support"))]
-impl Default for TestSchedule {
-    fn default() -> Self {
-        Self {
-            serial: false,
-            world_budget: MAX_MOLANG_OPS_PER_WORLD_TICK,
         }
     }
 }

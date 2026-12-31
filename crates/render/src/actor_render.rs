@@ -610,7 +610,28 @@ fn prepare_actor_resources(
         let prepared = structurally_valid
             .then(|| gpu.bones.prepare(rig, &frame.closing_mask_riders))
             .flatten();
-        if let Some(prepared) = prepared {
+        if let Some(mut prepared) = prepared {
+            if !raw_views.0
+                && let Some(bases) = &frame.placement_bases
+                && let Some(tick) = prepared.shared_tick
+                && gpu.shared_tick.is_some()
+                && gpu.instance_count != 0
+                && gpu.frame_generation != u64::MAX
+            {
+                for (entry, draw) in prepared
+                    .manifest
+                    .iter()
+                    .zip(std::sync::Arc::make_mut(&mut prepared.instances))
+                {
+                    if draw.partial_tick.to_bits() == tick.to_bits()
+                        && let Some(base) = bases.get(&entry.identity)
+                    {
+                        draw.world_from_actor = base.rows;
+                        draw.position_remainder = base.remainder;
+                        draw.placement_motion = base.motion;
+                    }
+                }
+            }
             if !upload_actor_frame(&mut gpu, &prepared, &uploads, rig, raw_views.0) {
                 gpu.bones.recycle(prepared.previous, prepared.current);
                 gpu.bones.clear();

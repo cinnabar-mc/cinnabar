@@ -49,6 +49,10 @@ impl PreparedActorPublication {
 
 pub(super) struct PendingActorPublication {
     pub(super) retention: Option<retention::Retained>,
+    pub(super) bases: std::collections::HashMap<
+        render_model::ActorRenderIdentity,
+        render_scene::actor::PlacementBasis,
+    >,
     pub(super) batch: ActorPresentationBatch,
     pub(super) mask_only_runtime_ids: Vec<u64>,
     pub(super) closing_mask_riders: Vec<u64>,
@@ -66,6 +70,7 @@ impl PendingActorPublication {
     ) -> Self {
         Self {
             retention: None,
+            bases: Default::default(),
             mask_only_runtime_ids: Vec::new(),
             closing_mask_riders: Vec::new(),
             independent_layers: Vec::new(),
@@ -173,6 +178,9 @@ pub fn publish_actor_render_frame(
     // equal frame that draws nothing stays as it was.
     if !frame.same_empty_frame(published) {
         *frame = published.clone();
+        if !prepared.bases.is_empty() {
+            frame.placement_bases = Some(Arc::new(std::mem::take(&mut prepared.bases)));
+        }
     }
     let rejects = frame.rig.rejects;
     let unrigged = prepared.unrigged_actors;

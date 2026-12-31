@@ -139,10 +139,17 @@ struct Frame {
     work: actor_animation::AnimationWork,
     ops: usize,
     resolutions: u32,
+    reused: Vec<u64>,
+    draws: Vec<render_model::ActorRigSubmission>,
 }
 
 impl Arena {
     fn new() -> Self {
+        Self::with_skins(|id| skin(id, false))
+    }
+
+    /// Allow a cape wearer to share the same movement and equipment fixture.
+    fn with_skins(skins: impl Fn(u64) -> protocol::PlayerSkin) -> Self {
         let pack = pack_entity_compiler::compile_actor_pack(pack_files())
             .unwrap()
             .unwrap();
@@ -169,7 +176,7 @@ impl Arena {
         );
         // A server pack owns the player rig, while equipment stays built in.
         equipment.set_pack_layer(Some((Arc::clone(&entities), None, Vec::new())));
-        let mut stream = crowd_world(&entities, PLAYERS, |id| skin(id, false), |id| feet(id, 0));
+        let mut stream = crowd_world(&entities, PLAYERS, skins, |id| feet(id, 0));
         stream.set_actor_camera_position(Vec3::Y.to_array());
         stream.set_actor_camera_rotation([0.0, 180.0]);
         let entries: Vec<_> = protocol::vanilla_item_registry()
@@ -330,6 +337,9 @@ impl Arena {
         let sampled_at = (1..=PLAYERS)
             .map(|id| render_frame.layers(id).unwrap()[0].overlay[0])
             .collect();
+        let reused = (1..=PLAYERS)
+            .filter(|&id| sampled.remote_equipment.replaying(id))
+            .collect();
         self.caches.scratch.recycle(
             sampled.java_posed,
             sampled.remote_skin_layers,
@@ -337,6 +347,8 @@ impl Arena {
             sampled.remotes,
         );
         Frame {
+            reused,
+            draws: batch.submissions,
             observed,
             sampled_at,
             work,
@@ -546,4 +558,32 @@ fn remote_equipment_is_rebuilt_only_when_something_it_reads_changes() {
         .set_sequential_id_remap(assets::SequentialIdRemap::default());
     assert_eq!(resolve(&arena).0, 1, "a new palette rebuilds the equipment");
     assert_eq!(resolve(&arena).0, 0);
+}
+
+#[test]
+fn equipped_movers_replay_independently_of_a_cape_and_match_fresh_assembly() {
+    let mut arena = Arena::with_skins(|id| {
+        let mut skin = skin(id, false);
+        if id == 1
+            && let protocol::PlayerSkin::Standard(skin) = &mut skin
+        {
+            skin.cape = Some(render_api::CapeImage {
+                width: 64,
+                height: 32,
+                rgba8: [28, 49, 92, 255].repeat(64 * 32).into(),
+            });
+        }
+        skin
+    });
+    arena.frame(0.1, Some(100000));
+    let held = arena.frame(0.25, Some(100000));
+    assert!(!held.reused.contains(&1));
+    assert!(held.reused.len() >= 10, "held players {:?}", held.reused);
+    assert_eq!(held.resolutions, 0);
+    arena.caches.scratch.remote_equipment = Default::default();
+    let rebuilt = arena.frame(0.25, Some(100000));
+    assert!(rebuilt.reused.is_empty());
+    assert_eq!(held.draws, rebuilt.draws);
+    arena.tick();
+    assert!(arena.frame(0.4, Some(100000)).reused.is_empty());
 }

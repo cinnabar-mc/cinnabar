@@ -1,6 +1,8 @@
 //! Gathers what an actor wears and holds from the world stream (and, for the local player, the
 //! client-owned inventory) into runtime input.
 
+mod players;
+
 use actor_animation::AttachableAnimationInput;
 use assets::ItemVisualRoute;
 use assets::facts::FISHING_ROD_IDENTIFIER;
@@ -200,6 +202,7 @@ impl RemoteInputKey {
 }
 
 struct RemoteEntry {
+    player: Option<Box<players::Player>>,
     key: RemoteInputKey,
     input: ActorEquipmentInput,
     assembly: super::runtime::assembled::Assembly,
@@ -276,6 +279,7 @@ impl RemoteEquipment {
     ) {
         let frame = self.frame;
         let resolve = || RemoteEntry {
+            player: None,
             key: RemoteInputKey::of(stream, runtime_id),
             input: remote_input(stream, runtime_id),
             assembly: Default::default(),

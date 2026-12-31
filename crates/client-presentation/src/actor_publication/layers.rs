@@ -202,7 +202,11 @@ pub(super) fn attach(
     };
     drop(equipping);
     let _layering = profiler.map(|profiler| profiler.time(RuntimeStage::ActorLayers));
+    remote_equipment.restore_players(batch);
     let mut layers_of = |runtime_id| {
+        if remote_equipment.replaying(runtime_id) {
+            return None;
+        }
         let render_frame = render_frame.as_mut()?;
         let layers = if local_coverage && runtime_id == local_runtime_id {
             SharedRenderLayers::from(stream?.authority().actor_ui_layers(runtime_id)?)
@@ -230,6 +234,7 @@ pub(super) fn attach(
         artwork,
         layer_poses,
     );
+    remote_equipment.finish_players(batch, equipment.as_deref());
     for submission in &mut batch.submissions {
         submission.material.glint.select_profile(combat_visuals);
         if submission.material.state.is_some_and(|state| state.glint) {

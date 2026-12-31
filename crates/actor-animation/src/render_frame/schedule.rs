@@ -21,6 +21,13 @@ pub struct PacedSample {
     request: layers::Request,
 }
 
+impl PacedSample {
+    /// The scheduler kept the previous native sample in the same display slot.
+    pub fn held(self) -> bool {
+        self.request == layers::Request::Held
+    }
+}
+
 impl<'a> ActorRenderFrame<'a> {
     /// Paces an actor whose sample waits for [`Self::sample_paced`]. Pace actors nearest first,
     /// queued or not, so a farther one never takes a nearer one's place in a tier. Only players

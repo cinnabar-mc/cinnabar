@@ -105,6 +105,7 @@ fn assert_parallel_matches_serial(
     let mut parallel = ActorAnimationStore::with_assets(assets);
     serial.schedule = TestSchedule {
         serial: true,
+        deferred: false,
         world_budget,
     };
     parallel.schedule.world_budget = world_budget;

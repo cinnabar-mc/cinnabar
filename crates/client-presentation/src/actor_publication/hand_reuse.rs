@@ -747,7 +747,8 @@ impl HandReuse {
             && ((samples_owner && !hidden_sprite) || changed || key.needs_visibility(inputs.stream))
         {
             let unposed = key.java_mode || (!authored && !key.scaled);
-            if pose.visibility(inputs, unposed) != Some(source.visibility) {
+            if pose.visibility_for_reuse(inputs, unposed, hidden_sprite) != Some(source.visibility)
+            {
                 return None;
             }
             if key.pack && !source.visibility.hides_body() {

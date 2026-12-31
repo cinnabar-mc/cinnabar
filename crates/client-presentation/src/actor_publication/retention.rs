@@ -212,19 +212,7 @@ impl Retained {
                 {
                     return None;
                 }
-                let from = actor.interpolated_position(0.0)?.into_inner();
-                let to = actor.interpolated_position(1.0)?.into_inner();
-                let [x, y, z] = std::array::from_fn(|i| to[i] - from[i]);
-                let yaw = |alpha| actors::sampled_yaw(&rig, actor, alpha);
-                *rate = [
-                    x,
-                    y,
-                    z,
-                    (2.0 * actors::wrap_degrees(yaw(0.5) - yaw(0.0))).to_radians(),
-                ];
-                if !rate.iter().all(|v| v.is_finite()) {
-                    return None;
-                }
+                *rate = actors::placement_rate(&rig, actor)?;
                 player.moving = *rate != [0.0; 4];
                 if player.moving
                     && placement(&rig, actor, alpha)?.world_from_model != body.world_from_actor
