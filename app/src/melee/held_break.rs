@@ -29,6 +29,7 @@ impl HeldMining {
         player: &client_state::PlayerRuntime,
         context: &MeleeContext,
         target: &MeleeTarget,
+        runtime: &MeleeRuntime,
         item_use: &ItemUseRuntime,
         focused: bool,
     ) -> Self {
@@ -37,11 +38,17 @@ impl HeldMining {
             focused,
             context.input.snapshot().is_some(),
         );
-        let button = crate::ordered_interactions::build_held(
-            context.ordered.as_deref(),
-            &context.input,
-            Action::Attack,
-        );
+        // A start that waits for its tick holds back the release that already ended its press.
+        let ordered = context.ordered.as_deref();
+        let released = runtime.start_waiting()
+            && crate::ordered_interactions::later_button_events(
+                ordered,
+                &context.input,
+                Action::Attack,
+            )
+            .any(|event| !event.pressed);
+        let button = !released
+            && crate::ordered_interactions::build_held(ordered, &context.input, Action::Attack);
         let request = context.mod_interaction.as_ref();
         // An item in use ignores a held Attack as it ignores a press, so no held mining starts
         // or continues; queued work already accepted still drains and an existing destroy aborts.
@@ -172,7 +179,7 @@ pub(crate) fn predict_held_break(
     };
     let focused =
         !context.focus.menu_visible && context.windows.single().is_ok_and(|window| window.focused);
-    let held = HeldMining::read(&player, &context, &target, &item_use, focused);
+    let held = HeldMining::read(&player, &context, &target, &runtime, &item_use, focused);
     // A release or a new press this frame decides the tick once it is dispatched.
     if !held.attack
         || (!held.directed && runtime.actor_in_front())
