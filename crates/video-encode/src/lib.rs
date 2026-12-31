@@ -1,6 +1,9 @@
 use serde::{Deserialize, Serialize};
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt;
 use std::{
     ffi::OsStr,
+    fs::Metadata,
     path::{Path, PathBuf},
 };
 
@@ -125,16 +128,16 @@ fn find_tool(name: &str) -> Option<PathBuf> {
         &name,
         path.as_deref(),
         cfg!(target_os = "macos"),
-        Path::is_file,
+        |candidate| candidate.metadata(),
     )
 }
 
-/// Returns the first installed copy in the platform's search order.
+/// Checks PATH first, then looks for a Homebrew copy with execute permission on macOS.
 fn find_tool_in(
     name: &str,
     path: Option<&OsStr>,
     macos: bool,
-    is_file: impl Fn(&Path) -> bool,
+    metadata: impl Fn(&Path) -> std::io::Result<Metadata>,
 ) -> Option<PathBuf> {
     // Finder can launch the client without Homebrew on PATH.
     let fallback: &[&str] = if macos {
@@ -144,9 +147,22 @@ fn find_tool_in(
     };
     path.into_iter()
         .flat_map(std::env::split_paths)
-        .chain(fallback.iter().map(PathBuf::from))
         .map(|dir| dir.join(name))
-        .find(|candidate| is_file(candidate))
+        .find(|candidate| metadata(candidate).is_ok_and(|entry| entry.is_file()))
+        .or_else(|| {
+            fallback
+                .iter()
+                .map(|dir| Path::new(dir).join(name))
+                .find(|candidate| {
+                    metadata(candidate).is_ok_and(|entry| {
+                        #[cfg(unix)]
+                        if entry.permissions().mode() & 0o111 == 0 {
+                            return false;
+                        }
+                        entry.is_file()
+                    })
+                })
+        })
 }
 
 /// Encodes one generated frame exactly as a recording would and discards it.
