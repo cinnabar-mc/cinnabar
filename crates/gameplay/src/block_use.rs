@@ -813,7 +813,8 @@ pub fn held_block_store_id(stream: &impl crate::GameplayWorld, item_block: i32) 
 
 /// Resolves the block to place without changing the stack sent back to the server.
 /// A valid palette ID can name a different block item. Only substitute a vanilla
-/// cube when its item name alone determines the state.
+/// cube when its item name determines the state and the registry does not declare
+/// a different block.
 pub fn held_placement_block(
     world: &client_world::WorldAuthority,
     collisions: &PhysicsCollisionRegistries,
@@ -826,6 +827,9 @@ pub fn held_placement_block(
         && let Some(carried) = collisions.block_identifier(mode, block)
         && carried != name.as_ref()
         && collisions.custom_placement_state(mode, block).is_none()
+        && world
+            .item_block_placer(item.network_id())
+            .is_none_or(|declared| declared == name.as_ref())
         && let Some(cube) = collisions.block_state_runtime_id(
             mode,
             assets::facts::BlockStateIdentity::Named(&name),

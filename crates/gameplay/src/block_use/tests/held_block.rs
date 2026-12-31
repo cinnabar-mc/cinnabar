@@ -143,6 +143,48 @@ fn placement_keeps_variant_data_and_explicit_non_block_stacks() {
 }
 
 #[test]
+fn placement_keeps_server_declared_sandstone_stairs() {
+    assert_placement_keeps_declared_block("minecraft:sandstone", "minecraft:sandstone_stairs");
+}
+
+#[test]
+fn placement_keeps_server_declared_oak_slab() {
+    assert_placement_keeps_declared_block("minecraft:stone", "minecraft:oak_slab");
+}
+
+/// A conflicting block placer keeps the carried state in either palette ID mode.
+fn assert_placement_keeps_declared_block(item: &str, declared: &str) {
+    for hashed in [false, true] {
+        let (mut world, collisions) = fixture(hashed);
+        let network_id = world.item_network_id(item).unwrap();
+        let mut entry = protocol::vanilla_item_registry()
+            .iter()
+            .find(|entry| entry.network_id == network_id)
+            .unwrap()
+            .clone();
+        entry.component_based = true;
+        entry.version = protocol::ItemRegistryVersion::DataDriven;
+        entry.canonical_empty_component_data = false;
+        entry.components = Some(Arc::new(protocol::ItemComponents {
+            block_placer: Some(Arc::from(declared)),
+            ..Default::default()
+        }));
+        assert!(world.seed_item_registry(protocol::ItemRegistryEvent {
+            entries: Arc::from([entry]),
+        }));
+
+        let block = collisions
+            .block_default_runtime_id(world.network_id_mode(), declared)
+            .unwrap();
+        let stack = verified(network_item(network_id, block.cast_signed()));
+        assert_eq!(
+            held_placement_block(&world, collisions, &stack),
+            Some(block)
+        );
+    }
+}
+
+#[test]
 fn cobblestone_with_a_wall_state_supports_the_next_placement() {
     for hashed in [false, true] {
         bridge(
