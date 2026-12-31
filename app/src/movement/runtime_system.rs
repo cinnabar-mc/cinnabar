@@ -110,11 +110,11 @@ pub(crate) fn advance_local_physics(
             .as_deref()
             .is_some_and(|item_use| item_use.is_using()),
     );
-    let gameplay = settings
+    let user = settings
         .settings
         .as_deref()
-        .map(|settings| settings.user_settings_update().1.gameplay)
-        .unwrap_or_default();
+        .map(|settings| settings.user_settings_update().1);
+    let gameplay = user.map(|user| user.gameplay).unwrap_or_default();
     #[cfg(not(target_arch = "wasm32"))]
     let gameplay = settings
         .mods
@@ -158,6 +158,21 @@ pub(crate) fn advance_local_physics(
         sneak: input.phase(Action::Sneak),
         fly_up_slow: input.phase(Action::FlyUpSlow),
         fly_down_slow: input.phase(Action::FlyDownSlow),
+        keyboard_look: semantic
+            .filter(|_| {
+                !view.freelook_held()
+                    && !settings
+                        .camera
+                        .as_ref()
+                        .is_some_and(|camera| camera.death_view())
+            })
+            .map(|snapshot| {
+                let speed = user.map_or(semantic_input::DEFAULT_KEYBOARD_SENSITIVITY, |user| {
+                    user.controls.keyboard_look_sensitivity
+                });
+                snapshot.keyboard_look(speed)
+            })
+            .unwrap_or_default(),
         toggle_sprint: gameplay.toggle_sprint
             || (input_mode == PlayerInputMode::Touch && gameplay.touch_toggle_sprint),
         always_sprint: gameplay.always_sprint && input_mode != PlayerInputMode::GamePad,

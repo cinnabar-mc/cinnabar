@@ -414,6 +414,13 @@ pub(super) fn settings_keyboard() -> Fixture {
     Fixture::Menu(Box::new(settings("keyboard_and_mouse_forced_index")))
 }
 
+/// Shows keyboard camera sensitivity and the first look controls in the full layout.
+pub(super) fn settings_keyboard_full() -> Fixture {
+    let mut view = settings("keyboard_and_mouse_forced_index");
+    Arc::make_mut(&mut view.settings_options).set(SettingId::FullKeyboardGameplay.index(), 1);
+    Fixture::Menu(Box::new(view))
+}
+
 /// Scrolls the General section to toggle `id` through the client's focus scrolling; a toggle's
 /// action carries the value it switches to.
 pub(super) fn settings_general_toggle(id: SettingId) -> Fixture {

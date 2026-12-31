@@ -71,6 +71,8 @@ pub struct PhysicsFrameInput {
     pub sneak: ActionPhase,
     pub fly_up_slow: ActionPhase,
     pub fly_down_slow: ActionPhase,
+    /// Held keyboard camera controls, independent of render-frame mouse motion.
+    pub keyboard_look: semantic_input::KeyboardLook,
     pub toggle_sprint: bool,
     pub always_sprint: bool,
     pub toggle_sneak: bool,
@@ -626,6 +628,11 @@ impl LocomotionState {
                 delta,
                 input,
                 PhysicsSampleContext {
+                    keyboard_look: if active && !facts.input_locks.blocks(ClientInputLock::Camera) {
+                        frame.keyboard_look
+                    } else {
+                        Default::default()
+                    },
                     touch_auto_jump: frame.touch_auto_jump
                         && frame.touch_steering
                         && !frame.resolved_movement

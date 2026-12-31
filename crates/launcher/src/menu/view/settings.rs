@@ -117,6 +117,9 @@ impl MenuView {
     pub fn setting_available(&self, id: SettingId) -> bool {
         use crate::graphics_backend::Platform;
         let platform = self.settings_options.platform();
+        if id == SettingId::SmoothRotationSpeed {
+            return self.settings_options.full_keyboard();
+        }
         if id == SettingId::Reflex {
             return self.settings.renderer.reflex_available;
         }

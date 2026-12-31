@@ -145,6 +145,8 @@ pub struct PhysicsSampleContext {
     pub movement_speed_attribute: Option<client_world::MovementSpeedAttribute>,
     /// A captured held-use modifier applied only through its release-facing tick.
     pub release_use_modifier: Option<(u64, f64)>,
+    /// Keyboard rotations applied to the current aim separately for each fixed tick.
+    pub keyboard_look: semantic_input::KeyboardLook,
     pub pitch: f32,
     pub head_yaw: f32,
     pub camera_orientation: [f32; 3],

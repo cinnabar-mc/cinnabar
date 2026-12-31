@@ -8,6 +8,7 @@ pub mod control_bindings;
 pub mod definitions;
 pub mod emotes;
 mod favorites;
+mod full_keyboard;
 pub mod graphics_api;
 mod input_placeholders;
 pub mod keybindings;
@@ -30,6 +31,8 @@ pub use chat::{CHAT_INPUT_OPTION, CHAT_POSITION_OPTION};
 pub use reset::SettingsGroup;
 #[cfg(test)]
 mod action_key_tests;
+#[cfg(test)]
+mod full_keyboard_tests;
 #[cfg(test)]
 mod registry_tests;
 #[cfg(test)]

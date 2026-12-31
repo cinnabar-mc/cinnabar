@@ -168,12 +168,16 @@ impl LocalPhysicsController {
             // position this tick started at.
             let movement_lerp = self.easing.movement_lerp;
             let entry_aim = sim::upright_aim(rotation);
-            let mut eased_rotation = movement_lerp.and_then(|lerp| lerp.step_rotation(rotation));
+            let mut tick_rotation = movement_lerp.and_then(|lerp| lerp.step_rotation(rotation));
+            if context.keyboard_look != semantic_input::KeyboardLook::Idle {
+                let aim = tick_rotation.unwrap_or(rotation);
+                tick_rotation = Some(keyboard_aim(aim, context.keyboard_look));
+            }
             if rotation_changed {
                 turn(&mut input, &mut context, rotation);
             }
             let unturned = (input.yaw_degrees, input.pitch_degrees, context);
-            if let Some(eased) = eased_rotation {
+            if let Some(eased) = tick_rotation {
                 turn(&mut input, &mut context, eased);
             }
             let previous_height = self.easing.network_height;
@@ -356,7 +360,7 @@ impl LocalPhysicsController {
                     self.easing.movement_lerp = movement_lerp;
                     self.easing.network_height = previous_height;
                 }
-                eased_rotation = None;
+                tick_rotation = None;
                 (input.yaw_degrees, input.pitch_degrees, context) = unturned;
                 self.modes = previous_modes;
                 movement_speed = previous_speed;
@@ -389,7 +393,7 @@ impl LocalPhysicsController {
                         .easing
                         .network_height
                         .filter(|height| height.matches(state.position.y));
-                    if let Some(eased) = eased_rotation {
+                    if let Some(eased) = tick_rotation {
                         rotation = self.easing.carried_aim(eased);
                         rotation_changed = true;
                         self.easing.eased_rotation = Some(rotation);
@@ -677,7 +681,24 @@ impl LocalPhysicsController {
     }
 }
 
-/// Points a tick's body, head and camera along an eased `[yaw, pitch]`.
+/// Turns both axes independently. Center levels pitch without changing the player's heading.
+fn keyboard_aim([yaw, pitch]: [f32; 2], look: semantic_input::KeyboardLook) -> [f32; 2] {
+    use semantic_input::KeyboardLook;
+    match look {
+        KeyboardLook::Idle => [yaw, pitch],
+        KeyboardLook::Center => [yaw, 0.0],
+        KeyboardLook::Turn { yaw: dx, pitch: dy } => {
+            let yaw = if dx == 0.0 {
+                yaw
+            } else {
+                sim::wrap_degrees(yaw + dx)
+            };
+            [yaw, (pitch + dy).clamp(-90.0, 90.0)]
+        }
+    }
+}
+
+/// Points a tick's body, head and camera along a `[yaw, pitch]`.
 fn turn(input: &mut MovementInput, context: &mut PhysicsSampleContext, [yaw, pitch]: [f32; 2]) {
     input.yaw_degrees = f64::from(yaw);
     input.pitch_degrees = f64::from(pitch);
