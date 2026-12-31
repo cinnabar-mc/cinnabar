@@ -157,46 +157,54 @@ fn consecutive_client_breaks_chain_the_exact_worn_slot_descriptors() {
 #[test]
 fn a_waiting_press_that_breaks_on_its_first_tick_wears_the_tool_once() {
     use protocol::test_support::transactions::observe_input_transaction;
-    let mut harness = worn_sword();
-    let tick = harness.ticker.completed_tick() + 1;
-    harness
-        .ticker
-        .enqueue_completed_physics(completed(tick))
-        .unwrap();
-    harness.frame(DestroyInput::Released, Client);
-    harness.flush();
-    let leaves = target(
-        [1, 2, 3],
-        "minecraft:oak_leaves",
-        Some("minecraft:golden_hoe"),
-    );
-    let leaves = worn_target(&harness, leaves);
-    let held = DestroyInput::Held(Some(&leaves));
-    harness.accept_block(&leaves);
-    harness.frame_with_attack(held, Client, None, false);
-    assert_eq!(harness.predict_tick(&leaves, Client), Some([1, 2, 3]));
-    harness
-        .ticker
-        .enqueue_completed_physics(completed(tick + 1))
-        .unwrap();
-    harness.frame_with_attack(held, Client, None, false);
-    harness.flush();
-    let transactions: Vec<_> = harness
-        .packets
-        .iter()
-        .filter_map(observe_input_transaction)
-        .collect();
-    let [transaction] = transactions.as_slice() else {
-        panic!("one break transaction, got {}", transactions.len());
-    };
-    assert!(protocol::is_legacy_request_id(
-        transaction.legacy_request_id
-    ));
-    assert_eq!(
-        protocol::item_extra_damage(&transaction.actions[0].to_item.user_data),
-        Some(6)
-    );
-    assert_eq!(harness.inventory.predicted_slot_damage(2), Some(6));
+    for authority in [Server, Client] {
+        let mut harness = worn_sword();
+        let tick = harness.ticker.completed_tick() + 1;
+        harness
+            .ticker
+            .enqueue_completed_physics(completed(tick))
+            .unwrap();
+        harness.frame(DestroyInput::Released, authority);
+        harness.flush();
+        let leaves = target(
+            [1, 2, 3],
+            "minecraft:oak_leaves",
+            Some("minecraft:golden_hoe"),
+        );
+        let leaves = worn_target(&harness, leaves);
+        let held = DestroyInput::Held(Some(&leaves));
+        harness.accept_block(&leaves);
+        harness.frame_with_attack(held, authority, None, false);
+        assert_eq!(harness.predict_tick(&leaves, authority), Some([1, 2, 3]));
+        harness
+            .ticker
+            .enqueue_completed_physics(completed(tick + 1))
+            .unwrap();
+        harness.frame_with_attack(held, authority, None, false);
+        harness.packets.clear();
+        harness.flush();
+        let [input] = harness.packets.as_slice() else {
+            panic!("one input carries the break");
+        };
+        let requests = protocol::player_auth_input_trace_sample(input)
+            .unwrap()
+            .flag_names
+            .contains(&"PerformItemStackRequest");
+        assert_eq!(requests, authority == Server);
+        let transaction = observe_input_transaction(input);
+        assert_eq!(transaction.is_some(), authority == Client);
+        if let Some(transaction) = transaction {
+            assert!(protocol::is_legacy_request_id(
+                transaction.legacy_request_id
+            ));
+            assert_eq!(
+                protocol::item_extra_damage(&transaction.actions[0].to_item.user_data),
+                Some(6)
+            );
+        } else {
+            assert_eq!(harness.inventory.predicted_slot_damage(2), Some(6));
+        }
+    }
 }
 
 /// Replies to one recorded break using a server-owned stack name and durability.

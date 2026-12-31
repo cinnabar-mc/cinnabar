@@ -282,3 +282,48 @@ fn a_press_that_breaks_on_its_first_tick_precedes_that_ticks_movement() {
         assert_eq!(carried, vec![[0, 0, 0]; usize::from(breaks)]);
     }
 }
+
+/// The first tick mines at the rate the player has then, not the one the press had.
+#[test]
+fn a_waiting_press_mines_with_the_effects_of_its_first_tick() {
+    let plain = target([0, 0, 0], "minecraft:dirt", Some("minecraft:golden_shovel"));
+    let hasty = DestroyTarget {
+        conditions: DestroyConditions {
+            haste_amplifier: Some(0),
+            ..plain.conditions
+        },
+        ..plain.clone()
+    };
+    for (pressed, now, breaks) in [(&hasty, &plain, false), (&plain, &hasty, true)] {
+        let broken = breaks.then_some([0, 0, 0]);
+        // Once predicted before the tick and once only when the tick is admitted.
+        for predicted in [true, false] {
+            let mut admission =
+                MiningAdmission::new(crate::test_support::survival_mining::ticker_with_ticks(1));
+            admission.frame(DestroyInput::Released, Server);
+            admission.flush();
+            admission.accept_block(pressed);
+            admission.frame_with_attack(DestroyInput::Held(Some(pressed)), Server, None, false);
+            if predicted {
+                assert_eq!(admission.predict_tick(now, Server), broken);
+            }
+            admission
+                .ticker
+                .enqueue_completed_physics(crate::test_support::survival_mining::completed(102))
+                .unwrap();
+            admission.frame_with_attack(DestroyInput::Held(Some(now)), Server, None, false);
+            admission.packets.clear();
+            admission.flush();
+            let carried: Vec<_> = admission
+                .packets
+                .iter()
+                .flat_map(protocol::test_support::packets::predicted_block_breaks)
+                .collect();
+            assert_eq!(
+                carried,
+                vec![[0, 0, 0]; usize::from(breaks)],
+                "predicted={predicted}"
+            );
+        }
+    }
+}

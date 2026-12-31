@@ -112,9 +112,15 @@ pub fn predict_held_break(
     mining.predict_held(movement, input, frame.on_ground, frame.authority)
 }
 
-/// Whether the player still aims at the block a press started on, not one that replaced it since.
-fn same_block(pressed: &DestroyTarget, aimed: &DestroyTarget) -> bool {
-    pressed.position == aimed.position && pressed.runtime_id == aimed.runtime_id
+/// The pressed block as its first tick mines it: from the pressed side, with the tool and effects
+/// of now. `None` once the player aims elsewhere or another block has replaced it.
+fn still_mined(pressed: &DestroyTarget, aimed: &DestroyTarget) -> Option<DestroyTarget> {
+    let same = pressed.position == aimed.position && pressed.runtime_id == aimed.runtime_id;
+    same.then(|| DestroyTarget {
+        face: pressed.face,
+        relative_hit: pressed.relative_hit,
+        ..aimed.clone()
+    })
 }
 
 /// The block a press starts and finishes on the coming tick, while the button still holds it.
@@ -136,10 +142,8 @@ fn predict_waiting_start(
     else {
         return None;
     };
-    if !same_block(target, frame.mining_target) {
-        return None;
-    }
-    let payload = mining.predict_start(movement, *tick, target, frame.on_ground, *authority)?;
+    let target = still_mined(target, frame.mining_target)?;
+    let payload = mining.predict_start(movement, *tick, &target, frame.on_ground, *authority)?;
     let broken = payload.broken;
     entry.work = Work::Predicted {
         tick: *tick,
@@ -265,14 +269,13 @@ fn admit(
                 else {
                     break;
                 };
-                let mines = frame.attack_held
-                    && frame
-                        .mining_target
-                        .is_some_and(|aimed| same_block(&target, aimed));
-                let input = if mines {
-                    DestroyInput::Held(Some(&target))
-                } else {
-                    DestroyInput::Pressed(&target)
+                let mined = frame
+                    .mining_target
+                    .filter(|_| frame.attack_held)
+                    .and_then(|aimed| still_mined(&target, aimed));
+                let input = match &mined {
+                    Some(mined) => DestroyInput::Held(Some(mined)),
+                    None => DestroyInput::Pressed(&target),
                 };
                 let (machine, mut payload) = mining.preview_press(input, motion, authority);
                 payload.assign_request(&mut effects.request_id);
