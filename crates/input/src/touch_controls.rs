@@ -362,11 +362,16 @@ impl TouchControlState {
 
     /// Frees a finger's id and returns its final sample. Action buttons only pulse for
     /// taps that ended before the first sample, never for a drag or an already routed hold.
-    /// Slot buttons act on release, so they always do.
+    /// Slot buttons act on release, so they pulse whenever the finger lifts inside them.
     pub fn end(&mut self, contact_id: u64) -> Option<TouchContact> {
         let mut contact = self.remove(contact_id)?;
-        let hit_id = contact.region?.hit_id;
-        if !contact.pulse_on_lift && !touch::selects_slot(hit_id) {
+        let TouchControlRegion { hit_id, bounds, .. } = contact.region?;
+        let pulses = if touch::selects_slot(hit_id) {
+            bounds.contains(contact.position)
+        } else {
+            contact.pulse_on_lift
+        };
+        if !pulses {
             return None;
         }
         if let Some(index) = FOLLOWING_BUTTONS.iter().position(|id| *id == hit_id) {

@@ -324,7 +324,7 @@ fn a_suppressed_button_drag_still_ends_without_a_tap() {
     assert_eq!(state.sample()[0].hit_id, Some(touch::LOOK_SURFACE));
 }
 
-/// A slot button acts when its finger lifts, also after a drag. Until then the finger only turns
+/// A slot button acts when its finger lifts inside it, also after a drag. Until then the finger only turns
 /// the camera, and not even that in a region that bars looking.
 #[test]
 fn a_slot_button_only_turns_the_camera_until_its_finger_lifts() {
@@ -346,7 +346,13 @@ fn a_slot_button_only_turns_the_camera_until_its_finger_lifts() {
             };
             assert_eq!(turned, expected);
         }
+        state.move_to(1, [0.2, 0.8], 3);
         assert_eq!(state.end(1).unwrap().hit_id, Some(touch::HOTBAR_7));
+
+        // Another button for the same slot may lie where the finger lifts.
+        assert!(state.begin(1, [0.2, 0.8], 4, Some(slot)));
+        state.move_to(1, [0.4, 0.8], 5);
+        assert_eq!(state.end(1), None);
     }
 }
 
