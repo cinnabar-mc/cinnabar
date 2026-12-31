@@ -75,12 +75,10 @@ pub fn settings_icon_images() -> OreUiImages {
     }
 }
 
-/// A picker-enabled dressing room with the starter skins first, then imported ones.
+/// The dressing room over `count` skins: the starters first, then imported ones.
 pub fn dressing_room_view(count: usize) -> MenuView {
     let rgba8: render_api::SkinRgba8 = vec![255; render_api::CLASSIC_SKIN_SIDE.pow(2) * 4].into();
     let mut view = MenuView::new(true, "Fixture".into());
-    Arc::make_mut(&mut view.settings_options)
-        .set_platform(launcher::graphics_backend::Platform::Android);
     view.screen = launcher::menu::MenuScreen::DressingRoom;
     view.dressing_room = Arc::new(DressingRoomView {
         skins: (0..count)
