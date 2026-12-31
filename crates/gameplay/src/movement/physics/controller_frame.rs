@@ -66,6 +66,8 @@ pub(super) struct ControllerFrame {
     pub requested_sneak: bool,
     /// The physical sneak control, which gates the next tick's sprint double tap.
     pub sneak_down: bool,
+    /// The routed touch button without the walking crouch latch.
+    pub touch_descend_held: Option<bool>,
     pub requested_sprint: bool,
     pub sprint_down: bool,
     /// Server sprint flag applied before this tick, live or from a delayed write.
@@ -159,6 +161,7 @@ impl ControllerFrame {
         self.sprinting_before = modes.sprinting();
         if input.terrain_wait {
             // The live tick held its controls and its ease, and kept the server's posture.
+            modes.wait_flight_tick();
             input.sprinting = modes.sprinting();
             self.grounded_before_tick = state.on_ground;
             self.record_entry(state, modes, input);
@@ -215,6 +218,7 @@ impl ControllerFrame {
             liquid_contact_height: input.liquid_contact_height,
             jump_edge: self.jump_edge,
             jump_down: self.jump_down,
+            touch_descend_down: self.touch_descend_held.unwrap_or(self.sneak_down),
             spinning: state.spins_through(input),
         };
         let choice = modes.select(self.intent, observed, world);
@@ -222,6 +226,7 @@ impl ControllerFrame {
             Ok(choice) => choice,
             Err(_) if input.immobile => {
                 *modes = previous_modes;
+                modes.wait_flight_tick();
                 super::super::locomotion::ModeChoice {
                     can_auto_jump: false,
                     mode: modes.mode(),
@@ -246,6 +251,7 @@ impl ControllerFrame {
         self.start_sprinting = choice.start_sprinting;
         input.mode = self.mode_override.unwrap_or(choice.mode);
         input.travel_mode = choice.travel_mode.filter(|_| self.mode_override.is_none());
+        input_requests::apply_sneak_control(input, self.requested_sneak, self.touch_descend_held);
         input.sprinting = choice.sprinting;
         input.glide_ascent = choice.glide_ascent;
         modes.restore_mode(input.mode);

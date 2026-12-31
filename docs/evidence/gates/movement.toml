@@ -590,11 +590,19 @@ closes_when = "All three match a retail phone."
 
 [[gap]]
 id = "movement-touch-flight-controls"
+kind = "unverified"
+gate = "P3.4-INPUT-CAMERA"
+paths = ["assets/touch-controls.json", "crates/gameplay/src/movement/locomotion.rs", "crates/gameplay/src/movement/encoding.rs"]
+summary = "Touch flight icons, descent flags and double-tap timing lack a matched retail run on a touchscreen."
+closes_when = "The icons, input packet bodies, order and tick offsets match retail through takeoff with Sneak held or latched, input suspension, landing, and double-tapping each flight control with and without terrain waits."
+
+[[gap]]
+id = "movement-touch-scaffolding"
 kind = "defect"
 gate = "P3.4-INPUT-CAMERA"
 paths = ["crates/input/src/touch_controls.rs"]
-summary = "The touch flight-height toggle and touch descend are missing, and in scaffolding the crouch button crouches instead of descending while held."
-closes_when = "All three controls work."
+summary = "In scaffolding the touch crouch button crouches instead of descending while held."
+closes_when = "Holding the touch button descends through scaffolding."
 
 [[gap]]
 id = "movement-touch-sprint-latch"

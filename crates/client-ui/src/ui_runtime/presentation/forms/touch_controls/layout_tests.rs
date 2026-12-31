@@ -562,6 +562,73 @@ fn imported_bridging_layout_keeps_four_controls_reachable_across_safe_areas() {
 }
 
 #[test]
+fn touch_flight_swaps_the_vertical_icons_in_place_and_tracks_each_finger() {
+    use launcher::menu::settings_options::touch_control_mode::TOUCH_CONTROL_MODES;
+
+    let runtime = UiRuntime::new(1);
+    let size = [854, 480];
+    for mode in TOUCH_CONTROL_MODES {
+        let (dir, jump) = if mode.uses_dpad() {
+            ("textures/gui/controls", touch::DPAD)
+        } else {
+            ("textures/ui", touch::JUMP)
+        };
+        let ascend = format!("{dir}/flyingascend");
+        let descend = format!("{dir}/flyingdescend");
+        let mut p = crate::test_support::mini_engine_presentation();
+        p.enable_touch_controls(true);
+        p.set_touch_control_mode(mode);
+        let has_icon = |p: &UiPresentationRuntime, icon: &str| {
+            p.screens.touch.screen.shown_nodes().iter().any(|node| {
+                matches!(&node.draw, json_ui::Draw::Sprite { texture, .. } if texture == icon)
+            })
+        };
+        let walking_jump = if mode.uses_dpad() {
+            "textures/gui/controls/jump_dpad"
+        } else {
+            "textures/ui/jump"
+        };
+        paint_touch(&mut p, &runtime, size);
+        let regions = [jump, touch::SNEAK].map(|id| hit_center(&p, id, size));
+        assert!(p.set_touch_flying(true));
+        paint_touch(&mut p, &runtime, size);
+        for icon in [&ascend, &descend] {
+            assert!(has_icon(&p, icon), "{mode:?} missing {icon}");
+            assert!(!has_icon(&p, &format!("{icon}_pressed")));
+        }
+        assert!(!has_icon(&p, walking_jump));
+        assert!(!has_icon(&p, "textures/ui/sneak"));
+        assert_eq!(
+            [jump, touch::SNEAK].map(|id| hit_center(&p, id, size)),
+            regions
+        );
+        for region in regions {
+            p.set_touch_contacts(vec![TouchContact {
+                contact_id: 1,
+                activity_sequence: 1,
+                hit_id: Some(region.hit_id),
+                position: [0.5; 2],
+                delta: [0.; 2],
+            }]);
+            paint_touch(&mut p, &runtime, size);
+            assert_eq!(
+                has_icon(&p, &format!("{ascend}_pressed")),
+                region.hit_id == touch::JUMP
+            );
+            assert_eq!(
+                has_icon(&p, &format!("{descend}_pressed")),
+                region.hit_id == touch::SNEAK
+            );
+        }
+        p.set_touch_contacts(Vec::new());
+        p.set_touch_flying(false);
+        paint_touch(&mut p, &runtime, size);
+        assert!(has_icon(&p, walking_jump));
+        assert!(has_icon(&p, "textures/ui/sneak"));
+    }
+}
+
+#[test]
 fn toggled_touch_buttons_look_held_after_the_finger_lifts() {
     let mut p = crate::test_support::mini_engine_presentation();
     let runtime = UiRuntime::new(1);
