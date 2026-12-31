@@ -216,6 +216,92 @@ fn only_matching_or_eight_bit_srgb_targets_blend_alike() {
     assert!(!blends_alike(Rgba16Float, Rgba8UnormSrgb));
 }
 
+/// A white crosshair over the world, over an earlier HUD layer, or before a disjoint HUD layer.
+#[test]
+fn crosshair_inverts_displayed_rgb() {
+    use crate::render_test_support::scene_raster::{
+        FixturePipelines, SIDE, app_with_effects, fixture_pipeline, frame, read_pixels, renderer,
+    };
+    use bevy::prelude::{Assets, Image};
+
+    let Some(render) = renderer() else { return };
+    let (mut app, _, image) = app_with_effects(render, |app| {
+        app.add_plugins(UiRenderPlugin);
+    });
+    {
+        let mut images = app.world_mut().resource_mut::<Assets<Image>>();
+        let output = &mut images.get_mut(&image).unwrap().texture_descriptor;
+        output.format = render_scene::SCENE_COLOR_FORMAT;
+        output.view_formats = &[TextureFormat::Rgba8Unorm];
+    }
+    let world = app.sub_app_mut(RenderApp).world_mut();
+    let device = world.resource::<RenderDevice>();
+    world.insert_resource(FixturePipelines {
+        checker: fixture_pipeline(device, 1, "checker"),
+        sloped_checker: fixture_pipeline(device, 1, "sloped_checker"),
+        silhouette: fixture_pipeline(device, 1, "silhouette"),
+        scene: 0,
+    });
+    let stats = app.world().resource::<UiRenderStatsResource>().clone();
+    for (revision, projected, trailing) in [
+        (1, true, false),
+        (2, false, false),
+        (3, true, true),
+        (4, true, true),
+    ] {
+        if revision == 4 {
+            // An output with no encoded view needs the invert on the scene before presentation.
+            let mut images = app.world_mut().resource_mut::<Assets<Image>>();
+            images
+                .get_mut(&image)
+                .unwrap()
+                .texture_descriptor
+                .view_formats = &[];
+        }
+        let quads = [
+            [0.0, 0.0, 64.0, 64.0],
+            [30.0, 30.0, 34.0, 34.0],
+            [0.0, 56.0, 64.0, 64.0],
+        ];
+        let mut hud = input(&quads[..if trailing { 3 } else { 2 }]);
+        hud.revision = revision;
+        for vertex in &mut Arc::make_mut(&mut hud.vertices)[..4] {
+            vertex.color = [70, 90, 110, 255];
+        }
+        let mut batches = vec![
+            batch(UI_BLEND_ALPHA, 0).1.with_world_projection(projected),
+            batch(UI_BLEND_INVERT, 6).1,
+        ];
+        if trailing {
+            batches.push(batch(UI_BLEND_ALPHA, 12).1);
+        }
+        hud.batches = batches.into();
+        app.world_mut()
+            .resource_mut::<UiRenderSceneResource>()
+            .publish(hud, &stats)
+            .unwrap();
+        test_time::eventually("crosshair frame", || {
+            frame(&mut app);
+            let world = app.sub_app_mut(RenderApp).world_mut();
+            world.resource::<UiGpu>().accepted_revision == Some(revision)
+                && world
+                    .query::<&super::composite::UiLayerTexture>()
+                    .iter(world)
+                    .any(|layer| layer.presented_complete_content())
+        });
+        let pixels = read_pixels(&app, &image);
+        let pixel = |x, y| {
+            let offset = ((y * SIDE + x) * 4) as usize;
+            <[u8; 3]>::try_from(&pixels[offset..offset + 3]).unwrap()
+        };
+        assert_eq!(pixel(29, 32), [70, 90, 110]);
+        if trailing {
+            assert_eq!(pixel(32, 60), [255; 3]);
+        }
+        assert_eq!(pixel(32, 32), [185, 165, 145], "frame {revision}");
+    }
+}
+
 /// Draws the production composite of a `ui` layer over an sRGB `scene` into `output`, with the
 /// production invert blended over the scene before or over the output after it.
 fn composite_and_invert(
@@ -232,7 +318,10 @@ fn composite_and_invert(
         height: 1,
         depth_or_array_layers: 1,
     };
-    let texture = |format, usage, bytes: &[u8]| {
+    let texture = |format: wgpu::TextureFormat, usage, bytes: &[u8]| {
+        let encoded = format
+            .has_srgb_suffix()
+            .then(|| format.remove_srgb_suffix());
         gpu.device.create_texture_with_data(
             &gpu.queue,
             &wgpu::TextureDescriptor {
@@ -244,7 +333,7 @@ fn composite_and_invert(
                 format,
                 usage,
                 texture_binding_view_dimension: None,
-                view_formats: &[],
+                view_formats: encoded.as_slice(),
             },
             wgpu::util::TextureDataOrder::LayerMajor,
             bytes,
@@ -311,7 +400,7 @@ fn composite_and_invert(
     let invert_blend = Some(super::pipeline::ui_invert_blend_state());
     let mut encoder = gpu.device.create_command_encoder(&Default::default());
     let draw_invert = |encoder: &mut wgpu::CommandEncoder, target: &wgpu::Texture| {
-        let view = target.create_view(&Default::default());
+        let view = super::target::encoded_view(target);
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                 view: &view,
@@ -328,7 +417,7 @@ fn composite_and_invert(
             &invert_module,
             "vertex",
             "fragment",
-            target.format(),
+            super::overlay::hud_invert_pipeline_key(target.format()).format,
             invert_blend,
         ));
         pass.set_scissor_rect(inverted.start, 0, inverted.end - inverted.start, 1);

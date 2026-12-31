@@ -783,8 +783,7 @@ pub(crate) fn ui_overlay(
         };
         frame_complete &= complete;
         frame_encoded |= nonempty;
-        // Resolve the invert first: one with no depth attachment draws into the
-        // composite's own pass, which already targets the new main texture.
+        // Only draws with compatible colour and depth attachments can share the composite.
         let invert = match inverted {
             Some(inverted) => {
                 let batch = inverted.1;
@@ -820,8 +819,11 @@ pub(crate) fn ui_overlay(
         if composited || invert.is_some() {
             crate::scene_target::ensure_resolved(world, view_entity, context);
         }
+        let encoded_rgb = view_target.main_texture_format().has_srgb_suffix()
+            && inverted.is_some_and(|(_, batch, _)| batch.isolated_depth_scope.is_none());
         let shared = super::segments::invert_shares_composite(
             composited,
+            encoded_rgb,
             invert.as_ref().map(|(_, depth, _)| *depth),
         );
         if composited && !shared {
@@ -845,11 +847,20 @@ pub(crate) fn ui_overlay(
                     &composite_layout,
                 )
             } else {
-                // HUD layers and invert batches share the current resolved scene texture.
+                // An earlier composite may have swapped which scene texture is current.
+                let raw;
+                let view: &wgpu::TextureView = match (direct, encoded_rgb) {
+                    (Some(output), true) => &output.encoded,
+                    (Some(output), false) => &output.linear,
+                    (None, false) => target.main_texture_view(),
+                    (None, true) => {
+                        raw = super::target::encoded_view(target.main_texture());
+                        &raw
+                    }
+                };
                 let attachments = [Some(
                     bevy::render::render_resource::RenderPassColorAttachment {
-                        view: direct
-                            .map_or_else(|| target.main_texture_view(), |output| &output.linear),
+                        view,
                         depth_slice: None,
                         resolve_target: None,
                         ops: Operations {
@@ -904,6 +915,7 @@ pub(crate) fn ui_overlay(
                 world,
                 target.main_texture_view(),
                 &invert,
+                invert.main,
             );
         }
     }
@@ -918,11 +930,11 @@ pub(crate) fn overlay_viewport(
     Viewport::from_viewport_and_override(viewport, resolution_override)
 }
 
-/// Selects the ordinary HUD invert pipeline independently of world depth modes.
+/// Invert stored RGB values of the resolved scene, independent of world depth modes.
 pub(super) fn hud_invert_pipeline_key(format: wgpu::TextureFormat) -> UiPipelineKey {
     UiPipelineKey {
         msaa: Msaa::Off,
-        format,
+        format: format.remove_srgb_suffix(),
         invert_blend: true,
         layer: false,
         depth_test: false,

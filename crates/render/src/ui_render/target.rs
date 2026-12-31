@@ -24,6 +24,15 @@ use std::sync::{
     atomic::{AtomicBool, AtomicUsize, Ordering},
 };
 
+/// Exposes the stored RGB bytes for blending without the sRGB attachment conversion.
+pub(super) fn encoded_view(texture: &wgpu::Texture) -> wgpu::TextureView {
+    texture.create_view(&TextureViewDescriptor {
+        format: Some(texture.format().remove_srgb_suffix()),
+        usage: Some(TextureUsages::RENDER_ATTACHMENT),
+        ..default()
+    })
+}
+
 /// An output-sized scene pair used only by screen-space UI on a reduced world view.
 #[derive(Component)]
 pub(crate) struct NativeUiTarget {
@@ -56,6 +65,9 @@ impl NativeUiTarget {
         cache: &PipelineCache,
     ) -> Option<Self> {
         let (scene_format, output_format, display_color_space) = formats;
+        let encoded = scene_format
+            .has_srgb_suffix()
+            .then(|| scene_format.remove_srgb_suffix());
         let bytes = u64::from(extent[0])
             * u64::from(extent[1])
             * u64::from(scene_format.block_copy_size(None)?);
@@ -74,7 +86,7 @@ impl NativeUiTarget {
                     format: scene_format,
                     usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING,
                     texture_binding_view_dimension: None,
-                    view_formats: &[],
+                    view_formats: encoded.as_slice(),
                 })
             })
         };

@@ -37,6 +37,25 @@ enum Output {
 }
 
 impl SceneTarget {
+    /// A deferred HUD draw must be able to reopen the same output as a single encoded image.
+    pub(crate) fn encoded_output(
+        target: &ViewTarget,
+        scene: TextureFormat,
+    ) -> Option<TextureFormat> {
+        let texture = target.out_texture()?.texture();
+        let format = encoded_format(texture)?;
+        (texture.mip_level_count() == 1
+            && texture.sample_count() == 1
+            && texture.depth_or_array_layers() == 1
+            && output_pair(
+                scene,
+                format,
+                target.out_texture_view_format(),
+                texture.usage(),
+            ))
+        .then_some(format)
+    }
+
     /// The acquired output, if the scene bypasses Bevy's main texture this frame.
     pub(crate) fn direct_output(&self) -> Option<&DirectOutput> {
         match &self.frame.output {
@@ -339,15 +358,8 @@ fn direct_output(
     let texture = output.texture();
     let backend = world.get_resource::<RenderAdapterInfo>()?.backend;
     let samples = scene.texture.sample_count();
+    SceneTarget::encoded_output(target, scene.format())?;
     if !direct_resolve_supported(backend, samples, texture.format())
-        || !output_pair(
-            scene.format(),
-            encoded_format(texture)?,
-            target.out_texture_view_format(),
-            texture.usage(),
-        )
-        || texture.sample_count() != 1
-        || texture.mip_level_count() != 1
         || surface_format(
             backend,
             world
