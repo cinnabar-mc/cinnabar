@@ -20,6 +20,8 @@ pub struct MapImage {
 #[derive(Default)]
 pub(super) struct MapImages {
     maps: BTreeMap<i64, Option<MapImage>>,
+    /// Decorations received before any pixels or creation IDs for their map.
+    pending_decorations: BTreeMap<i64, Arc<[MapDecoration]>>,
     invalid_rectangles: u64,
 }
 
@@ -31,12 +33,13 @@ impl MapImages {
 
     /// Allocates an unpainted saved map once, preserving pixels already received.
     fn saved(&mut self, map_id: i64) -> &mut MapImage {
+        let pending = self.pending_decorations.remove(&map_id);
         self.maps
             .entry(map_id)
             .or_default()
             .get_or_insert_with(|| MapImage {
                 pixels: vec![0; MAP_IMAGE_SIDE as usize * MAP_IMAGE_SIDE as usize],
-                decorations: Default::default(),
+                decorations: pending.unwrap_or_default(),
                 revision: 0,
             })
     }
@@ -62,6 +65,20 @@ impl MapImages {
             return;
         }
         let side = MAP_IMAGE_SIDE as usize;
+        let has_pixels = event.width != 0 && event.height != 0;
+        let has_initialized = !event.initialized_ids.is_empty();
+        let has_image = self.maps.get(&event.map_id).is_some_and(Option::is_some);
+        if !has_pixels && !has_initialized && !has_image {
+            if let Some(decorations) = &event.decorations {
+                if decorations.is_empty() {
+                    self.pending_decorations.remove(&event.map_id);
+                } else {
+                    self.pending_decorations
+                        .insert(event.map_id, Arc::clone(decorations));
+                }
+                return;
+            }
+        }
         for &id in event.initialized_ids.iter() {
             self.saved(id);
         }
@@ -185,6 +202,40 @@ mod tests {
         let painted = images.get(3).unwrap().pixels.clone();
         images.apply(&empty);
         assert_eq!(images.get(3).unwrap().pixels, painted);
+    }
+
+    #[test]
+    fn decoration_only_updates_do_not_mark_unknown_maps_as_received() {
+        let mut images = MapImages::default();
+        let decoration = MapDecoration {
+            image_type: 14,
+            rotation: 4,
+            x: -96,
+            y: 32,
+            color: -1,
+        };
+        let update = MapDataEvent {
+            map_id: 3,
+            initialized_ids: Default::default(),
+            start_x: 0,
+            start_y: 0,
+            width: 0,
+            height: 0,
+            pixels: Default::default(),
+            decorations: Some(vec![decoration].into()),
+        };
+        images.apply(&update);
+        assert!(images.get(3).is_none());
+        assert!(!images.maps.contains_key(&3));
+        images.maps.insert(3, None);
+        images.apply(&update);
+        assert!(images.get(3).is_none());
+        assert!(images.maps.get(&3).is_some_and(Option::is_none));
+        images.apply(&event(3, 0, 1, 0x44332211));
+        let image = images.get(3).unwrap();
+        assert_eq!(image.decorations.as_ref(), &[decoration]);
+        assert_eq!(image.pixels[MAP_IMAGE_SIDE as usize], 0x44332211);
+        assert_eq!(image.revision, 1);
     }
 
     #[test]

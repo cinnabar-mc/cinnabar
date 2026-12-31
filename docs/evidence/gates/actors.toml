@@ -823,6 +823,14 @@ summary = "Maps lack moving-camera wall qualification, art past the atlas textur
 closes_when = "Each matches native pixels."
 
 [[gap]]
+id = "actors-map-decorations"
+kind = "unverified"
+gate = "P4.5-ITEM-ACTIONS"
+paths = ["crates/client-presentation/src/map_render.rs"]
+summary = "Held and framed map decorations lack a version-matched retail comparison."
+closes_when = "Matched captures show the same decorations on held and framed maps."
+
+[[gap]]
 id = "actors-pickup-flight"
 kind = "unverified"
 gate = "P4.5-ITEM-ACTIONS"

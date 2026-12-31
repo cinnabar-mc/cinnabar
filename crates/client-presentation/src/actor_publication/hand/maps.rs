@@ -45,21 +45,21 @@ impl MapCache {
             .is_none_or(|(old, _)| *old != key)
         {
             let side = protocol::MAP_IMAGE_SIDE as usize;
-            let mut rgba8 = crate::map_render::map_canvas(
-                &image.pixels,
-                &image.decorations,
-                map.display_players,
-                |identifier| equipment.and_then(|equipment| equipment.map_texture(identifier)),
-            );
+            let mut rgba8 = Vec::with_capacity(image.pixels.len() * 4);
             for (index, pixel) in image.pixels.iter().enumerate() {
-                if *pixel != 0 {
-                    continue;
-                }
-                let offset = index * 4;
-                if rgba8.get(offset..offset + 4) == Some(&[0, 0, 0, 0]) {
+                if *pixel == 0 {
                     let odd = (index / side + index % side) & 1 != 0;
-                    rgba8[offset + 3] = if odd { 24 } else { 16 };
+                    rgba8.extend_from_slice(&[0, 0, 0, if odd { 24 } else { 16 }]);
+                } else {
+                    rgba8.extend_from_slice(&pixel.to_le_bytes());
                 }
+            }
+            if map.display_players {
+                crate::map_render::composite_decorations(
+                    &mut rgba8,
+                    &image.decorations,
+                    |identifier| equipment.and_then(|equipment| equipment.map_texture(identifier)),
+                );
             }
             self.images[hand] = Some((
                 key,

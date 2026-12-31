@@ -31,21 +31,36 @@ impl MapIconTexture {
 /// Converts packed map pixels to RGBA8 and draws the server's decorations over them.
 ///
 /// Decorations are only drawn when `show_decorations` is set, matching Bedrock's
-/// `map_display_players` item tag. Each icon covers an 8x8 map-pixel cell centered at
-/// `64 + x / 2` and `64 + y / 2`, with the source artwork flipped vertically and rotated
-/// clockwise by `rotation * 22.5°`. The ARGB colour field tints the icon's RGB channels.
+/// `map_display_players` item tag.
 pub fn map_canvas(
     pixels: &[u32],
     decorations: &[MapDecoration],
     show_decorations: bool,
-    mut texture: impl FnMut(&str) -> Option<MapIconTexture>,
+    texture: impl FnMut(&str) -> Option<MapIconTexture>,
 ) -> Vec<u8> {
     let mut canvas: Vec<u8> = pixels
         .iter()
         .flat_map(|pixel| pixel.to_le_bytes())
         .collect();
-    if !show_decorations || pixels.len() != (MAP_IMAGE_SIDE * MAP_IMAGE_SIDE) as usize {
-        return canvas;
+    if show_decorations && pixels.len() == (MAP_IMAGE_SIDE * MAP_IMAGE_SIDE) as usize {
+        composite_decorations(&mut canvas, decorations, texture);
+    }
+    canvas
+}
+
+/// Composites server decorations onto an existing full-size RGBA8 map canvas.
+///
+/// Each icon covers an 8x8 map-pixel cell centered at `64 + x / 2.0` and
+/// `64 + y / 2.0`, with the source artwork flipped vertically and rotated
+/// clockwise by `rotation * 22.5°`. The ARGB colour field tints the icon's RGB
+/// channels.
+pub fn composite_decorations(
+    canvas: &mut [u8],
+    decorations: &[MapDecoration],
+    mut texture: impl FnMut(&str) -> Option<MapIconTexture>,
+) {
+    if canvas.len() != (MAP_IMAGE_SIDE * MAP_IMAGE_SIDE * 4) as usize {
+        return;
     }
     for decoration in decorations {
         let Some(art) = map_decoration_art(decoration.image_type) else {
@@ -58,9 +73,8 @@ pub fn map_canvas(
         let Some(icon) = texture(identifier) else {
             continue;
         };
-        draw_decoration(&mut canvas, decoration, art, &icon);
+        draw_decoration(canvas, decoration, art, &icon);
     }
-    canvas
 }
 
 fn draw_decoration(
@@ -72,17 +86,17 @@ fn draw_decoration(
     let mut sprite = [[0u8; 4]; 64];
     match art {
         MapDecorationArt::Atlas { tile } => {
-            let tile_width = u32::from(icon.width) / 4;
-            let tile_height = u32::from(icon.height) / 4;
-            if tile_width == 0 || tile_height == 0 {
+            let width = u32::from(icon.width);
+            let height = u32::from(icon.height);
+            if width == 0 || height == 0 {
                 return;
             }
-            let origin_x = u32::from(tile % 4) * tile_width;
-            let origin_y = u32::from(tile / 4) * tile_height;
+            let tile_column = u32::from(tile % 4);
+            let tile_row = u32::from(tile / 4);
             for row in 0..8u32 {
-                let source_y = origin_y + (((7 - row) * 2 + 1) * tile_height) / 16;
+                let source_y = (height * (tile_row * 16 + (7 - row) * 2 + 1)) / 64;
                 for column in 0..8u32 {
-                    let source_x = origin_x + ((column * 2 + 1) * tile_width) / 16;
+                    let source_x = (width * (tile_column * 16 + column * 2 + 1)) / 64;
                     sprite[(row * 8 + column) as usize] = icon.texel(source_x, source_y);
                 }
             }
@@ -105,24 +119,25 @@ fn draw_decoration(
         }
     }
     let side = MAP_IMAGE_SIDE as i32;
-    let center_x = side / 2 + i32::from(decoration.x) / 2;
-    let center_y = side / 2 + i32::from(decoration.y) / 2;
-    let left = center_x - 4;
-    let top = center_y - 4;
+    let center_x = f64::from(side) / 2.0 + f64::from(decoration.x) / 2.0;
+    let center_y = f64::from(side) / 2.0 + f64::from(decoration.y) / 2.0;
     let angle = f64::from(decoration.rotation & 0x0f) * (std::f64::consts::PI / 8.0);
     let (sin, cos) = angle.sin_cos();
-    for row in 0..8i32 {
-        let y = top + row;
+    let extent = 4.0 * (sin.abs() + cos.abs());
+    let min_x = (center_x - extent).floor() as i32 - 1;
+    let max_x = (center_x + extent).ceil() as i32 + 1;
+    let min_y = (center_y - extent).floor() as i32 - 1;
+    let max_y = (center_y + extent).ceil() as i32 + 1;
+    for y in min_y..=max_y {
         if !(0..side).contains(&y) {
             continue;
         }
-        for column in 0..8i32 {
-            let x = left + column;
+        for x in min_x..=max_x {
             if !(0..side).contains(&x) {
                 continue;
             }
-            let dx = f64::from(column) + 0.5 - 4.0;
-            let dy = f64::from(row) + 0.5 - 4.0;
+            let dx = f64::from(x) + 0.5 - center_x;
+            let dy = f64::from(y) + 0.5 - center_y;
             let source_x = (dx * cos + dy * sin + 4.0).floor() as i32;
             let source_y = (-dx * sin + dy * cos + 4.0).floor() as i32;
             if !(0..8).contains(&source_x) || !(0..8).contains(&source_y) {
@@ -140,14 +155,14 @@ fn draw_decoration(
             }
             let destination_alpha = u32::from(canvas[target + 3]);
             let inverse = 255 - alpha;
-            let output_alpha = (alpha * 255 + destination_alpha * inverse) / 255;
-            for channel in 0..3 {
-                let source = u32::from(pixel[channel]) * alpha;
-                let destination =
-                    u32::from(canvas[target + channel]) * destination_alpha * inverse / 255;
-                canvas[target + channel] = ((source + destination) / output_alpha.max(1)) as u8;
+            let alpha_numerator = alpha * 255 + destination_alpha * inverse;
+            for index in 0..3 {
+                let source = u32::from(pixel[index]) * alpha * 255;
+                let destination = u32::from(canvas[target + index]) * destination_alpha * inverse;
+                let value = (source + destination + alpha_numerator / 2) / alpha_numerator;
+                canvas[target + index] = value.min(255) as u8;
             }
-            canvas[target + 3] = output_alpha as u8;
+            canvas[target + 3] = ((alpha_numerator + 127) / 255) as u8;
         }
     }
 }
@@ -233,6 +248,21 @@ mod tests {
     }
 
     #[test]
+    fn odd_offsets_keep_half_pixel_centers() {
+        let icon = texture(8, 8, |_, _| [255, 255, 255, 255]);
+        let left = map_canvas(&pixels(), &[decoration(17, -1, 0, 0, -1)], true, |_| {
+            Some(icon.clone())
+        });
+        let right = map_canvas(&pixels(), &[decoration(17, 1, 0, 0, -1)], true, |_| {
+            Some(icon.clone())
+        });
+        assert_eq!(pixel(&left, 59, 64), [255, 255, 255, 255]);
+        assert_eq!(pixel(&left, 67, 64), [0, 0, 0, 0]);
+        assert_eq!(pixel(&right, 59, 64), [0, 0, 0, 0]);
+        assert_eq!(pixel(&right, 67, 64), [255, 255, 255, 255]);
+    }
+
+    #[test]
     fn tint_uses_argb_rgb_channels_and_ignores_alpha() {
         let icon = texture(8, 8, |_, _| [200, 100, 50, 255]);
         let canvas = map_canvas(
@@ -246,6 +276,46 @@ mod tests {
         assert_eq!(center[1], 50);
         assert_eq!(center[2], 0);
         assert_eq!(center[3], 255);
+    }
+
+    #[test]
+    fn atlas_tiles_cover_full_texture_dimensions_when_not_divisible_by_four() {
+        let icon = texture(34, 34, |x, y| {
+            if x == 33 && y == 33 {
+                [0, 255, 0, 255]
+            } else {
+                [0; 4]
+            }
+        });
+        let canvas = map_canvas(&pixels(), &[decoration(15, 0, 0, 0, -1)], true, |_| {
+            Some(icon.clone())
+        });
+        assert_eq!(pixel(&canvas, 67, 60), [0, 255, 0, 255]);
+    }
+
+    #[test]
+    fn rotated_decorations_cover_pixels_outside_the_unrotated_cell() {
+        let icon = texture(8, 8, |_, _| [255, 255, 255, 255]);
+        let canvas = map_canvas(&pixels(), &[decoration(17, 0, 0, 2, -1)], true, |_| {
+            Some(icon.clone())
+        });
+        assert_eq!(pixel(&canvas, 59, 64), [255, 255, 255, 255]);
+    }
+
+    #[test]
+    fn translucent_overlaps_keep_source_rgb_and_exact_alpha() {
+        let icon = texture(8, 8, |_, _| [255, 255, 255, 128]);
+        let canvas = map_canvas(
+            &pixels(),
+            &[decoration(17, 0, 0, 0, -1), decoration(17, 0, 0, 0, -1)],
+            true,
+            |_| Some(icon.clone()),
+        );
+        assert_eq!(pixel(&canvas, 64, 64), [255, 255, 255, 192]);
+        let single = map_canvas(&pixels(), &[decoration(17, 0, 0, 0, -1)], true, |_| {
+            Some(icon.clone())
+        });
+        assert_eq!(pixel(&single, 64, 64), [255, 255, 255, 128]);
     }
 
     #[test]

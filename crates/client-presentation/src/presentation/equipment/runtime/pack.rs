@@ -436,6 +436,7 @@ impl EquipmentRuntime {
     /// Installs the session's pack layer, or removes it. `locations` parallel the catalog's
     /// textures (the pages `pack_rasters` produced).
     pub fn set_pack_layer(&mut self, layer: Option<PackEquipmentLayer>) {
+        self.map_texture_generation = self.map_texture_generation.wrapping_add(1);
         self.clear_shield_patterns();
         self.trims.clear();
         self.rigs.selections.clear();

@@ -364,6 +364,60 @@ fn empty_map_pixels_draw_a_checkerboard_without_replacing_transparent_colors() {
 }
 
 #[test]
+fn translucent_decoration_blends_over_the_held_map_checkerboard() {
+    let ((mut stream, mut equipment, _artwork, _input), entities) =
+        super::native_tests::fixture_with_clock(Some(assets::facts::FILLED_MAP_IDENTIFIER), false);
+    update(&mut stream, 266, 0, &[0x00563412]);
+    let icon_pixels: Arc<[u8]> = [255, 0, 0, 128].repeat(64).into();
+    let catalog = Arc::new(
+        assets::RuntimeEquipmentCatalog::from_parts(
+            [7; 32],
+            vec![],
+            vec![assets::EquipmentTexture {
+                identifier: assets::entity::MAP_STRUCTURE_TEXTURE_IDENTIFIERS[0].into(),
+                width: 8,
+                height: 8,
+                rgba8: icon_pixels,
+            }],
+        )
+        .unwrap(),
+    );
+    equipment.set_pack_layer(Some((entities, Some(catalog), vec![None])));
+    let decoration = protocol::MapDecoration {
+        image_type: 17,
+        rotation: 0,
+        x: 0,
+        y: 0,
+        color: -1,
+    };
+    stream
+        .submit(
+            stream.committed_sequence() + 1,
+            protocol::WorldEvent::MapData(protocol::MapDataEvent {
+                map_id: 266,
+                initialized_ids: Default::default(),
+                start_x: 0,
+                start_y: 0,
+                width: 0,
+                height: 0,
+                pixels: Default::default(),
+                decorations: Some(vec![decoration].into()),
+            }),
+        )
+        .unwrap();
+    let mut cache = MapCache::default();
+    let atlas = cache
+        .image(&stream, 0, map_ref(266), Some(&equipment))
+        .unwrap();
+    let rgba8 = atlas.rgba8.joined();
+    let offset = (60 * protocol::MAP_IMAGE_SIDE as usize + 60) * 4;
+    assert_eq!(&rgba8[offset..offset + 4], &[240, 0, 0, 136]);
+    let untouched = (68 * protocol::MAP_IMAGE_SIDE as usize + 68) * 4;
+    assert_eq!(&rgba8[untouched..untouched + 4], &[0, 0, 0, 16]);
+    assert_eq!(&rgba8[..4], &[0x12, 0x34, 0x56, 0]);
+}
+
+#[test]
 fn map_initialization_saves_parent_maps_without_pixels_for_either_hand() {
     for java in [false, true] {
         let (mut stream, mut equipment, artwork, mut input) =

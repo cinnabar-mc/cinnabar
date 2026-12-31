@@ -2,6 +2,17 @@
 use super::*;
 
 #[test]
+fn pack_layer_replacements_advance_map_texture_generation() {
+    let (mut runtime, _, _) = block_fixture();
+    let initial = runtime.map_texture_generation();
+    runtime.set_pack_layer(None);
+    let first = runtime.map_texture_generation();
+    assert_ne!(first, initial);
+    runtime.set_pack_layer(None);
+    assert_ne!(runtime.map_texture_generation(), first);
+}
+
+#[test]
 fn item_meshes_and_map_planes_preserve_every_reserved_cosmetic_geometry() {
     let cosmetics: Vec<_> = (0..cosmetics::MAX_ITEMS)
         .map(|index| {

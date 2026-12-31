@@ -235,6 +235,8 @@ pub struct EquipmentRuntime {
     dial_frames: inventory::DialFrames,
     /// Whether server-pack held models may replace their ordinary item sprites.
     show_custom_item_models: bool,
+    /// Advances whenever the pack layer is replaced so map canvases invalidate.
+    map_texture_generation: u64,
 }
 
 impl EquipmentRuntime {
@@ -436,6 +438,7 @@ impl EquipmentRuntime {
             logged_misses: Default::default(),
             poses: PoseCaches::default(),
             layers: Vec::new(),
+            map_texture_generation: 0,
         };
         (runtime, artwork, geometries)
     }
