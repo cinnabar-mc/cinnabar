@@ -611,12 +611,9 @@ jobs:
           status=0
           target/debug/devtool instruction-budgets "${args[@]}" || status=$?
           # A budget failure can still leave a complete build record.
-          messages="$RUNNER_TEMP/complete-cargo-units.jsonl"
-          if ! {
-            python3 .github/actions/build-cache/cache.py combine-cargo-messages \
-              "$RUNNER_TEMP/cargo-units.jsonl" "$CINNABAR_PERF_CARGO_MESSAGES" > "$messages" &&
-              printf 'cargo-messages=%s\n' "$messages" >> "$GITHUB_OUTPUT"
-          }; then
+          if ! python3 .github/actions/build-cache/cache.py install-cargo-units \
+            "$RUNNER_TEMP/cargo-units.jsonl" "$CINNABAR_PERF_CARGO_MESSAGES" \
+            "$RUNNER_TEMP/complete-cargo-units.jsonl"; then
             echo "::warning::Keeping every Cargo unit because the complete performance build record is unavailable"
           fi
           exit "$status"
@@ -637,7 +634,7 @@ jobs:
           key: ${{ steps.rust-cache.outputs.key }}
           bucket: ${{ steps.rust-cache.outputs.bucket }}
           paths: ${{ steps.rust-cache.outputs.paths }}
-          cargo-messages: ${{ steps.budgets.outputs.cargo-messages }}
+          cargo-messages: ${{ runner.temp }}/complete-cargo-units.jsonl
 
   go:
     permissions:

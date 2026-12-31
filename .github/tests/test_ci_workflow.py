@@ -155,8 +155,17 @@ class GuardrailTests(unittest.TestCase):
             ("perf truncated", debug, perf_unit, 0, False, False),
             ("debug malformed", debug_unit + "invalid\n" + finished, perf, 0, False, False),
             ("perf failed", debug, perf.replace('"success":true', '"success":false'), 7, False, False),
-            ("output error", debug, perf, 0, True, True),
-            ("output error with budget failure", debug, perf, 7, True, True),
+            ("malformed filenames", debug_unit + '{"reason":"compiler-artifact","filenames":[1]}\n' + finished,
+             perf, 7, False, False),
+            ("missing script output", debug,
+             perf_unit + '{"reason":"build-script-executed"}\n' + finished, 0, False, False),
+            ("unidentified script output", debug,
+             perf_unit + '{"reason":"build-script-executed","out_dir":"."}\n' + finished, 0, False, False),
+            ("irrelevant diagnostic fields", debug_unit + '{"reason":"compiler-message","filenames":[1]}\n' + finished,
+             perf, 0, True, False),
+            ("Unicode separator", debug.replace("libdemo", "libdemo\u2028"), perf, 0, True, False),
+            ("GitHub output error", debug, perf, 0, True, True),
+            ("GitHub output error with budget failure", debug, perf, 7, True, True),
         )
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -188,16 +197,20 @@ class GuardrailTests(unittest.TestCase):
                             path.write_text(messages)
                     perf_file.unlink(missing_ok=True)
                     output.write_text("")
+                    combined.write_text("old pruning input")
                     env = {**os.environ, "RUNNER_TEMP": directory, "GITHUB_OUTPUT": str(blocked_output if blocked else output),
                            "PULL_REQUEST": "", "CINNABAR_PERF_CARGO_MESSAGES": str(perf_file), "CHECK_STATUS": str(status)}
                     result = subprocess.run(["bash", "-e", "-c", script], cwd=root, env=env, capture_output=True, text=True)
                     self.assertEqual(result.returncode, status, result.stderr)
-                    expected_output = f"cargo-messages={combined}\n" if complete and not blocked else ""
-                    self.assertEqual(output.read_text(), expected_output)
-                    self.assertEqual(combined.read_text(), debug_messages + perf_messages if complete else "")
-                    self.assertEqual("Keeping every Cargo unit" in result.stdout, blocked or not complete)
+                    self.assertEqual(output.read_text(), "")
+                    self.assertEqual(combined.exists(), complete)
+                    if complete:
+                        debug_artifact, perf_artifact = map(json.loads, combined.read_text().splitlines())
+                        self.assertEqual(debug_artifact["filenames"], json.loads(debug_messages.split("\n", 1)[0])["filenames"])
+                        self.assertEqual(perf_artifact["out_dir"], json.loads(perf_messages.split("\n", 1)[0])["out_dir"])
+                    self.assertEqual("Keeping every Cargo unit" in result.stdout, not complete)
         save = step("perf-budgets", "Save Rust build cache")
-        self.assertIn("cargo-messages: ${{ steps.budgets.outputs.cargo-messages }}", save)
+        self.assertIn("cargo-messages: ${{ runner.temp }}/complete-cargo-units.jsonl", save)
 
     def test_linux_go_tests_always_use_the_race_detector(self):
         """A race found only after a merge would reach main first."""
