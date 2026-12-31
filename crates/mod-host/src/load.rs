@@ -481,7 +481,7 @@ impl ModGrants {
 /// Compiles executable bytes and checks their imports and callbacks without running them.
 fn check_executable(bytes: &[u8]) -> Result<()> {
     let (engine, _ticker, workers) =
-        execution::engine_with_policy(execution::EnginePolicy::current())?;
+        execution::engine_with_policy(execution::EnginePolicy::current(), true)?;
     Instance::check(&engine, workers, bytes)
 }
 

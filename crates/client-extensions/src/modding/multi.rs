@@ -642,21 +642,33 @@ fn claim_controls(
     }
 }
 
+/// A sole host owns the panel and has no earlier key claims to filter.
+fn sole_host_controls(
+    mut frame: ControlFrame,
+    panel_open: bool,
+    chat: &[ControlEvent],
+) -> ControlFrame {
+    frame.panel_open &= panel_open;
+    let limit = ui::mod_panel::MAX_PANEL_EVENTS;
+    frame.events.truncate(limit);
+    frame
+        .events
+        .extend(chat.iter().take(limit - frame.events.len()).cloned());
+    frame
+}
+
 /// Host-owned input shared by every mod in one frame.
 pub struct FrameInput<'a> {
     pub pressed: bool,
-    pub controls: &'a ControlFrame,
+    pub controls: ControlFrame,
     /// The panel owner whose native editor owned this frame's keys when they were routed.
     pub native_editing: Option<usize>,
     /// Every mod's committed cues from the previous frame.
     pub previous_cues: &'a [ModCue],
     /// Captured once from the current local session, delivered only to granted components.
-    pub player_state: Option<&'a PlayerStateSnapshot>,
-    pub world_observation: Option<&'a mod_host::WorldObservation>,
-    pub modules: Option<&'a mod_host::module_observations::ModuleObservations>,
-    pub fps: Option<f32>,
-    pub sidebar: Option<&'a mod_host::SidebarSnapshot>,
-    pub chat: &'a [mod_host::ObservedChatMessage],
+    pub player_state: Option<std::sync::Arc<PlayerStateSnapshot>>,
+    /// Invalid native facts are reported to each affected host before dispatch.
+    pub observations: anyhow::Result<mod_host::FrameObservations>,
     /// Clicked chat-action spans, reported only to [`ModHosts::chat_action_owner`].
     pub chat_events: &'a [ControlEvent],
     /// Camera and use-control facts; each import checks its own grant.
@@ -714,32 +726,42 @@ pub fn run_frame_callbacks(
         );
     }
     // Sample key claims in load order before any callback can replace its reservations.
-    let mut claimed = Vec::new();
-    let mut controls: Vec<_> = (0..runtime.host_count())
-        .map(|index| {
-            let host = runtime.host(index);
-            if !host.is_active() {
-                return None;
-            }
-            let chat_events = if chat_owner == Some(index) {
+    let mut single;
+    let mut multiple;
+    let controls: &mut [_] = if runtime.host_count() == 1 {
+        let host = runtime.host(0);
+        single = [host.is_active().then(|| {
+            let chat = if chat_owner == Some(0) {
                 input.chat_events
             } else {
                 &[]
             };
-            let mut controls =
-                claim_controls(input.controls, &claimed, index == owner, chat_events);
-            controls.panel_open = input.controls.panel_open && index == owner && host.panel_open();
-            claimed.extend(host.reserved_keys().iter().cloned());
-            Some(controls)
-        })
-        .collect();
-    let observations = mod_host::FrameObservations::new(
-        input.world_observation.cloned(),
-        input.fps,
-        input.sidebar,
-        input.chat,
-        input.modules.cloned().unwrap_or_default(),
-    );
+            sole_host_controls(input.controls, host.panel_open(), chat)
+        })];
+        &mut single
+    } else {
+        let mut claimed = Vec::new();
+        multiple = (0..runtime.host_count())
+            .map(|index| {
+                let host = runtime.host(index);
+                if !host.is_active() {
+                    return None;
+                }
+                let chat_events = if chat_owner == Some(index) {
+                    input.chat_events
+                } else {
+                    &[]
+                };
+                let mut controls =
+                    claim_controls(&input.controls, &claimed, index == owner, chat_events);
+                controls.panel_open =
+                    input.controls.panel_open && index == owner && host.panel_open();
+                claimed.extend(host.reserved_keys().iter().cloned());
+                Some(controls)
+            })
+            .collect::<Vec<_>>();
+        &mut multiple
+    };
     for offset in 0..runtime.host_count() {
         let index = (first + offset) % runtime.host_count();
         let Some(mut controls) = controls[index].take() else {
@@ -763,9 +785,9 @@ pub fn run_frame_callbacks(
         let player_state = host
             .grants()
             .player_state
-            .then(|| input.player_state.cloned())
+            .then(|| input.player_state.clone())
             .flatten();
-        let observations = match &observations {
+        let observations = match &input.observations {
             Ok(frame) => frame,
             Err(error) => {
                 failed(index, format!("{error:#}"));
