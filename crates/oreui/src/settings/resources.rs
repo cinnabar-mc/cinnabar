@@ -9,6 +9,7 @@ use crate::images::{BASE_PACK_IMAGE, CHEVRON_DOWN_IMAGE, CHEVRON_UP_IMAGE, MISSI
 use launcher::global_resources::{Action, Snapshot};
 use launcher::menu::{
     MenuAction, MenuView, settings_options::SettingsGroup, settings_sections::SettingSection,
+    settings_storage::has_file_picker,
 };
 use ui_engine::engine::screen::PaintError;
 
@@ -51,7 +52,8 @@ fn draw_sections(
         "Change how your worlds look.",
         content.view.modified_in(group),
     )?;
-    toolbar(content, snapshot)?;
+    let can_import = has_file_picker(content.view.settings_options.platform());
+    toolbar(content, snapshot, can_import)?;
     reveal(content, motion.pending_fraction, false, |content| {
         note(
             content,
@@ -100,7 +102,11 @@ fn draw_sections(
                 empty(
                     content,
                     "No imported packs",
-                    "Import a .mcpack, .mcaddon or Java Edition pack to add your own textures.",
+                    if can_import {
+                        "Import a .mcpack, .mcaddon or Java Edition pack to add your own textures."
+                    } else {
+                        "Importing resource packs is unavailable on iOS."
+                    },
                 )
             })?;
             pack_cards(content, snapshot, motion, Group::Available)
@@ -179,22 +185,26 @@ fn pack_cards(
     })
 }
 
-fn toolbar(content: &mut Content<'_, '_>, snapshot: &Snapshot) -> Result<(), PaintError> {
-    actions(
-        content,
-        &[
-            (
-                "Import pack",
-                Variant::Secondary,
-                (!snapshot.busy).then_some(command(Action::Import)),
-            ),
-            (
-                "Apply changes",
-                Variant::Primary,
-                snapshot.can_apply().then_some(command(Action::Apply)),
-            ),
-        ],
-    )?;
+fn toolbar(
+    content: &mut Content<'_, '_>,
+    snapshot: &Snapshot,
+    can_import: bool,
+) -> Result<(), PaintError> {
+    let apply = (
+        "Apply changes",
+        Variant::Primary,
+        snapshot.can_apply().then_some(command(Action::Apply)),
+    );
+    if can_import {
+        let import = (
+            "Import pack",
+            Variant::Secondary,
+            (!snapshot.busy).then_some(command(Action::Import)),
+        );
+        actions(content, &[import, apply])?;
+    } else {
+        actions(content, &[apply])?;
+    }
     content.y += content.canvas.r(1.2);
     Ok(())
 }

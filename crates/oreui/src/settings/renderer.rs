@@ -8,7 +8,7 @@ use super::super::widgets::{self, Variant};
 use super::Content;
 use launcher::menu::{
     MenuAction, RendererChoice,
-    settings_storage::{StorageAction, StorageFolder},
+    settings_storage::{StorageAction, StorageFolder, has_file_picker},
     shader_pack_status::{PackIssue, pack_label},
 };
 use launcher::shader_options::Action;
@@ -147,7 +147,16 @@ pub(super) fn shaders(content: &mut Content<'_, '_>) -> Result<(), PaintError> {
             },
         )?;
     }
-    if view.storage.accepts_file_drops || view.storage.opens_folders {
+    if !has_file_picker(view.settings_options.platform()) {
+        super::resources::caption(
+            content,
+            concat!(
+                "In Files, copy the shader .zip to ",
+                launcher::product_name!(),
+                "/data/shaderpacks. Create the folder if needed, then reopen Shaders."
+            ),
+        )
+    } else if view.storage.accepts_file_drops || view.storage.opens_folders {
         drop_zone(content)
     } else {
         super::resources::actions(

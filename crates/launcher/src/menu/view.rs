@@ -714,7 +714,7 @@ impl MenuView {
             .filter(|_| self.input_owner() == MenuInputOwner::JoinRequest)
     }
 
-    /// Whether Settings lists `section`: Server only over a world, Game only in the host's world.
+    /// Whether this platform and session offer the section in Settings and search.
     pub fn settings_section_shown(
         &self,
         section: super::settings_sections::SettingSection,
@@ -723,6 +723,7 @@ impl MenuView {
         match section {
             SettingSection::Server => self.over_world,
             SettingSection::Game => self.world_settings.is_some(),
+            SettingSection::Mods => crate::mods::supported(self.settings_options.platform()),
             _ => true,
         }
     }

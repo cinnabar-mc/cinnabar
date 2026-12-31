@@ -1,4 +1,6 @@
 //! Import buttons open the platform file picker on their worker thread.
+#[cfg(not(any(windows, target_os = "android", target_os = "macos")))]
+use launcher::graphics_backend::Platform;
 use std::path::{Path, PathBuf};
 mod picked;
 pub use picked::PickedFile;
@@ -85,8 +87,10 @@ fn save_dialog(filter: &Filter, default_name: &str) -> Result<Option<PathBuf>, S
     }
     #[cfg(not(any(windows, target_os = "android", target_os = "macos")))]
     {
-        run_tools(save_tool_commands(filter, default_name), filter)
-            .map(|output| output_path(&output))
+        run_tools(Platform::current(), filter, || {
+            save_tool_commands(filter, default_name)
+        })
+        .map(|output| output_path(&output))
     }
 }
 
@@ -156,7 +160,9 @@ fn choose(
     #[cfg(target_os = "macos")]
     let paths = super::macos::pick_files(filter.title, multiple);
     #[cfg(not(any(windows, target_os = "android", target_os = "macos")))]
-    let paths = output_paths(&run_tools(tool_commands(filter, multiple), filter)?);
+    let paths = output_paths(&run_tools(Platform::current(), filter, || {
+        tool_commands(filter, multiple)
+    })?);
     #[cfg(not(any(windows, target_os = "android")))]
     selected(filter, paths, group_limit)
         .map(|paths| paths.into_iter().map(PickedFile::from).collect())
@@ -215,12 +221,19 @@ fn windows_filter(filter: &Filter) -> String {
     format!("{}\0{}\0\0", filter.name, patterns(filter).join(";"))
 }
 
-/// The output of the first picker tool that launches; a launched tool's failure counts as
-/// cancellation, which outputs nothing.
+/// Only request desktop tools on platforms that can launch them. The first tool to launch
+/// supplies the selection, with empty output on cancellation.
 #[cfg(not(any(windows, target_os = "android", target_os = "macos")))]
-fn run_tools(commands: Vec<Command>, filter: &Filter) -> Result<Vec<u8>, String> {
+fn run_tools(
+    platform: Platform,
+    filter: &Filter,
+    commands: impl FnOnce() -> Vec<Command>,
+) -> Result<Vec<u8>, String> {
+    if !launcher::menu::settings_storage::has_file_picker(platform) {
+        return Err("The file picker is unavailable on iOS.".to_owned());
+    }
     let mut launch_error = None;
-    for mut command in commands {
+    for mut command in commands() {
         match command.output() {
             Ok(output) if output.status.success() => return Ok(output.stdout),
             Ok(_) => return Ok(Vec::new()),
@@ -544,7 +557,26 @@ mod tests {
         );
     }
 
-    #[cfg(all(unix, not(any(target_os = "android", target_os = "macos"))))]
+    #[cfg(not(any(windows, target_os = "android", target_os = "macos")))]
+    #[test]
+    fn ios_rejects_the_picker_before_requesting_desktop_tools_or_drop_hints() {
+        let mut requested = false;
+        let error = run_tools(Platform::Ios, &PACKS, || {
+            requested = true;
+            vec![Command::new("cinnabar-no-such-picker")]
+        })
+        .unwrap_err();
+        assert!(!requested, "{error}");
+        assert!(
+            error.contains("iOS") && !error.contains(PACKS.unavailable_hint),
+            "{error}"
+        );
+    }
+
+    #[cfg(all(
+        unix,
+        not(any(target_os = "android", target_os = "macos", target_os = "ios"))
+    ))]
     #[test]
     fn a_missing_tool_falls_through_and_a_cancelled_one_stops() {
         let shell = |script: &str| {
@@ -554,20 +586,20 @@ mod tests {
         };
         let missing = || Command::new("cinnabar-no-such-picker");
         assert_eq!(
-            run_tools(
-                vec![
-                    missing(),
-                    shell("printf '/packs/a.mcpack\\n/packs/b.mcpack\\n'")
-                ],
-                &PACKS
-            ),
+            run_tools(Platform::Linux, &PACKS, || vec![
+                missing(),
+                shell("printf '/packs/a.mcpack\\n/packs/b.mcpack\\n'")
+            ]),
             Ok(b"/packs/a.mcpack\n/packs/b.mcpack\n".to_vec())
         );
         assert_eq!(
-            run_tools(vec![shell("exit 1"), shell("echo /packs/b.mcpack")], &PACKS),
+            run_tools(Platform::Linux, &PACKS, || vec![
+                shell("exit 1"),
+                shell("echo /packs/b.mcpack")
+            ]),
             Ok(Vec::new())
         );
-        let error = run_tools(vec![missing()], &PACKS).unwrap_err();
+        let error = run_tools(Platform::Linux, &PACKS, || vec![missing()]).unwrap_err();
         assert!(error.contains(PACKS.unavailable_hint), "{error}");
     }
 }

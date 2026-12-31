@@ -141,6 +141,29 @@ fn labels(nodes: &[ui::UiNode]) -> Vec<String> {
 }
 
 #[test]
+fn ios_keeps_apply_without_offering_the_resource_pack_picker() {
+    use launcher::graphics_backend::Platform;
+    let mut view = view(Snapshot {
+        applied_selection: Some(vec![selection(&pack())]),
+        ..Snapshot::default()
+    });
+    for (platform, import) in [(Platform::Ios, false), (Platform::Android, true)] {
+        Arc::make_mut(&mut view.settings_options).set_platform(platform);
+        let (hits, nodes) = render(&view, 800.0);
+        let has = |action| hits.iter().any(|(hit, _)| *hit == command(action));
+        assert_eq!(has(Action::Import), import, "{platform:?}");
+        assert!(has(Action::Apply));
+        if !import {
+            let text = labels(&nodes).join(" ");
+            assert!(
+                text.contains("iOS") && !text.contains("Import a .mcpack"),
+                "{text}"
+            );
+        }
+    }
+}
+
+#[test]
 fn active_pack_details_expand_without_giving_the_base_pack_remove_or_sort_actions() {
     let pack = pack();
     let mut snapshot = Snapshot {

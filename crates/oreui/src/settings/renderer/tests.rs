@@ -200,8 +200,39 @@ fn the_import_target_opens_the_picker_with_or_without_file_drops() {
 }
 
 #[test]
+fn ios_shows_the_files_location_and_keeps_installed_shaders_selectable() {
+    use launcher::install_layout::InstallLayout;
+    let mut view = settings_view(SettingSection::Shaders.definition().name);
+    Arc::make_mut(&mut view.settings_options)
+        .set_platform(launcher::graphics_backend::Platform::Ios);
+    view.shader_packs = Arc::from(["Dusk.zip".to_owned()]);
+    let (actions, labels) = controls(&view);
+    assert!(!actions.contains(&MenuAction::ImportShaderPacks));
+    let layout = InstallLayout::ios(
+        Default::default(),
+        std::path::Path::new(""),
+        Default::default(),
+    );
+    let folder = layout.shader_packs_dir();
+    let path = folder
+        .strip_prefix("Documents")
+        .unwrap()
+        .to_string_lossy()
+        .replace('\\', "/");
+    assert!(labels.iter().any(|text| text.contains(&path)), "{labels:?}");
+    assert!(
+        actions.contains(&MenuAction::SelectRenderer(RendererChoice::ShaderPack(
+            0,
+            view.shader_packs_revision,
+        )))
+    );
+}
+
+#[test]
 fn touch_hosts_offer_a_named_shader_import_button_without_a_folder_shortcut() {
     let mut view = settings_view(SettingSection::Shaders.definition().name);
+    Arc::make_mut(&mut view.settings_options)
+        .set_platform(launcher::graphics_backend::Platform::Android);
     let storage = Arc::make_mut(&mut view.storage);
     storage.accepts_file_drops = false;
     storage.opens_folders = false;

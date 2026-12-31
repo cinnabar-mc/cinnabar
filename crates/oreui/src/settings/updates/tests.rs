@@ -40,6 +40,22 @@ fn render(view: &MenuView, width: f32) -> (Vec<MenuAction>, String) {
     (hits.into_iter().map(|(action, _)| action).collect(), text)
 }
 
+#[test]
+fn ios_hides_the_mod_update_controls_and_heading() {
+    let mut view = MenuView::new(true, "Player".into());
+    view.settings.section = SettingSection::Updates.definition().index;
+    view.updates.active = false;
+    std::sync::Arc::make_mut(&mut view.settings_options)
+        .set_platform(launcher::graphics_backend::Platform::Ios);
+    let (actions, text) = render(&view, 800.0);
+    assert!(!text.contains("Mods"));
+    for option in SettingPanel::ModUpdates.options() {
+        assert!(!actions.iter().any(|action| matches!(action,
+            MenuAction::SettingsOption(index, _) if usize::from(*index) == option.id.index()
+        )));
+    }
+}
+
 /// Manual checks remain available with automatic checks off; busy or in-world clients cannot retry.
 #[test]
 fn check_now_respects_worker_progress_and_the_home_menu_boundary() {
