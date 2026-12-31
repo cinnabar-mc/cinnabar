@@ -629,22 +629,11 @@ fn native_hand_unchanged_sampling_reuses_the_owned_pose_without_work() {
         0.1,
     )
     .unwrap();
-    let animation = Some(actor_animation::AttachableAnimationInput {
-        first_person: true,
-        ..Default::default()
-    });
     let stats = stream.authority().actor_animation_stats();
     let allocated = test_alloc::thread_allocations();
     let [previous, current] = cache
         .native_pose
-        .sample(
-            &stream,
-            &presentation,
-            None,
-            animation,
-            0.1,
-            Some(([0.0; 2], [0.0; 3])),
-        )
+        .sample(&stream, &presentation, 0.1, Some(([0.0; 2], [0.0; 3])))
         .expect("retained sampled native pose");
     assert_eq!(
         test_alloc::thread_allocations() - allocated,

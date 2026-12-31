@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 const HEAD: usize = 2;
 
 /// A live replicated equipment entry, with the fixture helmet and a sword in its registry.
-fn remote_player() -> chunk_pipeline::WorldStream {
+fn remote_actor(kind: protocol::ActorKind) -> chunk_pipeline::WorldStream {
     let mut stream = chunk_pipeline::WorldStream::new(protocol::WorldBootstrap {
         local_player_unique_id: 1,
         local_player_runtime_id: 1,
@@ -25,7 +25,7 @@ fn remote_player() -> chunk_pipeline::WorldStream {
                 dimension: 0,
                 unique_id: 2,
                 runtime_id: 2,
-                kind: owner().kind,
+                kind,
                 position: [0.0; 3],
                 velocity: [0.0; 3],
                 pitch: 0.0,
@@ -61,7 +61,7 @@ fn stack(name: &str) -> protocol::NetworkItemStack {
 fn remote_assembly_follows_movement_and_expires_with_pose_pack_and_slots() {
     use crate::presentation::equipment::RemoteEquipment;
     use protocol::{ArmorEquipmentEvent, EquipmentEvent, WorldEvent};
-    let mut stream = remote_player();
+    let mut stream = remote_actor(owner().kind);
     let armor = |helmet| {
         WorldEvent::ArmorEquipment(Box::new(ArmorEquipmentEvent {
             actor_runtime_id: 2,
@@ -147,6 +147,66 @@ fn remote_assembly_follows_movement_and_expires_with_pose_pack_and_slots() {
     assert_eq!(hits, 0);
     stream.submit(4, armor(Default::default())).unwrap();
     assert_eq!(draw(&mut runtime, &stream, &body, 1.0), (0, equipped - 1));
+}
+
+/// A controller model can supply the helmet's parent on both a player and a stand.
+/// Replacing that model in the same tick must rebind the helmet before the next draw.
+#[test]
+fn pack_equipment_reuses_stationary_roots_and_follows_a_replaced_model() {
+    use super::owner_model_tests::model_layer;
+    let (models, _) = pack_catalog(coat_pack("v.coat=0;"));
+    let model = render_model::find_geometry_index(&models, "geometry.test.coat_helmet").unwrap();
+    let names = ["body", "head"].map(Box::<str>::from);
+    for kind in [
+        owner().kind,
+        protocol::ActorKind::Entity {
+            identifier: "minecraft:armor_stand".into(),
+        },
+    ] {
+        let stream = remote_actor(kind);
+        let owner = stream.authority().actor(2).unwrap();
+        let revision = stream.authority().actor_presentation_revision(2).unwrap();
+        let mut files = stock_shaped_pack();
+        files.retain(|(path, _)| !path.ends_with(".player.json"));
+        let mut geometry: Value = serde_json::from_slice(&files[1].1).unwrap();
+        geometry["minecraft:geometry"][0]["bones"][0]["binding"] = "'head'".into();
+        files[1].1 = serde_json::to_vec(&geometry).unwrap();
+        let (mut runtime, _) = pack_runtime(files);
+        let body = player_body(&mut runtime);
+        let kit = helmet();
+        let mut cache = Default::default();
+        let mut draw = |render: &[actor_animation::RenderTextureLayer], frame_alpha| {
+            runtime.begin_frame();
+            let rig = actor_animation::ActorRigSnapshot {
+                render,
+                animation_variables: actor_animation::ActorAnimationVariables::of_catalog(&models),
+                ..owner_rig(owner, &names, 3)
+            };
+            let animation = EquipmentAnimation {
+                owner,
+                rig: &rig,
+                frame_alpha,
+                delta_seconds: 0.001,
+            };
+            let profile = render_api::CombatVisuals::Legacy112;
+            let selected =
+                runtime.remote_layers(&mut cache, &body, &kit, profile, animation, revision);
+            let fresh = runtime.layers_for_profile(&body, &kit, profile, Some(animation));
+            assert!(selected.layers == fresh.layers);
+            let height = selected.layers[0].submission.input.current_bones[0].translation_scale[1];
+            (cache.hits, height)
+        };
+        let low = [model_layer(model, 8.0)];
+        let high = [model_layer(model, 24.0)];
+        let (hits, start) = draw(&low, 0.1);
+        assert_eq!(hits, 0);
+        assert_eq!(draw(&[model_layer(model, 8.0)], 0.2), (1, start));
+        let (hits, moved) = draw(&high, 0.3);
+        assert_eq!(hits, 1);
+        assert_ne!(moved, start);
+        assert_eq!(draw(&high, 0.4), (2, moved));
+        assert_eq!(draw(&[], 0.5).0, 2);
+    }
 }
 
 /// The fixture helmet authored as stock armour is: a definition only players select, an always
@@ -355,6 +415,8 @@ fn worn_clips_keep_observed_clocks() {
         ("query.get_animation_frame", (None, 0, 3)),
         ("query.main_hand_item_use_duration", (Some(5), 42, 0)),
         ("query.is_using_item", (Some(0), 0, 0)),
+        ("context.is_first_person ? 1.0 : 2.0", (None, 0, 0)),
+        ("query.get_animation_frame * 2.0", (None, 0, 3)),
     ] {
         let mut files = stock_shaped_pack();
         let (_, bytes) = files

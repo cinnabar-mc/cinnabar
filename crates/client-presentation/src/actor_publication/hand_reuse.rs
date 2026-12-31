@@ -8,7 +8,16 @@ use crate::presentation::{actors::ActorRigPresentation, equipment::ActorEquipmen
 use chunk_pipeline::WorldStream;
 use std::sync::Arc;
 
-type AnimationKey = (u32, Option<u32>, u32, bool, bool, Option<(u32, bool)>);
+type AnimationKey = (
+    u32,
+    Option<u32>,
+    u32,
+    bool,
+    bool,
+    Option<(u32, bool)>,
+    bool,
+    bool,
+);
 
 /// The inventory already owns an immutable snapshot. Armor changes alone leave the
 /// two displayed stacks equivalent, even if they arrived in a new snapshot.
@@ -30,7 +39,6 @@ impl PartialEq for HandStacks {
 #[derive(Debug, PartialEq)]
 pub(super) struct ReuseKey {
     revision: client_world::ActorPresentationRevision,
-    rig_revision: actor_animation::PresentationRevision,
     lifetime: actor_animation::ActorLifetimeId,
     profile: render_api::CombatVisuals,
     native_frames: [Option<u32>; 2],
@@ -43,6 +51,7 @@ pub(super) struct ReuseKey {
     java_stack: bool,
     pack: bool,
     scaled: bool,
+    /// Only a sampled owner needs the raw view and physics clocks at final publication.
     sample: (u64, Option<u32>, Option<u32>),
     artwork: Artwork,
     /// A zero frame fraction may draw the completed tick's visibility instead of a sample.
@@ -173,7 +182,6 @@ impl ReuseKey {
             main.is_some() || equipment.off.is_some() || java_mode || rig.hand[0] != rig.hand[1];
         Some(Self {
             revision: stream.authority().actor_presentation_revision(runtime_id)?,
-            rig_revision: rig.presentation_revision,
             lifetime: rig.actor,
             profile: rig.animation_variables.combat_visuals(),
             native_frames: std::array::from_fn(|slot| {
@@ -197,6 +205,8 @@ impl ReuseKey {
                         input.hand_charged,
                         input.off_hand,
                         input.offhand_frame,
+                        input.first_person,
+                        input.is_local_player,
                     )
                 }),
             ),
@@ -267,7 +277,10 @@ impl ReuseKey {
                         return layer.camera_space
                             && (equipment.draws_in_camera_space(item)
                                 || equipment
-                                    .uses_native_item_mesh(&item.identifier, self.java_mode));
+                                    .uses_native_item_mesh(&item.identifier, self.java_mode)
+                                || (self.hand_use.1.is_some()
+                                    && self.native_frames[slot].is_none()
+                                    && equipment.stable_player_icon(item)));
                     }
                     let id = if slot == 0 {
                         crate::presentation::equipment::LAYER_MAIN_HAND
@@ -282,7 +295,7 @@ impl ReuseKey {
                                 .held_models
                                 .iter()
                                 .any(|(draw, _)| draw.input.identity.layer == id))
-                        && equipment.stable_player_model(item, false)
+                        && equipment.stable_model(item, false, true)
                 }
                 _ => false,
             })
@@ -453,10 +466,26 @@ pub(super) struct KeyedSource {
     pub(super) readiness_checked: bool,
 }
 
-/// One item admitted by the builder suffices even if the other hand or arm is animated.
+impl KeyedSource {
+    /// Camera-space items compare their actual swing, equip, use and visibility separately.
+    /// A late camera turn or physics fraction need not evict their checked artwork.
+    pub(super) fn matches_ready(
+        &mut self,
+        next: &ReuseKey,
+        source: &HandSource,
+        presentation: &ActorRigPresentation,
+    ) -> bool {
+        if self.reusable && !self.key.samples_owner(source) {
+            self.key.sample = next.sample;
+        }
+        self.key == *next && self.key.matches_presentation(source, presentation)
+    }
+}
+
+/// One draw admitted by the builder suffices even if the other hand or arm is animated.
 /// Its placement and poses are checked afresh before relying on the geometry admission.
 #[derive(Clone, Copy, PartialEq)]
-struct ItemAdmission {
+struct DrawAdmission {
     rig: render_model::EntityRigId,
     bones: usize,
     layer: u8,
@@ -469,20 +498,30 @@ struct CheckedPose {
     bones: [Arc<[render_model::RenderBoneTransform]>; 2],
 }
 
-/// Checks the inputs that can change while the item's mesh stays resident. Extreme scales
+/// Checks the inputs that can change while the mesh stays resident. Extreme scales
 /// or pivots take the builder's full affine check. The bounds here only select the shortcut.
-fn item_admission(
+fn draw_admission(
     builder: &super::ActorRigFrameBuilder,
     source: &HandSource,
     fov: f32,
     checked: &mut Option<CheckedPose>,
-) -> Option<(usize, ItemAdmission)> {
-    let (slot, (layer, _)) = source
+) -> Option<(usize, DrawAdmission)> {
+    // Prefer a cheap item bone. A controller-owned arm can also keep geometry
+    // admission while its masks and poses continue to be rebuilt every frame.
+    let (slot, draw, camera, camera_space) = source
         .items
         .iter()
         .enumerate()
-        .find_map(|(slot, item)| Some((slot, item.as_ref()?)))?;
-    let draw = &layer.presentation.submission;
+        .find_map(|(slot, item)| {
+            let (layer, _) = item.as_ref()?;
+            Some((
+                slot + 1,
+                &layer.presentation.submission,
+                layer.java_camera,
+                layer.camera_space,
+            ))
+        })
+        .or_else(|| Some((0, source.body.as_ref()?, source.body_camera, false)))?;
     let input = &draw.input;
     if draw.route != render_model::ActorRigRoute::Compiled
         || !input.identity.is_exact()
@@ -493,9 +532,9 @@ fn item_admission(
     {
         return None;
     }
-    let finite = match layer.java_camera {
+    let finite = match camera {
         Some(camera) => (source.motion * camera).is_finite(),
-        None if layer.camera_space => source.motion.is_finite(),
+        None if camera_space => source.motion.is_finite(),
         None => hand::hand_camera_from_rig(source.presentation.authored_scale, source.motion)
             .iter()
             .flatten()
@@ -506,7 +545,7 @@ fn item_admission(
     }
     let item = (
         slot,
-        ItemAdmission {
+        DrawAdmission {
             rig: input.rig,
             bones: input.previous_bones.len(),
             layer: input.identity.layer,
@@ -557,7 +596,7 @@ fn item_admission(
 
 #[derive(Clone, Copy, PartialEq)]
 enum Admission {
-    Item(ItemAdmission),
+    Draw(DrawAdmission),
     /// The actor pass owns model geometry. Only raster dimensions and projection matter.
     Model(usize),
 }
@@ -594,10 +633,6 @@ impl HandReuse {
             .filter(|source| source.ready_without_builder())
             .and_then(|source| source.presentation.skin_rgba8.as_ref())
             .map(|skin| Admission::Model(skin.len()));
-        let item = source
-            .filter(|_| model.is_none())
-            .zip(fov)
-            .and_then(|(source, fov)| item_admission(builder, source, fov, &mut self.checked_pose));
         let bare = keyed.zip(source).is_some_and(|(keyed, source)| {
             keyed.reusable
                 && keyed.key.stacks.input.main.is_none()
@@ -607,10 +642,14 @@ impl HandReuse {
                     .body_camera
                     .is_some_and(|camera| (source.motion * camera).is_finite())
         });
+        let draw = source
+            .filter(|_| model.is_none() && !bare)
+            .zip(fov)
+            .and_then(|(source, fov)| draw_admission(builder, source, fov, &mut self.checked_pose));
         let key = (
             builder.geometry_revision(),
             fov.map(f32::to_bits),
-            model.or_else(|| item.map(|(_, item)| Admission::Item(item))),
+            model.or_else(|| draw.map(|(_, admitted)| Admission::Draw(admitted))),
         );
         if (key.2.is_some() || (bare && reused))
             && let Some((old, ready)) = self.ready
@@ -625,9 +664,9 @@ impl HandReuse {
             return ready;
         }
         // Only the draw the builder actually accepted can vouch for the next frame.
-        if let Some((slot, _)) = item
+        if let Some((slot, _)) = draw
             && let Some(source) = source
-            && source.submissions()[1 + slot]
+            && source.submissions()[slot]
                 .as_ref()
                 .is_some_and(|draw| builder.can_draw_submission(draw))
         {
@@ -655,15 +694,27 @@ impl HandReuse {
         let (mut recipe, mut source) = self.retained.take()?;
         // A camera-space draw reads the live hand clocks and owner gates, not the
         // actor's sampled bones. Compare stack, stage and dial independently of that motion.
-        let changed = recipe.revision != key.revision
-            || recipe.rig_revision != key.rig_revision
-            || recipe.positive_fraction != key.positive_fraction;
+        let changed =
+            recipe.revision != key.revision || recipe.positive_fraction != key.positive_fraction;
         let update_offhand = recipe.hand_use.0.is_some() || key.hand_use.0.is_some();
         let authored = follows_parent(&source);
         if key.stacks.input.main.is_some() && !authored {
             recipe.revision = key.revision;
-            recipe.rig_revision = key.rig_revision;
             recipe.positive_fraction = key.positive_fraction;
+            // Losing the timing input bypasses a disabled model's explicit icon fallback.
+            // Ordinary items can start and stop using either clock without changing artwork.
+            if recipe.hand_use.1.is_some()
+                && key.hand_use.1.is_none()
+                && [&key.stacks.input.main, &key.stacks.input.off]
+                    .into_iter()
+                    .flatten()
+                    .any(|item| {
+                        !equipment.draws_in_camera_space(item)
+                            && !equipment.uses_native_item_mesh(&item.identifier, key.java_mode)
+                    })
+            {
+                return None;
+            }
             recipe.hand_use = key.hand_use;
             recipe.aspect = key.aspect;
         }
@@ -674,23 +725,16 @@ impl HandReuse {
         let mut posed;
         let mut scale = None;
         let mut pack = None;
-        let mut empty_display = false;
         let samples_owner = key.samples_owner(&source);
         if key.stacks.input.main.is_some()
             && (samples_owner || changed || key.needs_visibility(inputs.stream))
         {
-            let rig = inputs
-                .stream
-                .authority()
-                .actor_rig(key.lifetime.runtime_id)?;
-            let unposed = key.java_mode
-                || hand::draws_in_camera_space(&rig, inputs.equipment_input, equipment);
+            let unposed = key.java_mode || (!authored && !key.scaled);
             if pose.visibility(inputs, unposed) != Some(source.visibility) {
                 return None;
             }
             if key.pack {
                 pack = pose.pack_layers(inputs);
-                empty_display = rig.main_hand_equipped.is_none() && key.stacks.input.off.is_none();
             }
         }
         let native_off_only =
@@ -706,11 +750,8 @@ impl HandReuse {
                     && !EquipmentRuntime::same_hand_parent(
                         &source.presentation.submission,
                         &posed.presentation.submission,
-                        inputs
-                            .stream
-                            .authority()
-                            .actor_rig(key.lifetime.runtime_id)?
-                            .render,
+                        // First-person roots bind to the body alone, unlike remote equipment.
+                        &[],
                     )
                 {
                     return None;
@@ -727,7 +768,8 @@ impl HandReuse {
             source.body_camera = None;
             source.hides_empty_hand = false;
             if let Some(pack) = pack {
-                source.apply_pack(pack, empty_display);
+                // This branch requires an adopted, drawable main stack.
+                source.apply_pack(pack, false);
             }
             source.apply_visibility(source.visibility);
         }

@@ -331,6 +331,43 @@ fn ordinary_swords_reuse_their_artwork_in_both_modes() {
     }
 }
 
+/// A real view revision changes before readiness on each turn. A late physics fraction
+/// then reaches final preparation without changing the sampled swing.
+#[test]
+fn camera_turns_and_late_still_swings_keep_checked_weapon_artwork() {
+    for mut frames in [
+        Frames::new(Some("minecraft:diamond_sword")),
+        pack_player(Some("minecraft:compass"), false),
+    ] {
+        let still = |alpha| actor_animation::LocalSwingProgress {
+            bedrock: [0.0; 2],
+            java: [0.0; 2],
+            frame_alpha: Some(alpha),
+        };
+        frames.stream.sync_local_swing(still(0.0));
+        frames.frame(7, None);
+        for yaw in [0.1, 0.2, 0.3] {
+            let before = (frames.reuses(), frames.hits());
+            let view = frames.stream.authority().actor_view_revision();
+            frames
+                .world
+                .insert_resource(crate::local_player::LocalViewPose::new(
+                    bevy::math::Vec3::new(0.0, 65.62, 0.0),
+                    bevy::math::Quat::from_rotation_y(yaw),
+                ));
+            frames.ready(3, None);
+            assert_ne!(frames.stream.authority().actor_view_revision(), view);
+            assert_eq!(
+                (frames.reuses(), frames.hits()),
+                (before.0 + 1, before.1 + 1)
+            );
+            let late = frames.pack_entities.is_none().then_some(still(yaw));
+            frames.finish(late);
+            assert!(frames.drawn());
+        }
+    }
+}
+
 /// An adopted dial keeps its artwork until its own strip advances, even between ticks.
 #[test]
 fn hand_reuse_tracks_the_held_dial_frame() {
@@ -378,6 +415,25 @@ fn a_retained_sword_rechecks_invalid_placements_and_projection() {
     assert!(!check(&source, Some(1.0)));
 }
 
+/// A controller may rebuild the entire arm without changing its geometry. A malformed
+/// replacement pose must still go back through the builder.
+#[test]
+fn an_unretained_arm_keeps_only_its_geometry_admission() {
+    let mut frames = Frames::new(None);
+    frames.ready(7, None);
+    let mut state = frames.world.resource_mut::<super::super::ActorFrameState>();
+    let mut source = state.hand_source.take().unwrap();
+    let builder = &frames.world.resource::<super::super::HandRigBuilder>().0;
+    let mut reuse = super::super::hand_reuse::HandReuse::default();
+    assert!(reuse.check(builder, Some(&source), None, false, Some(1.0)));
+    source.motion = Mat4::from_rotation_y(0.2);
+    assert!(reuse.check(builder, Some(&source), None, false, Some(1.0)));
+    assert_eq!(reuse.readiness_hits, 1);
+    let body = source.body.as_mut().unwrap();
+    Arc::make_mut(&mut body.input.current_bones)[0].rotation = [0.0; 4];
+    assert!(!reuse.check(builder, Some(&source), None, false, Some(1.0)));
+}
+
 /// Without animation inputs the shield falls back to its icon. A later model selection
 /// still has to sample the native parent, so the fallback cannot stand in for the shield.
 #[test]
@@ -387,6 +443,57 @@ fn shield_icon_fallback_is_not_reused_as_an_authored_draw() {
         frames.frame(millis, None);
     }
     assert_eq!(frames.reuses(), 0);
+}
+
+/// A deliberately disabled server model has a stable icon until its preference changes.
+#[test]
+fn disabled_pack_model_keeps_its_icon_until_models_return() {
+    let (fixture, entities, catalog) = native_tests::fixture_with_files(
+        Some("minecraft:shield"),
+        false,
+        false,
+        true,
+        false,
+        false,
+        |_| {},
+    );
+    let mut frames = Frames::with_fixture((fixture, Arc::clone(&entities)));
+    frames.pack_entities = Some(Arc::new(assets::SessionEntityPack {
+        assets: entities,
+        textures: Arc::from([]),
+        bindings: Arc::from([]),
+        equipment: Some(catalog),
+        material_report: None,
+    }));
+    frames.hand_use.1 = Some(actor_animation::AttachableAnimationInput {
+        first_person: true,
+        is_local_player: true,
+        ..Default::default()
+    });
+    let mut user = ui::UserSettings::default();
+    user.gameplay.default_perspective = semantic_input::PerspectiveMode::FirstPerson;
+    user.video.java_animations = false;
+    user.video.show_custom_item_models = false;
+    frames
+        .world
+        .resource_mut::<crate::camera::CameraSettingsAuthority>()
+        .replace(2, &user)
+        .unwrap();
+    frames.frame(7, None);
+    frames.frame(3, None);
+    assert!(frames.drawn());
+    assert_eq!((frames.reuses(), frames.hits()), (1, 1));
+    user.video.show_custom_item_models = true;
+    frames
+        .world
+        .resource_mut::<crate::camera::CameraSettingsAuthority>()
+        .replace(3, &user)
+        .unwrap();
+    frames.ready(3, None);
+    assert_eq!(frames.reuses(), 1);
+    let state = frames.world.resource::<super::super::ActorFrameState>();
+    assert!(!state.hand_source.as_ref().unwrap().held_models.is_empty());
+    frames.finish(None);
 }
 
 /// Installs the synthetic player's controller as a server override with independent hand gates.
@@ -422,7 +529,8 @@ fn pack_player(main: Option<&str>, gates: bool) -> Frames {
             .iter()
             .any(|layer| layer.pack)
     );
-    let mut frames = Frames::with_fixture(((stream, equipment, pages, input), Arc::clone(&entities)));
+    let mut frames =
+        Frames::with_fixture(((stream, equipment, pages, input), Arc::clone(&entities)));
     frames.pack_entities = Some(Arc::new(assets::SessionEntityPack {
         assets: entities,
         textures: Arc::from([]),

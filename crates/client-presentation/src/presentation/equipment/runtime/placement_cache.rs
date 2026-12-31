@@ -50,7 +50,7 @@ struct Entry {
     assets: Arc<RuntimeEntityAssets>,
     bones: Arc<BodyBones>,
     owner_names: actor_animation::OwnerBoneNames,
-    owner_layers: Vec<OwnerLayer>,
+    owner_layers: OwnerLayers,
     geometry: (u32, u32),
     local: Vec<BoneTransform>,
     hidden: Arc<[u32]>,
@@ -130,12 +130,7 @@ impl PlacementCache {
             && Arc::ptr_eq(&entry.assets, assets)
             && (Arc::ptr_eq(&entry.bones, bones) || entry.bones == *bones)
             && entry.owner_names.matches(owner_names, owner_revision)
-            && entry.owner_layers.len() == owner_draws(owner_layers).count()
-            && entry
-                .owner_layers
-                .iter()
-                .zip(owner_draws(owner_layers))
-                .all(|(a, b)| a.same(b))
+            && entry.owner_layers.matches(owner_layers)
             && entry.geometry == geometry
             && entry.hidden == *hidden
             && entry.scale == scale.map(f32::to_bits)
@@ -190,8 +185,7 @@ impl PlacementCache {
         };
         let poses = [previous, current];
         known_names.retain(owner_names, owner_revision);
-        known_layers.clear();
-        known_layers.extend(owner_draws(owner_layers).map(OwnerLayer::new));
+        known_layers.capture(owner_layers);
         known_local.clear();
         known_local.extend_from_slice(local);
         self.entries.insert(
@@ -223,6 +217,33 @@ impl PlacementCache {
     }
 }
 
+/// Controller roots use the first matching model in draw order. With only the body
+/// available, the submission's own endpoints already identify the entire skeleton.
+#[derive(Default)]
+pub(super) struct OwnerLayers(Vec<OwnerLayer>);
+
+impl OwnerLayers {
+    /// Retains the controller order and the additional skeletons it draws.
+    pub(super) fn capture(&mut self, layers: &[actor_animation::RenderTextureLayer]) {
+        self.0.clear();
+        if owner_models(layers).next().is_some() {
+            self.0.extend(owner_draws(layers).map(OwnerLayer::new));
+        }
+    }
+
+    /// An added, moved or reordered model can change a root's parent.
+    pub(super) fn matches(&self, layers: &[actor_animation::RenderTextureLayer]) -> bool {
+        if self.0.is_empty() {
+            return owner_models(layers).next().is_none();
+        }
+        let mut draws = owner_draws(layers);
+        self.0
+            .iter()
+            .all(|old| draws.next().is_some_and(|layer| old.same(layer)))
+            && draws.next().is_none()
+    }
+}
+
 /// One drawing owner controller layer: the body (`None`), whose poses the owner endpoints
 /// already key, or another model and the pose allocations a root may follow.
 struct OwnerLayer {
@@ -240,12 +261,12 @@ impl OwnerLayer {
         }
     }
 
-    /// Whether `layer` draws the same model, and another model from the same pose allocations.
+    /// A sampled controller can publish fresh allocations for the same endpoints.
     fn same(&self, layer: &actor_animation::RenderTextureLayer) -> bool {
         layer.geometry == self.geometry
             && (self.geometry.is_none()
-                || Arc::ptr_eq(&self.previous, &layer.previous_pose)
-                    && Arc::ptr_eq(&self.current, &layer.pose))
+                || same_model_pose(&self.previous, &layer.previous_pose)
+                    && same_model_pose(&self.current, &layer.pose))
     }
 }
 
@@ -276,6 +297,12 @@ fn local_equal(a: BoneTransform, b: BoneTransform) -> bool {
         && axis_scale.map(f32::to_bits) == b.axis_scale.map(f32::to_bits)
 }
 
+/// Controller pose allocations usually survive a frame, but a fresh sample can be identical.
+fn same_model_pose(a: &Arc<[BoneTransform]>, b: &Arc<[BoneTransform]>) -> bool {
+    Arc::ptr_eq(a, b)
+        || (a.len() == b.len() && a.iter().zip(b.iter()).all(|(a, b)| local_equal(*a, *b)))
+}
+
 /// Compares owner endpoints without requiring stable allocation identities.
 pub(super) fn render_equal(a: &[RenderBoneTransform], b: &[RenderBoneTransform]) -> bool {
     a.len() == b.len()
@@ -299,15 +326,8 @@ pub(super) fn owner_changing(
 ) -> bool {
     (!Arc::ptr_eq(&body.input.previous_bones, &body.input.current_bones)
         && !render_equal(&body.input.previous_bones, &body.input.current_bones))
-        || owner_models(owner_layers).any(|layer| {
-            !Arc::ptr_eq(&layer.previous_pose, &layer.pose)
-                && (layer.previous_pose.len() != layer.pose.len()
-                    || !layer
-                        .previous_pose
-                        .iter()
-                        .zip(layer.pose.iter())
-                        .all(|(a, b)| local_equal(*a, *b)))
-        })
+        || owner_models(owner_layers)
+            .any(|layer| !same_model_pose(&layer.previous_pose, &layer.pose))
 }
 
 /// Inputs after controller evaluation. Material, placement and glint still come from this draw.
@@ -652,13 +672,23 @@ impl WornClocks {
                             self.duration = true;
                         }
                         // Owner locators are tracked separately from the hand's animation clocks.
-                        Query::GetRootLocatorOffset => {}
+                        Query::GetRootLocatorOffset
+                        | Query::IsFirstPerson
+                        | Query::IsLocalPlayer => {}
                         _ => return None,
                     }
                 }
                 Op::LoadVariable(symbol) => {
                     let name = assets.molang_symbols()[symbol as usize].identifier.as_ref();
-                    if name != V::HasTrim.name() && name != V::IsEnchanted.name() {
+                    if name != V::HasTrim.name()
+                        && name != V::IsEnchanted.name()
+                        && !matches!(
+                            name,
+                            "context.is_first_person"
+                                | "context.item_slot"
+                                | "context.is_paperdoll"
+                        )
+                    {
                         return None;
                     }
                 }
@@ -668,6 +698,14 @@ impl WornClocks {
                 | Op::Negate
                 | Op::Not
                 | Op::Truthy
+                | Op::Add
+                | Op::Subtract
+                | Op::Multiply
+                | Op::Divide
+                | Op::Less
+                | Op::LessEqual
+                | Op::Greater
+                | Op::GreaterEqual
                 | Op::Equal
                 | Op::NotEqual
                 | Op::Jump(_)

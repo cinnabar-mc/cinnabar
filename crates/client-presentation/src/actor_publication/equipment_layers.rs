@@ -58,8 +58,8 @@ pub(super) fn attach(
             // One lookup serves both the roots and the style below.
             let frame_layers = render_frame
                 .as_mut()
-                .filter(|frame| {
-                    !local_rig && poses.reads_equipment_layers(frame, runtime_id, runtime_skin)
+                .filter(|_| {
+                    !local_rig && (follows_frame || (runtime_skin.is_some() && emote.is_none()))
                 })
                 .and_then(|frame| {
                     if input.java.is_some() && runtime_skin == Some(true) {

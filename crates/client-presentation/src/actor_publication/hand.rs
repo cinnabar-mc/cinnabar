@@ -433,7 +433,7 @@ pub(super) fn draws_in_camera_space(
 ) -> bool {
     let ordinary = |item: &crate::presentation::equipment::WornItem| {
         item.identifier.as_ref() != assets::facts::FILLED_MAP_IDENTIFIER
-            && equipment.draws_in_camera_space(item)
+            && (equipment.draws_in_camera_space(item) || equipment.stable_player_icon(item))
     };
     rig.held_item_scale.is_none()
         && input.main.as_ref().is_some_and(ordinary)
@@ -496,9 +496,9 @@ pub(super) fn vanilla_hand_source(
             return None;
         }
         let mut icon_fallback = false;
-        // A camera-only pair has already ruled out an authored definition in either hand.
+        // A disabled pack model still selects its icon instead of the ordinary block mesh.
         let modern = item_animation
-            .filter(|_| !unposed)
+            .filter(|_| !unposed || !equipment.draws_in_camera_space(item))
             .and_then(|mut render_input| {
                 render_input.frame_alpha = alpha;
                 let render_input = attachable_hand_input(

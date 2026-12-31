@@ -7,38 +7,40 @@ type RenderPose = Arc<[render_model::RenderBoneTransform]>;
 
 #[derive(Clone, Copy)]
 struct NativePoseInput {
-    consume: Option<u32>,
-    animation: Option<actor_animation::AttachableAnimationInput<'static>>,
     alpha: f32,
     camera: Option<([f32; 2], [f32; 3])>,
     sample_skin: bool,
     visibility_only: bool,
 }
 
-#[derive(PartialEq)]
+#[derive(Clone, Copy, PartialEq)]
 struct PoseKey {
-    /// Actor data such as metadata can change between ticks without touching the rig's tick.
-    revision: Option<client_world::ActorPresentationRevision>,
-    source: Option<SourceKey>,
-    tick: (u32, u64, u64),
+    /// The actor revision covers metadata, the rig and its catalog. The native layer
+    /// sampler reads the camera and local fractions separately, but no hand-use inputs.
+    revision: client_world::ActorPresentationRevision,
+    view: u64,
     actor_alpha: u32,
     physics_alpha: Option<u32>,
-    camera: Option<([f32; 2], [f32; 3])>,
+    body_alpha: Option<u32>,
     sample_skin: bool,
     visibility_only: bool,
 }
 
 impl NativePoseInput {
     /// Fences retained samples and conversions by the same captured inputs.
-    fn key(self, stream: &WorldStream, runtime_id: u64) -> Option<PoseKey> {
-        let rig = stream.authority().actor_rig(runtime_id)?;
+    fn key(
+        self,
+        stream: &WorldStream,
+        rig: &actor_animation::ActorRigSnapshot<'_>,
+    ) -> Option<PoseKey> {
         Some(PoseKey {
-            revision: stream.authority().actor_presentation_revision(runtime_id),
-            source: source_key(stream, self.consume, self.animation, self.alpha),
-            tick: (rig.rig.0, rig.completed_tick, rig.reset_generation),
+            revision: stream
+                .authority()
+                .actor_presentation_revision(rig.actor.runtime_id)?,
+            view: stream.authority().actor_view_revision(),
             actor_alpha: self.alpha.to_bits(),
             physics_alpha: rig.java.local_swing_alpha.map(f32::to_bits),
-            camera: self.camera,
+            body_alpha: rig.java.body_frame_alpha.map(f32::to_bits),
             sample_skin: self.sample_skin,
             visibility_only: self.visibility_only,
         })
@@ -102,17 +104,17 @@ impl NativePoseCache {
                     .authority()
                     .actor(runtime_id)
                     .is_some_and(|actor| rig.animation_variables.uses_legacy_hand(actor)));
+        let input = NativePoseInput {
+            alpha: inputs.alpha,
+            camera: inputs.sampling_camera,
+            sample_skin: false,
+            visibility_only,
+        };
         self.sample_layers(
             inputs.stream,
-            &inputs.presentation,
-            NativePoseInput {
-                consume: inputs.consume_ticks,
-                animation: inputs.item_animation,
-                alpha: inputs.alpha,
-                camera: inputs.sampling_camera,
-                sample_skin: false,
-                visibility_only,
-            },
+            runtime_id,
+            input,
+            input.key(inputs.stream, &rig)?,
         )?;
         Some(self.sampled.as_ref()?.visibility)
     }
@@ -121,11 +123,10 @@ impl NativePoseCache {
     fn sample_layers(
         &mut self,
         stream: &WorldStream,
-        presentation: &ActorRigPresentation,
+        runtime_id: u64,
         input: NativePoseInput,
+        mut key: PoseKey,
     ) -> Option<()> {
-        let runtime_id = presentation.submission.input.identity.runtime_id;
-        let mut key = input.key(stream, runtime_id)?;
         if input.camera.is_some() {
             // A full native sample also serves a later visibility-only consumer.
             if key.visibility_only {
@@ -224,8 +225,6 @@ impl NativePoseCache {
         if let Some([previous, current]) = self.sample(
             inputs.stream,
             &inputs.presentation,
-            inputs.consume_ticks,
-            inputs.item_animation,
             inputs.alpha,
             inputs.sampling_camera,
         ) {
@@ -251,8 +250,6 @@ impl NativePoseCache {
             stream,
             presentation,
             NativePoseInput {
-                consume: None,
-                animation: None,
                 alpha,
                 camera,
                 sample_skin: true,
@@ -288,8 +285,6 @@ impl NativePoseCache {
         &mut self,
         stream: &WorldStream,
         presentation: &ActorRigPresentation,
-        consume: Option<u32>,
-        animation: Option<actor_animation::AttachableAnimationInput<'static>>,
         alpha: f32,
         camera: Option<([f32; 2], [f32; 3])>,
     ) -> Option<[RenderPose; 2]> {
@@ -297,8 +292,6 @@ impl NativePoseCache {
             stream,
             presentation,
             NativePoseInput {
-                consume,
-                animation,
                 alpha,
                 camera,
                 sample_skin: false,
@@ -314,13 +307,14 @@ impl NativePoseCache {
         presentation: &ActorRigPresentation,
         input: NativePoseInput,
     ) -> Option<[RenderPose; 2]> {
-        let key = input.key(stream, presentation.submission.input.identity.runtime_id)?;
+        let runtime_id = presentation.submission.input.identity.runtime_id;
+        let key = input.key(stream, &stream.authority().actor_rig(runtime_id)?)?;
         if input.camera.is_some() && self.key.as_ref() == Some(&key) {
             return self.pose.clone();
         }
         #[cfg(test)]
         let allocated = test_alloc::thread_allocations();
-        self.sample_layers(stream, presentation, input)?;
+        self.sample_layers(stream, runtime_id, input, key)?;
         let sampled = self.sampled.as_ref()?;
         self.held_item_scale = sampled.held_item_scale;
         self.skin_layers = sampled.skin.clone();

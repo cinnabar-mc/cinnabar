@@ -73,12 +73,13 @@ pub(super) fn prepare(
                 (partial_tick, aspect, java_mode, session),
             );
             // A recipe hit still needs the sampled clocks to agree after interaction admission.
-            let same_recipe = ready_keyed.as_ref().is_some_and(|ready| {
-                Some(&ready.key) == reuse_key.as_ref()
-                    && ready_hand_source
-                        .as_ref()
-                        .is_some_and(|source| ready.key.matches_presentation(source, presentation))
-            });
+            let same_recipe = ready_keyed
+                .as_mut()
+                .zip(reuse_key.as_ref())
+                .zip(ready_hand_source.as_ref())
+                .is_some_and(|((ready, next), source)| {
+                    ready.matches_ready(next, source, presentation)
+                });
             // A provisional model can commit once even when its own clock prevents reuse
             // next frame. The sample key includes the camera and both local frame clocks.
             if same_recipe

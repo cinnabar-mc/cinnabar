@@ -21,6 +21,8 @@ struct Retained {
     artwork: Arc<()>,
     key: Key,
     pose: [RenderPose; 2],
+    dials: [Option<assets::icon::dial::DialKind>; 2],
+    roots: Option<placement_cache::OwnerLayers>,
 }
 
 /// Values that combat and accessibility settings overwrite before submission.
@@ -43,9 +45,32 @@ pub(crate) struct Assembly {
 impl EquipmentRuntime {
     /// A shared selection with one geometry and no frame-dependent controller or clip.
     /// The caller still checks the owner, equipment, use stage and parent placement.
-    pub(crate) fn stable_player_model(&mut self, item: &WornItem, worn: bool) -> bool {
-        let Some(Some(source)) = self.shared_player_selection(item, worn) else {
-            return false;
+    pub(crate) fn stable_model(&mut self, item: &WornItem, worn: bool, player: bool) -> bool {
+        let ordinary;
+        let source = if player {
+            let Some(Some(source)) = self.shared_player_selection(item, worn) else {
+                return false;
+            };
+            source
+        } else {
+            // Without a player selection, only a single unconditional definition is
+            // unambiguous. A conditional alternative may read the mob's own state.
+            let candidates = [
+                self.catalog.as_ref(),
+                self.pack.as_ref().and_then(|pack| pack.catalog.as_ref()),
+            ]
+            .into_iter()
+            .flatten()
+            .map(|catalog| catalog.binding_range(&item.identifier).len())
+            .sum::<usize>();
+            if candidates != 1 {
+                return false;
+            }
+            let Some(source) = self.unowned_binding_source(item) else {
+                return false;
+            };
+            ordinary = source;
+            &ordinary
         };
         let binding = &source.catalog.bindings()[source.index];
         if worn
@@ -73,35 +98,61 @@ impl EquipmentRuntime {
             .is_some_and(placement_cache::WornClocks::holds_between_frames)
     }
 
-    /// Only completed draws are retained. Missing artwork and mutable owner selections retry.
+    /// A controller may select no model for this owner, or the user may have disabled
+    /// pack models. Neither choice needs a fresh evaluation to keep drawing its icon.
+    pub(crate) fn stable_player_icon(&self, item: &WornItem) -> bool {
+        match self.shared_player_selection(item, false) {
+            Some(None) => true,
+            Some(Some(source)) => !self.show_custom_item_models && source.from_pack,
+            None => false,
+        }
+    }
+
+    /// Returns whether roots can follow controller models. Missing draws and mutable
+    /// owner selections retry, and a mob cannot borrow a player's selection.
     fn stable_layers(
         &mut self,
         input: &ActorEquipmentInput,
-        id: u64,
+        owner: &client_world::ActorSnapshot,
         layers: &[EquipmentPresentation],
-    ) -> bool {
+    ) -> Option<bool> {
+        let player = matches!(owner.kind, protocol::ActorKind::Player { .. });
+        let mut roots = false;
         let drawn = |layer| {
             layers
                 .iter()
                 .any(|draw| draw.submission.input.identity.layer == layer)
         };
         for (item, layer) in [(&input.main, LAYER_MAIN_HAND), (&input.off, LAYER_OFF_HAND)] {
-            if let Some(item) = item
-                && (!drawn(layer)
-                    || !(self.uses_native_item_mesh(&item.identifier, input.java.is_some())
-                        || matches!(self.shared_player_selection(item, false), Some(None))
-                        || self.stable_player_model(item, false)))
-            {
-                return false;
+            let Some(item) = item else { continue };
+            if !drawn(layer) {
+                return None;
             }
+            if self.uses_native_item_mesh(&item.identifier, input.java.is_some())
+                || (player && self.stable_player_icon(item))
+                || (!player && self.draws_in_camera_space(item))
+            {
+                continue;
+            }
+            if !self.stable_model(item, false, player) {
+                return None;
+            }
+            roots = true;
         }
-        input.armor.iter().enumerate().all(|(slot, item)| {
-            item.as_ref().is_none_or(|item| {
-                drawn(LAYER_HELMET + slot as u8)
-                    && self.stable_player_model(item, true)
-                    && !self.poses.attachments.worn_reads_fraction(id, slot as u8)
-            })
-        })
+        for (slot, item) in input.armor.iter().enumerate() {
+            let Some(item) = item else { continue };
+            if !drawn(LAYER_HELMET + slot as u8)
+                || !self.stable_model(item, true, player)
+                || self
+                    .poses
+                    .attachments
+                    .worn_reads_fraction(owner.runtime_id, slot as u8)
+            {
+                return None;
+            }
+            roots = true;
+        }
+        Some(roots)
     }
 
     /// Reuses unmodified meshes and poses while the caller supplies this frame's styled body.
@@ -115,6 +166,16 @@ impl EquipmentRuntime {
         revision: client_world::ActorPresentationRevision,
     ) -> EquipmentLayers<'a> {
         let rig = animation.rig;
+        // The stack entry expires on a slot change. Resolve dial identifiers only once.
+        let dials = cache.retained.as_ref().map_or_else(
+            || {
+                [&input.main, &input.off].map(|item| {
+                    assets::icon::dial::dial_strip(&item.as_ref()?.identifier)
+                        .map(|strip| strip.kind)
+                })
+            },
+            |old| old.dials,
+        );
         let key = Key {
             revision,
             rig: body.input.rig,
@@ -129,23 +190,23 @@ impl EquipmentRuntime {
                 .is_using_item()
                 .then_some(rig.hand[1].use_ticks),
             unlit: body.light == render_model::pack_actor_light_without_lightmap(),
-            dials: [&input.main, &input.off]
-                .map(|item| item.as_ref().and_then(|item| self.dial_frame(item))),
+            dials: dials.map(|dial| dial.and_then(|kind| self.dial_frames.frame(kind))),
         };
-        let eligible = body.input.identity.layer == ACTOR_LAYER_BODY
-            && input.body.is_none()
-            && matches!(animation.owner.kind, protocol::ActorKind::Player { .. })
-            && !rig
-                .render
-                .iter()
-                .any(|layer| layer.texture_slot == 0 && layer.geometry.is_some());
+        let eligible = body.input.identity.layer == ACTOR_LAYER_BODY && input.body.is_none();
         let mut wearing_elytra = false;
         if eligible
             && cache.retained.as_ref().is_some_and(|old| {
                 old.key == key
                     && Arc::ptr_eq(&old.artwork, &self.poses.resolved.artwork)
-                    && Arc::ptr_eq(&old.pose[0], &body.input.previous_bones)
-                    && Arc::ptr_eq(&old.pose[1], &body.input.current_bones)
+                    && old
+                        .pose
+                        .iter()
+                        .zip([&body.input.previous_bones, &body.input.current_bones])
+                        .all(|(a, b)| Arc::ptr_eq(a, b) || placement_cache::render_equal(a, b))
+                    && old
+                        .roots
+                        .as_ref()
+                        .is_none_or(|roots| roots.matches(rig.render))
             })
         {
             #[cfg(test)]
@@ -178,9 +239,21 @@ impl EquipmentRuntime {
                 self.fill_layers(body, input, profile, Some(animation), &mut cache.layers);
             if eligible
                 && !wearing_elytra
-                && self.stable_layers(input, body.input.identity.runtime_id, &cache.layers)
+                && let Some(follows_models) =
+                    self.stable_layers(input, animation.owner, &cache.layers)
             {
+                let roots = follows_models.then(|| {
+                    let mut roots = cache
+                        .retained
+                        .as_mut()
+                        .and_then(|old| old.roots.take())
+                        .unwrap_or_default();
+                    roots.capture(rig.render);
+                    roots
+                });
                 let retained = Retained {
+                    dials,
+                    roots,
                     artwork: Arc::clone(&self.poses.resolved.artwork),
                     key,
                     pose: [
