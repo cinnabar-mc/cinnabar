@@ -117,6 +117,9 @@ impl MenuView {
     pub fn setting_available(&self, id: SettingId) -> bool {
         use crate::graphics_backend::Platform;
         let platform = self.settings_options.platform();
+        if id == SettingId::SmoothRotationSpeed {
+            return self.settings_options.full_keyboard();
+        }
         if id == SettingId::Reflex {
             return self.settings.renderer.reflex_available;
         }
@@ -141,6 +144,7 @@ impl MenuView {
                 SettingPanel::Touch => self.touch_available,
                 SettingPanel::Replays => self.replays.available,
                 SettingPanel::Updates => self.updates.active && !self.updates.managed,
+                SettingPanel::ModUpdates => self.settings_section_shown(SettingSection::Mods),
                 _ => true,
             })
     }
@@ -304,6 +308,29 @@ mod tests {
             view.unanswered_restart().is_some(),
             "a new change asks again"
         );
+    }
+
+    #[test]
+    fn ios_omits_mod_management_and_its_update_preferences() {
+        use crate::graphics_backend::Platform;
+        let mut view = MenuView::new(true, "Player".into());
+        for (platform, offered) in [
+            (Platform::Ios, false),
+            (Platform::Android, true),
+            (Platform::Macos, true),
+            (Platform::Windows, true),
+            (Platform::Linux, true),
+        ] {
+            std::sync::Arc::make_mut(&mut view.settings_options).set_platform(platform);
+            assert_eq!(
+                view.settings_section_shown(SettingSection::Mods),
+                offered,
+                "{platform:?}"
+            );
+            for id in [SettingId::ModUpdateChecks, SettingId::ModAutoUpdate] {
+                assert_eq!(view.setting_available(id), offered, "{id:?} {platform:?}");
+            }
+        }
     }
 
     #[test]

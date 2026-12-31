@@ -203,9 +203,9 @@ fn compact_and_short_home_keep_all_actions_reachable() {
     }
 }
 
-/// The Social badge counts the worlds its drawer offers, not the raw cached list.
+/// The Social badge counts the invites and worlds its drawer offers, not the raw cached lists.
 #[test]
-fn social_badge_counts_only_the_drawers_joinable_worlds() {
+fn social_badge_counts_only_the_drawers_invites_and_joinable_worlds() {
     let mut view = view();
     view.friends = ["7", "7", "", "bad", "+8", "9"]
         .into_iter()
@@ -227,8 +227,16 @@ fn social_badge_counts_only_the_drawers_joinable_worlds() {
     };
     assert_eq!(view.joinable_friend_worlds().count(), 2);
     assert_eq!(badge(&view), "Social(2)");
+    std::sync::Arc::make_mut(&mut view.social).invites =
+        vec![launcher::menu::social::WorldInvite {
+            id: 1,
+            gamertag: "Sender".into(),
+            xuid: String::new(),
+            expires: None,
+        }];
+    assert_eq!(badge(&view), "Social(3)");
     view.friend_query = "nobody".into();
-    assert_eq!(badge(&view), "Social(2)", "a left-over search hides none");
+    assert_eq!(badge(&view), "Social(3)", "a left-over search hides none");
     view.auth_state = launcher::menu::auth::AuthState::Failed("Sign in again.".into());
     assert_eq!(badge(&view), "Social");
 }

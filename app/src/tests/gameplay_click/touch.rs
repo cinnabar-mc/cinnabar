@@ -233,6 +233,124 @@ fn painted_control(app: &App, control: u16) -> (Vec2, semantic_input::TouchBound
         .expect("the painted control takes touches")
 }
 
+/// A tap in the open gem menu copies one report without taking the player to Settings.
+#[test]
+fn touch_performance_report_copies_once_on_release_in_gameplay() {
+    let mut presentation = client_ui::test_support::mini_hud_presentation();
+    presentation.toggle_touch_utilities();
+    let (mut app, window) = touch_app(presentation);
+    crate::hud_tools::performance_report::configure(&mut app);
+    let (writer, copies) = std::sync::mpsc::channel();
+    app.insert_resource(MenuClipboard::with_access(
+        |_| None,
+        move |text| writer.send(text).is_ok(),
+    ));
+    let (at, _) = painted_control(&app, semantic_input::touch::COPY_PERFORMANCE_REPORT);
+    touch(&mut app, window, TouchPhase::Started, at);
+    assert!(copies.try_recv().is_err());
+    touch(&mut app, window, TouchPhase::Ended, at);
+    app.update();
+    assert!(copies.try_recv().unwrap().contains("performance report"));
+    assert!(copies.try_recv().is_err());
+    assert!(!app.world().resource::<MenuRuntime>().is_visible());
+    assert!(
+        !app.world_mut()
+            .resource_mut::<UiPresentationResource>()
+            .close_touch_utilities()
+    );
+    let ui = app.world().resource::<UiRuntimeResource>();
+    assert_eq!(ui.chat().messages().len(), 1);
+    assert!(ui.chat().messages()[0].message.contains("copied"));
+    assert!(ui.hud().toasts().is_empty());
+}
+
+#[test]
+fn touch_performance_report_rejects_a_lift_beyond_the_window_edge() {
+    use launcher::menu::settings_options::{SettingsOptions, touch_layout::TouchLayout};
+
+    let mut layout = TouchLayout::default();
+    layout.set("utilities", [0., 0.]);
+    let mut settings = SettingsOptions::default();
+    settings.set_touch_layout(layout);
+    let mut presentation = client_ui::test_support::mini_hud_presentation();
+    presentation.set_chat_settings_snapshot((settings.into(), None));
+    presentation.toggle_touch_utilities();
+    let (mut app, window) = touch_app(presentation);
+    crate::hud_tools::performance_report::configure(&mut app);
+    let (writer, copies) = std::sync::mpsc::channel();
+    app.insert_resource(MenuClipboard::with_access(
+        |_| None,
+        move |text| writer.send(text).is_ok(),
+    ));
+    let (edge, _) = painted_control(&app, semantic_input::touch::COPY_PERFORMANCE_REPORT);
+    assert_eq!(edge.x, 0.);
+    let inside = edge + Vec2::X * 10.;
+    let outside = edge - Vec2::X;
+    touch(&mut app, window, TouchPhase::Started, inside);
+    touch(&mut app, window, TouchPhase::Moved, outside);
+    touch(&mut app, window, TouchPhase::Ended, outside);
+    assert!(copies.try_recv().is_err());
+
+    touch(&mut app, window, TouchPhase::Started, inside);
+    touch(&mut app, window, TouchPhase::Ended, edge);
+    assert!(copies.try_recv().is_ok());
+}
+
+/// Paint with the same settings the report handler reads, including session overrides.
+fn paint_report_frame(app: &mut App, now: u64) {
+    app.world_mut().resource_scope(
+        |world, mut view: bevy::prelude::Mut<UiPresentationResource>| {
+            view.set_chat_settings_snapshot(world.resource::<MenuRuntime>().settings_snapshot());
+            view.build(
+                world.resource::<PlayerRuntime>(),
+                world.resource::<UiRuntimeResource>(),
+                now,
+                [1280, 720],
+                ui::DpiScale::new(1.0).unwrap(),
+            )
+            .unwrap();
+        },
+    );
+}
+
+/// Gameplay chat can be hidden or transparent while the gem and toast remain visible.
+#[test]
+fn touch_performance_report_shows_a_toast_when_chat_is_hidden() {
+    use launcher::menu::{MenuAction, settings_options::SettingId};
+
+    for (hidden, value) in [
+        (SettingId::HideChat, 1),
+        (SettingId::HideHud, 1),
+        (SettingId::InterfaceOpacity, 0),
+    ] {
+        for copied in [true, false] {
+            let mut presentation = client_ui::test_support::mini_hud_presentation();
+            presentation.toggle_touch_utilities();
+            let (mut app, window) = touch_app(presentation);
+            crate::hud_tools::performance_report::configure(&mut app);
+            app.insert_resource(MenuClipboard::with_access(|_| None, move |_| copied));
+            app.world_mut()
+                .resource_mut::<MenuRuntime>()
+                .activate(MenuAction::SettingsOption(hidden.index() as u16, value));
+            paint_report_frame(&mut app, 0);
+            let (at, _) = painted_control(&app, semantic_input::touch::COPY_PERFORMANCE_REPORT);
+            touch(&mut app, window, TouchPhase::Started, at);
+            touch(&mut app, window, TouchPhase::Ended, at);
+            paint_report_frame(&mut app, ui::TOAST_SLIDE_IN_MILLIS);
+            let toasts = app.world().resource::<UiRuntimeResource>().hud().toasts();
+            assert_eq!(toasts.len(), 1, "{hidden:?}, copied={copied}");
+            let expected = if copied { "copied" } else { "Could not copy" };
+            assert!(toasts[0].message.contains(expected));
+            let view = app.world().resource::<UiPresentationResource>();
+            assert!(view.toast_draw_nodes().iter().any(|node| {
+                matches!(&node.draw, json_ui::Draw::Text { text, .. } if text == toasts[0].message.as_ref())
+                    && node.alpha > 0.0
+                    && node.dest.y + node.dest.h > 0.0
+            }), "{hidden:?}, copied={copied}");
+        }
+    }
+}
+
 #[test]
 fn touch_movement_buttons_toggle_once_per_tap() {
     use client_interaction::movement::{LocalPhysicsController, LocomotionState};

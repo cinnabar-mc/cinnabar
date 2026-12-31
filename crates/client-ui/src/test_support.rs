@@ -274,18 +274,26 @@ pub fn mini_engine_presentation() -> UiPresentationRuntime {
     presentation
 }
 
-/// Supplies a HUD scene while retaining the deterministic in-memory carrier.
+/// Supplies HUD and toast scenes with the deterministic in-memory carrier.
 pub fn mini_hud_presentation() -> UiPresentationRuntime {
     let mut presentation = mini_engine_presentation();
     presentation.set_server_ui_pack(&crate::ui_runtime::presentation::ServerUiPack {
         ui_layers: vec![vec![
             (
                 "ui/_ui_defs.json".into(),
-                br#"{"ui_defs":["ui/hud_screen.json"]}"#.to_vec(),
+                br#"{"ui_defs":["ui/hud_screen.json","ui/toast_screen.json"]}"#.to_vec(),
             ),
             (
                 "ui/hud_screen.json".into(),
                 br#"{"namespace":"hud","hud_screen":{"type":"screen","controls":[]}}"#.to_vec(),
+            ),
+            (
+                "ui/toast_screen.json".into(),
+                br##"{"namespace":"toast_screen","toast_screen":{"type":"screen","controls":[
+                    {"message":{"type":"label","text":"#toast_subtitle","localize":false,
+                        "bindings":[{"binding_name":"#toast_subtitle"}]}}
+                ]}}"##
+                    .to_vec(),
             ),
         ]],
         ..Default::default()

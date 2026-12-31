@@ -628,6 +628,37 @@ fn visual_components_and_permutations_are_retained() {
     assert_eq!(transform.scale, [2.0, 1.0, 1.0]);
 }
 
+/// Native composes T·Rp·R·Rp⁻¹·Sp·S·Sp⁻¹ and skips rotation for a negative turn count.
+#[test]
+fn transformation_pivots_and_negative_turns_follow_the_native_matrix() {
+    let transform = |fields: Vec<(&str, Nbt)>| {
+        let fields = fields
+            .into_iter()
+            .map(|(key, value)| (key.to_owned(), value));
+        let components = Nbt::Compound(vec![(
+            "minecraft:transformation".to_owned(),
+            Nbt::Compound(fields.collect()),
+        )]);
+        super::transformation_component(Some(components.view())).unwrap()
+    };
+    let turned = transform(vec![("RY", Nbt::Int(1)), ("RXP", Nbt::Float(0.5))]);
+    assert_eq!(turned.apply([8.0, 0.0, 0.0]), [8.0, 0.0, 0.0]);
+    assert_eq!(turned.apply([0.0; 3]), [8.0, 0.0, 8.0]);
+    assert!(!turned.preserves_unit_cube());
+    let scaled = transform(vec![("SY", Nbt::Float(0.5)), ("SYP", Nbt::Float(-0.5))]);
+    assert_eq!(scaled.apply([0.0, -8.0, 0.0]), [0.0, -8.0, 0.0]);
+    assert_eq!(scaled.apply([0.0, 8.0, 0.0]), [0.0; 3]);
+    let negative = transform(vec![("RY", Nbt::Int(-1)), ("RX", Nbt::Int(5))]);
+    assert_eq!(negative.rotation, [1, 0, 0]);
+    assert!(negative.preserves_unit_cube());
+    let unused_pivots = super::CustomTransformation {
+        rotation_pivot: [f32::MAX; 3],
+        scale_pivot: [f32::MAX; 3],
+        ..Default::default()
+    };
+    assert!(unused_pivots.preserves_unit_cube());
+}
+
 // Origin is bottom-centre in sixteenths; a full 16-cube maps to the unit block.
 #[test]
 fn collision_box_maps_sixteenths_to_block_units() {

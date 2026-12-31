@@ -437,6 +437,15 @@
             {
               "jump": {
                 "type": "panel",
+                "$texture": "textures/gui/controls/jump_dpad",
+                "$held_texture": "textures/gui/controls/jump_dpad_pressed",
+                "variables": [
+                  {
+                    "requires": "$touch_flying",
+                    "$texture": "textures/gui/controls/flyingascend",
+                    "$held_texture": "textures/gui/controls/flyingascend_pressed"
+                  }
+                ],
                 "size": [
                   "33.333%",
                   "33.333%"
@@ -451,7 +460,7 @@
                   {
                     "normal": {
                       "type": "image",
-                      "texture": "textures/gui/controls/jump_dpad",
+                      "texture": "$texture",
                       "size": [
                         "100%",
                         "100%"
@@ -461,7 +470,7 @@
                   {
                     "held": {
                       "type": "image",
-                      "texture": "textures/gui/controls/jump_dpad_pressed",
+                      "texture": "$held_texture",
                       "size": [
                         "100%",
                         "100%"
@@ -514,6 +523,13 @@
           "$control": "cinnabar.touch.jump",
           "$texture": "textures/ui/jump",
           "$held_texture": "textures/ui/jump_pressed",
+          "variables": [
+            {
+              "requires": "$touch_flying",
+              "$texture": "textures/ui/flyingascend",
+              "$held_texture": "textures/ui/flyingascend_pressed"
+            }
+          ],
           "$held_binding": "#touch_jump_pressed",
           "bindings": [
             {
@@ -538,6 +554,18 @@
           "$control": "cinnabar.touch.sneak",
           "$texture": "textures/ui/sneak",
           "$held_texture": "textures/ui/sneak_pressed",
+          "variables": [
+            {
+              "requires": "($touch_flying and (not $touch_dpad))",
+              "$texture": "textures/ui/flyingdescend",
+              "$held_texture": "textures/ui/flyingdescend_pressed"
+            },
+            {
+              "requires": "($touch_flying and $touch_dpad)",
+              "$texture": "textures/gui/controls/flyingdescend",
+              "$held_texture": "textures/gui/controls/flyingdescend_pressed"
+            }
+          ],
           "$held_binding": "#touch_sneak_pressed"
         }
       },
@@ -594,16 +622,35 @@
           "type": "stack_panel",
           "orientation": "horizontal",
           "size": [
-            58,
+            78,
             18
           ],
           "anchor_from": "top_middle",
           "anchor_to": "top_middle",
           "offset": [
-            0,
+            -10,
             3
           ],
           "controls": [
+            {
+              "perspective@cinnabar_touch.utility_button": {
+                "$control": "cinnabar.touch.perspective",
+                "$texture": "textures/ui/perspective",
+                "$uv": [
+                  0,
+                  0
+                ]
+              }
+            },
+            {
+              "gap_before_utilities": {
+                "type": "panel",
+                "size": [
+                  2,
+                  18
+                ]
+              }
+            },
             {
               "utilities@cinnabar_touch.utilities_button": {
                 "$control": "cinnabar.touch.utilities",
@@ -676,7 +723,7 @@
           "anchor_from": "top_left",
           "anchor_to": "top_left",
           "size": [
-            116,
+            162,
             "100%c"
           ],
           "layer": 21,
@@ -705,6 +752,13 @@
               "emote@cinnabar_touch.utility_menu_item": {
                 "$control": "cinnabar.touch.emote",
                 "$text": "Emotes",
+                "$active": "#touch_never_active"
+              }
+            },
+            {
+              "copy_performance_report@cinnabar_touch.utility_menu_item": {
+                "$control": "cinnabar.touch.copy_performance_report",
+                "$text": "Copy Performance Report",
                 "$active": "#touch_never_active"
               }
             }

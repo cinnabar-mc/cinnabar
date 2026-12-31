@@ -11,11 +11,13 @@ use std::sync::Arc;
 use bedrock_protocol_1_26_70::packets::StartGame;
 
 use crate::nbt_tree::{Nbt, NbtCompound, NbtList, read_root};
+pub use physical::CustomClimbable;
 #[cfg(test)]
 use physical::box_component;
 use physical::{
-    collision_components, collision_enabled, friction_component, physical_components,
-    random_offset_component, selection_component, transformation_component,
+    climbable_component, climbable_skips, collision_components, collision_enabled,
+    friction_component, physical_components, random_offset_component, selection_component,
+    transformation_component,
 };
 
 /// The namespace of vanilla's own blocks.
@@ -119,11 +121,21 @@ pub struct CustomPlacement {
 pub struct CustomVisualComponents {
     /// Position-dependent component; an explicit zero value overrides inherited displacement.
     pub random_offset: Option<block_transform::random_offset::RandomOffsetComponent>,
+    /// `minecraft:climbable` of the base component set; permutations keep theirs with their
+    /// physical components.
+    pub climbable: Option<CustomClimbable>,
+    /// Faces stopping inbound water and lava, respectively. Absent permutations inherit.
+    pub liquid_masks: Option<[u8; 2]>,
     pub geometry: Option<Arc<str>>,
     /// Geometry's legacy `useBlockTypeLightAbsorption` flag; absent means false.
     pub geometry_use_block_type_light_absorption: bool,
     /// Geometry's `needsLegacyTopRotation` flag; absent means false.
     pub geometry_needs_legacy_top_rotation: bool,
+    /// The pack's culling rules and optional layer for the geometry component.
+    pub geometry_culling: Option<Arc<str>>,
+    pub geometry_culling_layer: Option<Arc<str>>,
+    /// `uv_lock` of the same geometry component.
+    pub geometry_uv_lock: CustomUvLock,
     /// `bone_visibility` of the same geometry component: bone name and Molang expression.
     pub bone_visibility: Box<[(Arc<str>, Arc<str>)]>,
     pub materials: Option<Box<[CustomMaterialInstance]>>,
@@ -132,6 +144,27 @@ pub struct CustomVisualComponents {
     pub light_dampening: Option<u8>,
     /// `minecraft:light_emission` (0..=15).
     pub light_emission: Option<u8>,
+}
+
+/// Bones whose textures keep their orientation when the block's transformation turns them.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub enum CustomUvLock {
+    #[default]
+    None,
+    All,
+    Bones(Box<[Arc<str>]>),
+}
+
+impl CustomUvLock {
+    /// Whether the cubes of `bone` keep their texture orientation.
+    #[must_use]
+    pub fn locks(&self, bone: &str) -> bool {
+        match self {
+            Self::None => false,
+            Self::All => true,
+            Self::Bones(bones) => bones.iter().any(|locked| **locked == *bone),
+        }
+    }
 }
 
 impl CustomVisualComponents {
@@ -213,24 +246,56 @@ pub struct CustomTransformation {
     pub rotation: [i32; 3],
     pub scale: [f32; 3],
     pub translation: [f32; 3],
+    /// Points the turns and the scale leave fixed, in blocks from the block centre.
+    pub rotation_pivot: [f32; 3],
+    pub scale_pivot: [f32; 3],
+}
+
+impl Default for CustomTransformation {
+    fn default() -> Self {
+        Self {
+            rotation: [0; 3],
+            scale: [1.0; 3],
+            translation: [0.0; 3],
+            rotation_pivot: [0.0; 3],
+            scale_pivot: [0.0; 3],
+        }
+    }
 }
 
 impl CustomTransformation {
     /// Transforms a point given in pixels from the block centre; geometry and boxes share it.
     #[must_use]
     pub fn apply(&self, mut point: [f32; 3]) -> [f32; 3] {
-        for (value, scale) in point.iter_mut().zip(self.scale) {
-            *value *= scale;
+        let turns = self.rotation.map(|turn| turn.rem_euclid(4));
+        let pivot = if turns == [0; 3] {
+            [0.0; 3]
+        } else {
+            self.rotation_pivot
+        };
+        for (axis, value) in point.iter_mut().enumerate() {
+            let scale = self.scale[axis];
+            *value =
+                *value * scale + self.scale_pivot[axis] * (1.0 - scale) * 16.0 - pivot[axis] * 16.0;
         }
-        for (axis, turns) in self.rotation.into_iter().enumerate() {
-            for _ in 0..turns.rem_euclid(4) {
+        for (axis, turns) in turns.into_iter().enumerate() {
+            for _ in 0..turns {
                 point = block_transform::rotation::rotate_quarter(point, axis);
             }
         }
-        for (value, offset) in point.iter_mut().zip(self.translation) {
-            *value += offset * 16.0;
+        for (axis, value) in point.iter_mut().enumerate() {
+            *value += (pivot[axis] + self.translation[axis]) * 16.0;
         }
         point
+    }
+
+    /// Whether an unscaled unit cube still fills the block afterwards.
+    #[must_use]
+    pub fn preserves_unit_cube(&self) -> bool {
+        let (low, high) = (self.apply([-8.0; 3]), self.apply([8.0; 3]));
+        self.scale == [1.0; 3]
+            && (0..3)
+                .all(|axis| low[axis].min(high[axis]) == -8.0 && low[axis].max(high[axis]) == 8.0)
     }
 }
 
@@ -251,6 +316,9 @@ pub struct CustomPhysicalComponents {
     /// Transforms the block's geometry, collision box and selection box together.
     pub transformation: Option<CustomTransformation>,
     pub friction: Option<f32>,
+    pub climbable: Option<CustomClimbable>,
+    /// Faces stopping inbound water and lava, respectively. Absent permutations inherit.
+    pub liquid_masks: Option<[u8; 2]>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -270,6 +338,9 @@ pub struct CustomBlockPhysics {
     pub selection: CustomSelection,
     /// Effective `minecraft:friction` value, as on [`CustomBlock::friction`].
     pub friction: Option<f32>,
+    pub climbable: Option<CustomClimbable>,
+    /// Faces stopping inbound water and lava, respectively. Absent permutations inherit.
+    pub liquid_masks: Option<[u8; 2]>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -336,6 +407,8 @@ impl CustomBlock {
             collision_boxes: self.collision_boxes.clone(),
             selection: self.selection,
             friction: self.friction,
+            climbable: self.visual.base.climbable,
+            liquid_masks: self.visual.base.liquid_masks,
         }
     }
 
@@ -703,6 +776,7 @@ fn parse_definition(root: Nbt<'_>) -> Option<Definition> {
     let (tags, tag_skips) = block_tags(root);
     let physical_skips = collision_skips
         + friction_skips
+        + climbable_skips(components)
         + usize::from(
             components
                 .and_then(|set| set.field("minecraft:random_offset"))
@@ -837,6 +911,24 @@ fn visual_descriptions(
                 .collect(),
             _ => Box::default(),
         };
+    let geometry_name = |field: &str| {
+        geometry_component
+            .and_then(|geometry| geometry.field(field))
+            .and_then(Nbt::as_str)
+            .filter(|name| !name.is_empty())
+            .map(Arc::from)
+    };
+    let geometry_uv_lock = match geometry_component.and_then(|geometry| geometry.field("uv_lock")) {
+        Some(Nbt::Byte(value)) if value != 0 => CustomUvLock::All,
+        Some(Nbt::List(bones)) => CustomUvLock::Bones(
+            bones
+                .iter()
+                .filter_map(Nbt::as_str)
+                .map(Arc::from)
+                .collect(),
+        ),
+        _ => CustomUvLock::None,
+    };
     let materials = materials::instances(material_component);
     let transformation = transformation_component(components);
     let nibble = |key: &str, field: &str| {
@@ -852,6 +944,8 @@ fn visual_descriptions(
         random_offset: components
             .and_then(|components| components.field("minecraft:random_offset"))
             .and_then(random_offset_component),
+        climbable: components.and_then(climbable_component),
+        liquid_masks: components.and_then(physical::liquid_masks),
         geometry,
         geometry_use_block_type_light_absorption: matches!(
             geometry_component.and_then(|geometry| geometry.field("useBlockTypeLightAbsorption")),
@@ -861,6 +955,10 @@ fn visual_descriptions(
             geometry_component.and_then(|geometry| geometry.field("needsLegacyTopRotation")),
             Some(Nbt::Byte(value)) if value != 0
         ),
+        geometry_culling: geometry_name("culling"),
+        geometry_culling_layer: geometry_name("culling_layer")
+            .filter(|layer: &Arc<str>| **layer != *"minecraft:culling_layer.undefined"),
+        geometry_uv_lock,
         bone_visibility,
         materials,
         transformation,

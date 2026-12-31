@@ -8,11 +8,13 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -96,6 +98,45 @@ func Activities(w http.ResponseWriter, owner string, worlds ...p2p.World) {
 		})
 	}
 	_ = json.NewEncoder(w).Encode(map[string]any{"results": handles})
+}
+
+// Invite is one game invite in a served notification inbox.
+type Invite struct {
+	Handle       uuid.UUID
+	Sender       string // XUID, also the suffix of the gamertag
+	Title        string
+	Sent, Expiry time.Time      // a zero Expiry is left out
+	Actor        map[string]any // replaces the actor made from Sender
+}
+
+// Inbox serves one notification per group, each holding its invites as separate actions up to the
+// request's limit.
+func Inbox(w http.ResponseWriter, r *http.Request, groups ...[]Invite) {
+	limit, _ := strconv.Atoi(r.URL.Query().Get("maxActions"))
+	items := []map[string]any{}
+	for i, group := range groups {
+		var actions []map[string]any
+		kept := group[:min(len(group), limit)]
+		for _, invite := range kept {
+			launch := map[string]any{"mpsdHandleId": invite.Handle}
+			if !invite.Expiry.IsZero() {
+				launch["expirationTime"] = invite.Expiry
+			}
+			actor := invite.Actor
+			if actor == nil {
+				actor = map[string]any{"Id": invite.Sender, "ClassicGamertag": "Player" + invite.Sender}
+			}
+			actions = append(actions, map[string]any{
+				"ActionId": uuid.New(), "ActionTime": invite.Sent, "LaunchInfo": launch, "Actor": actor,
+			})
+		}
+		items = append(items, map[string]any{
+			"SubscriptionCategory": "Microsoft.Xbox.Multiplayer", "SubscriptionType": "GameInvites",
+			"SubscriptionId": fmt.Sprint("group-", i), "Actions": actions, "OtherActionCount": len(group) - len(kept),
+			"NotificationOptions": map[string]any{"Location": map[string]any{"Id": group[0].Title}},
+		})
+	}
+	_ = json.NewEncoder(w).Encode(map[string]any{"items": items})
 }
 
 // Peer includes the connection and nonce returned when the host accepts the join.

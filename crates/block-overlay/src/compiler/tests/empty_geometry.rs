@@ -45,6 +45,39 @@ fn empty_geometry_is_invisible_without_gaps() {
     }
 }
 
+#[test]
+fn zero_width_uvs_can_hide_the_whole_model() {
+    let mut document: serde_json::Value = serde_json::from_str(GEOMETRY).unwrap();
+    document["minecraft:geometry"][0]["bones"][0]["cubes"] = serde_json::json!([
+        {"origin": [-8, 0, -8], "size": [16, 16, 16], "uv": {
+            "north": {"uv": [0, 0], "uv_size": [0, 16]}
+        }}
+    ]);
+    let view = view_with_geometry(&serde_json::to_vec(&document).unwrap());
+    let blocks = CustomBlocks {
+        blocks: vec![block(
+            "test:hidden",
+            1,
+            CustomBlockVisuals {
+                base: CustomVisualComponents {
+                    geometry: Some("geometry.gen".into()),
+                    materials: materials("lucky"),
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+        )]
+        .into(),
+        ..Default::default()
+    };
+    for hashed in [false, true] {
+        let compiled = compile_block_overlay(&view, &blocks, hashed, None).expect("overlay");
+        assert_eq!(compiled.overlay.visuals[0].kind, VisualKind::Invisible);
+        assert_eq!(compiled.gaps, OverlayGaps::default());
+        assert!(compiled.overlay.model_quads.is_empty());
+    }
+}
+
 /// Rejected cube bounds keep the diagnostic visual instead of hiding the block.
 #[test]
 fn all_rejected_cubes_preserve_diagnostic_fallback() {

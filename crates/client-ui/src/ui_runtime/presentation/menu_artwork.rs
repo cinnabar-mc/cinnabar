@@ -6,7 +6,7 @@
 //! retained UI texture array's full-resolution art pages.
 
 use std::{
-    collections::{BTreeSet, HashMap, VecDeque},
+    collections::{BTreeSet, HashMap, HashSet, VecDeque},
     fs::File,
     io::{Cursor, Read},
     path::Path,
@@ -825,8 +825,11 @@ fn view_images(
         .collect()
 }
 
-/// Social's gamerpics in the drawer's order, so the rows it opens on fill first.
+/// Social's gamerpics once each in the drawer's order, so the rows it opens on fill first.
 fn social_art(view: &launcher::menu::MenuView) -> Vec<(String, u32)> {
+    let senders = view
+        .pending_world_invites()
+        .map(|invite| view.social.picture(&invite.xuid));
     let hosts = view
         .joinable_friend_worlds()
         .map(|(_, world)| view.social.picture(&world.xuid));
@@ -834,9 +837,11 @@ fn social_art(view: &launcher::menu::MenuView) -> Vec<(String, u32)> {
         .into_iter()
         .flat_map(|section| view.social_people(section))
         .map(|(_, friend)| friend.picture_path.as_str());
-    hosts
+    let mut queued = HashSet::new();
+    senders
+        .chain(hosts)
         .chain(people)
-        .filter(|path| !path.is_empty())
+        .filter(|path| !path.is_empty() && queued.insert(*path))
         .map(|path| (path.to_owned(), THUMBNAIL_SIDE))
         .collect()
 }

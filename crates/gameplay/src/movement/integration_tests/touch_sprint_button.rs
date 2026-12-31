@@ -64,14 +64,14 @@ impl TouchPlayer {
     /// Runs one frame of one tick and returns its packet vectors, sprint-down flag and sprint.
     fn step(&mut self, always_sprint: bool) -> ([[f32; 2]; 2], bool, bool) {
         self.frames += 1;
-        let sprint_button = self.player.locals.sprint_button_down();
+        let sprint_steering = self.player.locals.touch_sprint_steering();
         let mut touches = self.fingers.sample();
         for contact in &mut touches {
             contact.activity_sequence = self.frames;
         }
         let touches = touches
             .into_iter()
-            .map(|contact| self.fingers.shape_stick(contact, VIEWPORT, sprint_button))
+            .map(|contact| self.fingers.shape_stick(contact, VIEWPORT, sprint_steering))
             .collect();
         self.router
             .route(DeviceFrame {
@@ -127,13 +127,52 @@ fn the_sprint_button_steers_the_stick_one_tick_after_it_changes() {
     assert_eq!(phone.step(false), (WALKING, false, false));
 }
 
-/// Always Sprint asks for a sprint without steering, so the same drag keeps walking.
+/// Always Sprint steers on the same tick as the sprint button, even when both are on.
 #[test]
-fn always_sprint_never_steers_the_stick() {
-    let mut phone = TouchPlayer::new();
-    for _ in 0..3 {
+fn always_sprint_steers_the_stick_with_or_without_the_button() {
+    for hold_button in [false, true] {
+        let mut phone = TouchPlayer::new();
+        if hold_button {
+            phone.press_sprint();
+        }
         assert_eq!(phone.step(true), (WALKING, true, false));
+        for _ in 0..3 {
+            assert_eq!(phone.step(true), (STEERED, true, true));
+        }
+        if hold_button {
+            phone.fingers.release(2);
+        }
+        assert_eq!(phone.step(false), (STEERED, false, false));
+        assert_eq!(phone.step(false), (WALKING, false, false));
     }
+}
+
+#[test]
+fn always_sprint_leaves_a_purely_sideways_drag_sideways() {
+    let mut phone = TouchPlayer::new();
+    phone.step(true);
+    assert!(phone.fingers.move_to(1, [0.375, 0.5], 2));
+    assert_eq!(phone.step(true), ([[-1.0, 0.0]; 2], true, false));
+}
+
+#[test]
+fn always_sprint_keeps_the_analogue_response_of_a_light_backward_drag() {
+    const BACKWARD: [[f32; 2]; 2] = [[0.0, -0.306_796_13]; 2];
+
+    let mut phone = TouchPlayer::new();
+    assert!(
+        phone
+            .fingers
+            .move_to(1, [0.25, 0.5 + 26.0 / VIEWPORT[1]], 2)
+    );
+    assert_eq!(phone.step(false), (BACKWARD, false, false));
+    assert_eq!(phone.step(true), (BACKWARD, true, false));
+    assert_eq!(phone.step(true), (BACKWARD, true, false));
+    assert_eq!(phone.step(false), (BACKWARD, false, false));
+
+    phone.press_sprint();
+    assert_eq!(phone.step(false), (BACKWARD, true, false));
+    assert_eq!(phone.step(false), ([[0.0, -1.0]; 2], true, false));
 }
 
 /// A phone player who toggled sprint and crouch while dragging the stick.

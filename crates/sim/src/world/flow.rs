@@ -35,8 +35,23 @@ impl CollisionRegistry {
         let Some(block) = std::sync::Arc::make_mut(&mut self.blocks).get_mut(runtime_id) else {
             return false;
         };
+        block.lava_blocked_faces = None;
         block.flow = Some(facts);
         true
+    }
+
+    /// Custom liquid detection distinguishes water from lava on the same block.
+    pub fn set_custom_flow(
+        &mut self,
+        runtime_id: u32,
+        mut facts: FlowBlockFacts,
+        [water, lava]: [u8; 2],
+    ) {
+        if let Some(block) = std::sync::Arc::make_mut(&mut self.blocks).get_mut(runtime_id) {
+            facts.blocked_faces = water;
+            block.flow = Some(facts);
+            block.lava_blocked_faces = Some(lava);
+        }
     }
 
     /// Whether a block's material is solid; `None` for a block without flow facts.
@@ -115,7 +130,11 @@ impl Samples<'_, '_> {
         }))
     }
 
-    fn primary(&mut self, block: [i32; 3]) -> Result<Option<FlowBlockFacts>, WorldQueryError> {
+    fn primary(
+        &mut self,
+        block: [i32; 3],
+        material: LiquidMaterial,
+    ) -> Result<Option<FlowBlockFacts>, WorldQueryError> {
         self.record(block);
         let runtime_id = self.world.primary_runtime_id(block)?;
         let physics = self
@@ -123,16 +142,26 @@ impl Samples<'_, '_> {
             .registry
             .physics(runtime_id)
             .ok_or(WorldQueryError::UnknownRuntimeId { runtime_id, block })?;
-        Ok(physics.flow.or_else(|| {
-            (runtime_id == self.world.registry.air_runtime_id).then_some(FlowBlockFacts {
-                blocks_motion: false,
-                is_solid: false,
-                blocked_faces: 0,
-                allowed_faces: 0x3f,
-                stairs: false,
-                liquid_depth: None,
+        Ok(physics
+            .flow
+            .map(|mut facts| {
+                if material == LiquidMaterial::Lava
+                    && let Some(mask) = physics.lava_blocked_faces
+                {
+                    facts.blocked_faces = mask;
+                }
+                facts
             })
-        }))
+            .or_else(|| {
+                (runtime_id == self.world.registry.air_runtime_id).then_some(FlowBlockFacts {
+                    blocks_motion: false,
+                    is_solid: false,
+                    blocked_faces: 0,
+                    allowed_faces: 0x3f,
+                    stairs: false,
+                    liquid_depth: None,
+                })
+            }))
     }
 
     /// Tests whether liquid crosses a horizontal face of the block at `block`.
@@ -140,6 +169,7 @@ impl Samples<'_, '_> {
         &mut self,
         block: [i32; 3],
         facts: FlowBlockFacts,
+        material: LiquidMaterial,
         facing: u8,
     ) -> Result<bool, WorldQueryError> {
         if !facts.admits(facing) {
@@ -151,7 +181,7 @@ impl Samples<'_, '_> {
         if facing == back ^ 1 {
             return Ok(true);
         }
-        let front = self.primary(neighbor(block, axis, -step)?)?;
+        let front = self.primary(neighbor(block, axis, -step)?, material)?;
         Ok(front
             .and_then(FlowBlockFacts::stair_back)
             .is_none_or(|(_, _, corner)| corner != facing))
@@ -242,20 +272,20 @@ pub(super) fn flow_at<'world>(
             if !other.depth_known {
                 return Ok(None);
             }
-            let Some(other_facts) = samples.primary(next)? else {
+            let Some(other_facts) = samples.primary(next, material)? else {
                 return Ok(None);
             };
-            let Some(current_facts) = samples.primary(block)? else {
+            let Some(current_facts) = samples.primary(block, material)? else {
                 return Ok(None);
             };
-            if samples.admits(next, other_facts, facing ^ 1)?
-                && samples.admits(block, current_facts, facing)?
+            if samples.admits(next, other_facts, material, facing ^ 1)?
+                && samples.admits(block, current_facts, material, facing)?
             {
                 flow[axis] += ((other.effective_depth() - depth) * step) as f32;
                 continue;
             }
         }
-        let obstruction = samples.primary(next)?;
+        let obstruction = samples.primary(next, material)?;
         if obstruction.is_some_and(|facts| facts.blocks_motion) {
             continue;
         }
@@ -275,7 +305,7 @@ pub(super) fn flow_at<'world>(
         for (axis, step, _) in DIRECTIONS {
             let next = neighbor(block, axis, step)?;
             for probe in [next, neighbor(next, 1, 1)?] {
-                match samples.primary(probe)? {
+                match samples.primary(probe, material)? {
                     Some(facts) if facts.is_solid => {
                         solid = true;
                         break;

@@ -269,17 +269,20 @@ pub(crate) fn advance(
         movement,
         attempt,
     ) else {
-        return false;
+        return context.suppress_after_attack(runtime, false);
     };
     if !session_world::interaction_authority::world_identity_current(
         &context.client_world,
         &context.collisions,
         &plan.identity,
     ) {
-        return false;
+        return context.suppress_after_attack(runtime, false);
     }
     let plan = &plan.value;
     let resolved = &plan.resolved;
+    if context.suppress_after_attack(runtime, resolved.places_block()) {
+        return true;
+    }
     let observed = &plan.observed;
     let state = &attempt.state;
     let trigger = attempt.trigger;

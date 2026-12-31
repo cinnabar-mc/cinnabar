@@ -147,11 +147,12 @@ fn draw_layout(
     let button_height = action_height
         .min((bottom - vertical_pad - y - caption_height - gap * (count - 1.0)) / count);
     y += caption_height;
+    let social = super::friends::entry_label(view, "Cinnabar Social");
     for (label, variant, action) in [
         ("Resume game", Variant::Hero, MenuAction::PauseResume),
         ("Settings", Variant::Secondary, MenuAction::PauseSettings),
         (
-            "Cinnabar Social",
+            social.as_str(),
             Variant::Secondary,
             MenuAction::Navigate(MenuScreen::Friends),
         ),

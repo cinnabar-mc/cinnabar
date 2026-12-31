@@ -52,12 +52,13 @@ pub use self::clocks::{
     OVERWORLD_CLOCK_ID, OVERWORLD_CLOCK_NAME, WorldClockDefinition, WorldClockState,
     WorldClockUpdateEvent,
 };
+pub use self::custom_blocks::CustomUvLock;
 pub(crate) use self::custom_blocks::VANILLA_NAMESPACE;
 pub use self::custom_blocks::{
     CustomBlock, CustomBlockMining, CustomBlockPhysics, CustomBlockVisuals, CustomBlocks,
-    CustomBox, CustomCollision, CustomHashedState, CustomMaterialInstance, CustomMiningItem,
-    CustomMiningSpeed, CustomPermutation, CustomPhysicalComponents, CustomPlacement,
-    CustomSelection, CustomStateAxis, CustomStateValue, CustomTransformation,
+    CustomBox, CustomClimbable, CustomCollision, CustomHashedState, CustomMaterialInstance,
+    CustomMiningItem, CustomMiningSpeed, CustomPermutation, CustomPhysicalComponents,
+    CustomPlacement, CustomSelection, CustomStateAxis, CustomStateValue, CustomTransformation,
     CustomVisualComponents, block_name_sort_key, block_state_network_hash,
 };
 pub use self::diagnostics::{DimensionHeightDiagnostic, HeightmapDiagnostic, SubChunkDiagnostic};

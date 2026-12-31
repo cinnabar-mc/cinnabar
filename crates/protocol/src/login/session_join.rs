@@ -172,6 +172,7 @@ impl LoginSequence {
             spawned.terrain_before_spawn,
         );
         session.identity = handoff.identity;
+        session.friend_destination = handoff.friend_destination;
         Ok((session, prepared))
     }
 }

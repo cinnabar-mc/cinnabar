@@ -122,6 +122,15 @@ fn apply(resolved: &mut CustomVisualComponents, components: &CustomVisualCompone
             components.geometry_use_block_type_light_absorption;
         resolved.geometry_needs_legacy_top_rotation = components.geometry_needs_legacy_top_rotation;
         resolved
+            .geometry_culling
+            .clone_from(&components.geometry_culling);
+        resolved
+            .geometry_culling_layer
+            .clone_from(&components.geometry_culling_layer);
+        resolved
+            .geometry_uv_lock
+            .clone_from(&components.geometry_uv_lock);
+        resolved
             .bone_visibility
             .clone_from(&components.bone_visibility);
     }

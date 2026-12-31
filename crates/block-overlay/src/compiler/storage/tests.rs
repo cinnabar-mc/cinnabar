@@ -53,6 +53,7 @@ fn builder<'a>(
         texture_policy: assets::texture::policy::device_policy(),
         max_layers: assets::MAX_TEXTURE_LAYERS,
         slots: Default::default(),
+        culling: Default::default(),
         base_assets: None,
         terrain_materials: Default::default(),
         vanilla_carried: Vec::new(),

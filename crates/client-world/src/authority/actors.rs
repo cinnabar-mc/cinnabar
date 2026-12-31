@@ -135,6 +135,11 @@ impl WorldAuthority {
         self.actors.item_identifier(network_id)
     }
 
+    /// The block identifier explicitly declared by this session's item registry entry.
+    pub fn item_block_placer(&self, network_id: i32) -> Option<&str> {
+        self.actors.item_block_placer(network_id)
+    }
+
     /// A stack's registered identifier. Per-frame readers that need nothing else use this, since
     /// [`Self::canonical_item_stack`] hashes and parses the stack's NBT.
     pub fn stack_identifier(

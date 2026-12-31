@@ -23,9 +23,6 @@ const MOB_BODY_TURN_STEP: f32 = 25.0;
 const MOB_HEAD_LIMIT: f32 = 75.0;
 const MOB_HEAD_RESTABLE: f32 = 15.0;
 const MOB_STABLE_TICKS: u32 = 10;
-const STRIDE_STEP_MIN: f32 = 0.05;
-const STRIDE_GAIN: f32 = 3.0;
-const STRIDE_READ_SCALE: f32 = 0.6;
 // Vanilla fish animation consumes actor velocity in blocks/tick.
 const FISH_PHASE_SPEED_GAIN: f32 = 0.1;
 
@@ -103,6 +100,24 @@ pub(super) struct WalkState {
     stride: f32,
 }
 
+impl WalkState {
+    /// The hand animation reads horizontal travel in the camera's walk units.
+    pub(super) fn walk_distance(self) -> f32 {
+        self.stride * render_api::BEDROCK_112.walk_gain
+    }
+}
+
+/// Samples a completed step for continuity or projects it from the current tick for the usual bob.
+pub(super) fn sample_walk_distance(
+    previous: f32,
+    current: f32,
+    alpha: f32,
+    interpolate: bool,
+) -> f32 {
+    let start = if interpolate { previous } else { current };
+    start + (current - previous) * alpha
+}
+
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct MotionState {
     pub(super) distance: f32,
@@ -168,7 +183,7 @@ impl MotionState {
     }
 
     pub(super) fn walk_distance(self) -> f32 {
-        self.stride * STRIDE_READ_SCALE
+        self.walk_state().walk_distance()
     }
 
     pub(super) fn attack_time(self) -> f32 {
@@ -229,9 +244,7 @@ impl MotionState {
     /// Advances the walk cycle from one resolved movement tick without changing actions.
     pub(super) fn advance_walk(&mut self, input: &MotionInput) {
         let step = input.delta[0].hypot(input.delta[2]);
-        if step > STRIDE_STEP_MIN {
-            self.stride += STRIDE_GAIN * step;
-        }
+        self.stride += step;
         if input.riding {
             self.speed = 0.0;
             return;
@@ -456,6 +469,10 @@ mod tests {
     fn player_walk_speed_uses_even_small_horizontal_steps() {
         let mut creeping = MotionState::spawn(0.0, 0.0);
         creeping.advance(&input([1.0e-4, 0.0, 0.0], true, 90.0));
+        assert_eq!(
+            creeping.walk_distance(),
+            1.0e-4 * render_api::BEDROCK_112.walk_gain
+        );
         assert!(
             (creeping.speed - 1.6e-4).abs() < 1.0e-9,
             "{}",

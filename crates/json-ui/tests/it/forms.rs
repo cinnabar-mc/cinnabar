@@ -473,11 +473,8 @@ fn scroll_content_height_grows_with_the_button_collection() {
     assert_eq!(height(3), 96.0);
 }
 
-#[test]
-fn long_forms_report_a_scrollable_viewport() {
-    let Some(catalog) = catalog() else {
-        return;
-    };
+/// A button menu that overflows the test viewport.
+fn long_menu() -> FormModel {
     let elements = (0..20)
         .map(|i| {
             ActionElement::Button(FormButton {
@@ -486,12 +483,19 @@ fn long_forms_report_a_scrollable_viewport() {
             })
         })
         .collect();
-    let model = FormModel::Action(ActionForm {
+    FormModel::Action(ActionForm {
         title: "Menu".into(),
         body: String::new(),
         elements,
-    });
-    let render = render_form(&model, &catalog, &Context::desktop(), ROOT, &env()).unwrap();
+    })
+}
+
+#[test]
+fn long_forms_report_a_scrollable_viewport() {
+    let Some(catalog) = catalog() else {
+        return;
+    };
+    let render = render_form(&long_menu(), &catalog, &Context::desktop(), ROOT, &env()).unwrap();
     let scroll = render
         .report
         .scrolls
@@ -507,6 +511,46 @@ fn long_forms_report_a_scrollable_viewport() {
             .any(|hit| hit.kind == HitKind::ScrollView),
         "the scroll view takes wheel input"
     );
+}
+
+#[test]
+fn long_menu_swipes_scroll_only_in_touch_mode() {
+    let Some(catalog) = catalog() else {
+        return;
+    };
+    let model = long_menu();
+    for mode in [InputMode::Touch, InputMode::Mouse, InputMode::Gamepad] {
+        let context = Context::retail(false).with_input_mode(mode);
+        let render = render_form(&model, &catalog, &context, ROOT, &env()).unwrap();
+        let view = render
+            .hits
+            .iter()
+            .find(|hit| hit.kind == HitKind::ScrollView)
+            .unwrap();
+        let scroll = &render.report.scrolls[&view.key];
+        assert!(scroll.max_offset() > 0.0);
+        assert!(scroll.touch_button.is_some() && scroll.touch_button == view.pressed);
+
+        let mut state = ViewState::default();
+        state.begin_scroll_touch(&view.key, scroll);
+        assert!(state.end_scroll_touch(&view.key), "a tap stays a press");
+        state.begin_scroll_touch(&view.key, scroll);
+        for _ in 0..20 {
+            state.scroll_touch_moved(&view.key, scroll, [0.0, -5.0]);
+            state.step_scrolls(&render.report, 1.0 / 60.0);
+        }
+        let offset = state.scroll_offset(&view.key);
+        let tapped = state.end_scroll_touch(&view.key);
+        if mode == InputMode::Touch {
+            assert!(
+                offset > 0.0,
+                "swiping up should scroll the menu, got {offset}"
+            );
+            assert!(!tapped, "a swipe must not select a button");
+        } else {
+            assert_eq!(offset, 0.0, "{mode:?}");
+        }
+    }
 }
 
 #[test]

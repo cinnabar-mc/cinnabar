@@ -112,6 +112,8 @@ pub struct FrozenMiningTarget {
 /// One tick's committed block actions, item interaction and mining request.
 #[derive(Debug, Clone, PartialEq)]
 pub struct QueuedMiningInteraction {
+    /// Local actor whose mining swing could not enter the standalone packet queue.
+    pub deferred_swing: Option<u64>,
     pub creative_destroy: Option<crate::survival_mining::CreativeDestroyBlock>,
     pub requested_breaks: bool,
     pub requested_destroys: Vec<protocol::BlockUseRequest>,

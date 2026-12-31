@@ -73,6 +73,11 @@ pub fn view_with_geometry(geometry: &[u8]) -> LayeredPackView {
 
 /// Builds the overlay fixture with an alternate geometry document and terrain catalog.
 pub fn view_with_catalog(geometry: &[u8], terrain: &str) -> LayeredPackView {
+    view_with_files(geometry, terrain, &[])
+}
+
+/// Builds the overlay fixture with further pack files.
+pub fn view_with_files(geometry: &[u8], terrain: &str, files: &[(&str, &[u8])]) -> LayeredPackView {
     let id = "00000000-0000-0000-0000-000000000001";
     let manifest = format!(
         r#"{{"format_version":2,"header":{{"uuid":"{id}","version":[1,0,0]}},"modules":[{{"type":"resources"}}]}}"#
@@ -95,7 +100,10 @@ pub fn view_with_catalog(geometry: &[u8], terrain: &str) -> LayeredPackView {
         ("textures/blocks/lucky.png", &lucky),
         ("textures/blocks/gen.png", &gen_strip),
         ("models/blocks/gen.geo.json", geometry),
-    ] {
+    ]
+    .into_iter()
+    .chain(files.iter().copied())
+    {
         writer
             .start_file(path, zip::write::SimpleFileOptions::default())
             .unwrap();
@@ -145,8 +153,7 @@ pub fn turn(quarters: i32) -> CustomVisualComponents {
     CustomVisualComponents {
         transformation: Some(CustomTransformation {
             rotation: [0, quarters, 0],
-            scale: [1.0; 3],
-            translation: [0.0; 3],
+            ..Default::default()
         }),
         ..CustomVisualComponents::default()
     }

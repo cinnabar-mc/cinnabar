@@ -1,20 +1,23 @@
 //! Desktop key remapping uses the same physical controls as the gameplay router.
 
+#[cfg(test)]
+use super::EXTRA_KEYS;
 use super::{
     BindingId, SettingsOptions,
     bindings::{
-        BINDINGS, EXTRA_GAMEPAD, EXTRA_KEYS, GAMEPAD_BINDINGS, KEY_BINDINGS, LATE_DEFAULTS,
+        ALL_KEYBOARD_EXTRAS, BINDINGS, EXTRA_GAMEPAD, GAMEPAD_BINDINGS, KEY_BINDINGS, LATE_DEFAULTS,
     },
     control_bindings::{
         GAMEPAD_OFFSET, UNBOUND_CONTROL, decode_control, encode_control, is_gamepad,
     },
+    full_keyboard,
 };
 use semantic_input::{
     Action, ActionBinding, ControlSettings, InputChord, InputContext, PhysicalControl,
 };
 
 /// Marks a saved gamepad row; the rest of its name is the binding's own.
-const GAMEPAD_KEY_PREFIX: &str = "gamepad:";
+pub(super) const GAMEPAD_KEY_PREFIX: &str = "gamepad:";
 
 pub const DEBUG_OVERLAY_KEY: &str = BindingId::DebugOverlay.name();
 pub const PLAYER_LIST_KEY: &str = BindingId::PlayerList.name();
@@ -30,7 +33,7 @@ pub fn custom_key_label(name: &str) -> Option<&'static str> {
 /// Whether the row saved as `name` may hold `control`. Menus act on Menu Cancel before they
 /// hit-test a press, so on the left button it would leave nothing clickable.
 pub(super) fn row_accepts(name: &str, control: PhysicalControl) -> bool {
-    name != BindingId::MenuCancel.name() || control != PhysicalControl::MouseButton(1)
+    row_id(name) != Some(BindingId::MenuCancel) || control != PhysicalControl::MouseButton(1)
 }
 
 /// An edit to one action's keyboard and mouse row, as the Controls settings make it.
@@ -97,13 +100,11 @@ impl SettingsOptions {
             if self.default_yields(action)
                 && let Some(control) = control
             {
-                let (_, name) = KEY_BINDINGS
-                    .iter()
-                    .find(|(candidate, _)| *candidate == action)
-                    .expect("late defaults belong to the keyboard layout");
+                let id = BindingId::from_action(action).expect("registered late default");
                 let code = encode_control(control).expect("resolved controls have persisted codes");
-                self.keys.insert((*name).to_owned(), code);
-                inserted[index] = Some(*name);
+                let name = self.keyboard_name(id);
+                self.keys.insert(name.to_owned(), code);
+                inserted[index] = Some(name);
             }
         }
         inserted
@@ -111,13 +112,11 @@ impl SettingsOptions {
 
     /// Lets an untouched late default yield to a conflicting saved keyboard control.
     fn default_yields(&self, action: Action) -> bool {
-        let Some((_, name)) = KEY_BINDINGS
-            .iter()
-            .find(|(candidate, _)| *candidate == action)
-        else {
+        if !LATE_DEFAULTS.contains(&action) {
             return false;
-        };
-        if !LATE_DEFAULTS.contains(&action) || self.keys.contains_key(*name) {
+        }
+        let id = BindingId::from_action(action).expect("registered late default");
+        if self.keys.contains_key(self.keyboard_name(id)) {
             return false;
         }
         let defaults = ControlSettings::builtin();
@@ -133,35 +132,15 @@ impl SettingsOptions {
         self.keys
             .iter()
             .filter(move |(name, code)| {
-                name.starts_with(GAMEPAD_KEY_PREFIX) == is_gamepad(control)
-                    && !name.starts_with(super::command_macros::MACRO_KEY_PREFIX)
+                self.layout(is_gamepad(control)).contains(name)
+                    && !super::command_macros::is_macro(name)
                     && decode_control(**code) == Some(control)
             })
             .map(|(name, code)| (name, *code))
     }
 
-    /// Validates stored controls with the same device rules as interactive remapping.
-    pub fn stored_bindings_valid(&self) -> bool {
-        self.controls().is_ok()
-            && (0..KEY_BINDINGS.len() + EXTRA_KEYS.len())
-                .chain(
-                    GAMEPAD_OFFSET..GAMEPAD_OFFSET + GAMEPAD_BINDINGS.len() + EXTRA_GAMEPAD.len(),
-                )
-                .all(|index| {
-                    let Some((name, _, _)) = self.binding(index) else {
-                        return true;
-                    };
-                    let Some(code) = self.keys.get(name) else {
-                        return true;
-                    };
-                    *code == UNBOUND_CONTROL
-                        || decode_control(*code)
-                            .is_some_and(|control| is_gamepad(control) == (index >= GAMEPAD_OFFSET))
-                })
-    }
-
     /// Resolves a settings row to its persisted name and optional semantic action.
-    fn binding(
+    pub(super) fn binding(
         &self,
         index: usize,
     ) -> Option<(&'static str, Option<Action>, Option<PhysicalControl>)> {
@@ -177,15 +156,20 @@ impl SettingsOptions {
                 *control,
             ));
         }
-        if let Some((action, name)) = KEY_BINDINGS.get(index) {
-            return Some((name, Some(*action), None));
+        if index >= full_keyboard::FIRST && !self.full_keyboard() {
+            return None;
         }
-        let (name, control) = EXTRA_KEYS.get(index.checked_sub(KEY_BINDINGS.len())?)?;
-        Some((
-            name,
-            BindingId::from_name(name)?.definition().action,
-            Some(*control),
-        ))
+        let (key, fallback) = if let Some((_, name)) = KEY_BINDINGS.get(index) {
+            (*name, None)
+        } else {
+            let (name, control) =
+                ALL_KEYBOARD_EXTRAS.get(index.checked_sub(KEY_BINDINGS.len())?)?;
+            (*name, Some(*control))
+        };
+        let id = BindingId::from_name(key)?;
+        let name = self.keyboard_name(id);
+        let fallback = full_keyboard::default_code(name).map_or(fallback, decode_control);
+        Some((name, id.definition().action, fallback))
     }
 
     /// Reads the persisted device binding, falling back to the gameplay router's defaults.
@@ -222,7 +206,7 @@ impl SettingsOptions {
             .and_then(|code| decode_control(*code))
             .filter(|control| is_gamepad(*control) == (index >= GAMEPAD_OFFSET))
             .or(fallback)
-            .or_else(|| default_controls(index, action).next())
+            .or_else(|| default_controls(index, action, name).next())
             .map(|control| self.swap_gamepad_control(control))
     }
 
@@ -231,13 +215,13 @@ impl SettingsOptions {
         let Some((name, action, fallback)) = self.binding(index) else {
             return false;
         };
-        let mut defaults = default_controls(index, action);
+        let mut defaults = default_controls(index, action, name);
         let primary = fallback.or_else(|| defaults.next());
         self.key_control(index) != primary.map(|control| self.swap_gamepad_control(control))
             || self.keys.contains_key(name)
-                && (BindingId::from_name(name)
-                    .is_some_and(|id| id.definition().secondary.is_some())
-                    || defaults.any(|control| Some(control) != primary))
+                && (row_id(name).is_some_and(|id| {
+                    id.definition().secondary.is_some() || id == BindingId::LookCenter
+                }) || defaults.any(|control| Some(control) != primary))
     }
 
     /// Reads a registered UI action through the settings grid's remapping table.
@@ -252,18 +236,7 @@ impl SettingsOptions {
 
     /// Keeps secondary defaults until an explicit remap replaces the key list.
     pub fn secondary_key_control(&self, id: BindingId) -> Option<PhysicalControl> {
-        (!self.keys.contains_key(id.name()))
-            .then_some(id.definition().secondary)
-            .flatten()
-    }
-
-    /// Restores one device's full layout without disturbing bindings on the other device.
-    ///
-    /// Macro rows are keyboard and mouse only: the keyboard reset clears them
-    /// while the gamepad reset keeps them.
-    pub fn reset_bindings(&mut self, gamepad: bool) {
-        self.keys
-            .retain(|name, _| name.starts_with(GAMEPAD_KEY_PREFIX) != gamepad);
+        self.alternate_keys(id).next()
     }
 
     /// Saves a mapping only if the complete gameplay binding set remains valid. A control taken
@@ -324,13 +297,9 @@ impl SettingsOptions {
         self.keys.insert(name.to_owned(), UNBOUND_CONTROL);
         for (action, control) in previous_defaults {
             if control.is_none() {
-                let (_, name) = KEY_BINDINGS
-                    .iter()
-                    .find(|(candidate, _)| *candidate == action)
-                    .expect("late defaults belong to the keyboard layout");
-                self.keys
-                    .entry((*name).to_owned())
-                    .or_insert(UNBOUND_CONTROL);
+                let id = BindingId::from_action(action).expect("registered late default");
+                let name = self.keyboard_name(id);
+                self.keys.entry(name.to_owned()).or_insert(UNBOUND_CONTROL);
             }
         }
         true
@@ -398,17 +367,16 @@ impl SettingsOptions {
                 bindings.retain(|binding| binding.action != action);
             }
         }
-        for index in (0..KEY_BINDINGS.len() + EXTRA_KEYS.len()).chain(
-            (0..GAMEPAD_BINDINGS.len() + EXTRA_GAMEPAD.len()).map(|index| GAMEPAD_OFFSET + index),
-        ) {
+        for index in self.keyboard_rows().chain(super::reset::binding_rows(true)) {
             let Some((name, Some(action), _)) = self.binding(index) else {
                 continue;
             };
-            let Some(code) = self.keys.get(name) else {
+            let saved = self.keys.get(name).copied();
+            let Some(code) = saved.or_else(|| full_keyboard::default_code(name)) else {
                 continue;
             };
-            let control = decode_control(*code);
-            if control.is_none() && *code != UNBOUND_CONTROL {
+            let control = decode_control(code);
+            if control.is_none() && code != UNBOUND_CONTROL {
                 continue;
             }
             let mut replaced = false;
@@ -429,6 +397,18 @@ impl SettingsOptions {
             if !replaced && let Some(control) = control {
                 bindings.push(ActionBinding {
                     action,
+                    context: InputContext::Gameplay,
+                    chord: InputChord {
+                        control,
+                        modifiers: Default::default(),
+                    },
+                });
+            }
+        }
+        if self.full_keyboard() {
+            for control in self.alternate_keys(BindingId::LookCenter) {
+                bindings.push(ActionBinding {
+                    action: Action::LookCenter,
                     context: InputContext::Gameplay,
                     chord: InputChord {
                         control,
@@ -465,17 +445,26 @@ fn belongs_to_row(binding: &ActionBinding, index: usize, action: Option<Action>)
 }
 
 /// Yields the primary and alternate controls supplied by the input router.
-fn default_controls(index: usize, action: Option<Action>) -> impl Iterator<Item = PhysicalControl> {
+fn default_controls(
+    index: usize,
+    action: Option<Action>,
+    name: &str,
+) -> impl Iterator<Item = PhysicalControl> {
+    let shared = full_keyboard::default_code(name).is_none();
     ControlSettings::builtin()
         .bindings()
         .iter()
-        .filter(move |binding| belongs_to_row(binding, index, action))
+        .filter(move |binding| shared && belongs_to_row(binding, index, action))
         .map(|binding| binding.chord.control)
 }
 
 /// Returns the common binding ID for either device's saved name.
 fn row_id(name: &str) -> Option<BindingId> {
-    BindingId::from_name(name.strip_prefix(GAMEPAD_KEY_PREFIX).unwrap_or(name))
+    BindingId::from_name(
+        name.strip_prefix(GAMEPAD_KEY_PREFIX)
+            .or_else(|| name.strip_prefix(full_keyboard::PREFIX))
+            .unwrap_or(name),
+    )
 }
 
 /// Persisted names of the gamepad rows, [`GAMEPAD_KEY_PREFIX`] before each row's name, in row order.
@@ -535,6 +524,14 @@ pub fn key_name(control: PhysicalControl) -> String {
         PhysicalControl::KeyboardUsage(0x46) => "Print Screen".to_owned(),
         PhysicalControl::KeyboardUsage(0x47) => "Scroll Lock".to_owned(),
         PhysicalControl::KeyboardUsage(0x48) => "Pause".to_owned(),
+        PhysicalControl::KeyboardUsage(0x31) => "\\".to_owned(),
+        PhysicalControl::KeyboardUsage(0x4b) => "Page Up".to_owned(),
+        PhysicalControl::KeyboardUsage(0x4d) => "End".to_owned(),
+        PhysicalControl::KeyboardUsage(0x4e) => "Page Down".to_owned(),
+        PhysicalControl::KeyboardUsage(0x4f) => "Right Arrow".to_owned(),
+        PhysicalControl::KeyboardUsage(0x50) => "Left Arrow".to_owned(),
+        PhysicalControl::KeyboardUsage(0x51) => "Down Arrow".to_owned(),
+        PhysicalControl::KeyboardUsage(0x52) => "Up Arrow".to_owned(),
         PhysicalControl::KeyboardUsage(0x53) => "Num Lock".to_owned(),
         PhysicalControl::KeyboardUsage(0x54) => "Numpad /".to_owned(),
         PhysicalControl::KeyboardUsage(0x55) => "Numpad *".to_owned(),

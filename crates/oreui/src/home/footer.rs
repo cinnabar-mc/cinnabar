@@ -4,7 +4,6 @@ use super::super::icons::{self, Icon};
 use super::super::motion::Kind;
 use super::super::theme::SECONDARY_BUTTON;
 use launcher::menu::auth::AuthState;
-use launcher::menu::social::matching_friend_worlds;
 use {
     super::*,
     launcher::menu::{MenuAction, MenuScreen, MenuView},
@@ -43,13 +42,7 @@ pub(super) fn draw(
         };
     }
     account(canvas, view, bounds[0], portrait)?;
-    // Counts every world the drawer offers, whatever its search last held.
-    let worlds = matching_friend_worlds(&view.friends, &view.auth_state, "").count();
-    let friends = if worlds == 0 {
-        "Social".to_owned()
-    } else {
-        format!("Social ({worlds})")
-    };
+    let friends = super::super::friends::entry_label(view, "Social");
     let inbox = if view.feeds.home.inbox_unread == 0 {
         "Inbox".to_owned()
     } else {

@@ -4,6 +4,20 @@ use super::{CollisionWorld, LocalPhysicsController, PhysicsSampleContext, Player
 use protocol::{ClientInputLock, ClientInputLocks};
 use sim::MovementInput;
 
+/// Uses the routed hold for flight travel, including a toggle tick that still travels in flight.
+pub(super) fn apply_sneak_control(
+    input: &mut MovementInput,
+    sneak_request: bool,
+    touch_descend_held: Option<bool>,
+) {
+    let mode = input.travel_mode.unwrap_or(input.mode);
+    input.sneak_control = Some(if mode == sim::MovementMode::Flying && !input.spectator {
+        touch_descend_held.unwrap_or(sneak_request)
+    } else {
+        sneak_request
+    });
+}
+
 /// Recompute touch auto-jump after speed and posture are known, without pressing
 /// the raw button used by flight. The caller excludes manual and mod requests.
 pub(super) fn apply_auto_jump(
@@ -65,6 +79,9 @@ impl LocalPhysicsController {
         context: &mut PhysicsSampleContext,
     ) {
         let locks = context.input.locks;
+        if locks.blocks(ClientInputLock::Camera) {
+            context.keyboard_look = Default::default();
+        }
         if locks.blocks(ClientInputLock::Jump) {
             context.touch_auto_jump = false;
             input.jumping = false;

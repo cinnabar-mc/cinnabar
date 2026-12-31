@@ -103,6 +103,22 @@ summary = "Direction, face and intercept retention, repeat timing and reset acro
 closes_when = "A retail comparison settles each."
 
 [[gap]]
+id = "gameplay-placement-after-attack"
+kind = "unverified"
+gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
+paths = ["app/src/block_use/build.rs", "app/src/block_use/ordered.rs", "app/src/block_use/held.rs"]
+summary = "Placement immediately after an actor hit and hotbar switch lacks a matched retail packet capture."
+closes_when = "Retail and Cinnabar runs match placement packet bodies, order and timing for blocks and cobwebs."
+
+[[gap]]
+id = "gameplay-held-block-mismatch"
+kind = "unverified"
+gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
+paths = ["crates/gameplay/src/block_use.rs", "crates/gameplay/src/block_use/plan.rs"]
+summary = "Placement and bridging with a held item's mismatched block state lack a matched retail comparison of predicted collision, transaction bytes, order and timing."
+closes_when = "A matched retail run verifies those predictions and transactions."
+
+[[gap]]
 id = "gameplay-held-liquid-uses"
 kind = "defect"
 gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
@@ -225,6 +241,14 @@ closes_when = "A live run compares all three."
 
 # Combat and item use
 [[gap]]
+id = "gameplay-mining-swing-backpressure"
+kind = "unverified"
+gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
+paths = ["crates/gameplay/src/melee/admission.rs", "crates/gameplay/src/survival_mining.rs", "crates/gameplay/src/movement/outbox.rs"]
+summary = "Mining swings retry with their admitted inputs when the queue is full, but recovery order and conflicting break requests lack a matched retail capture."
+closes_when = "A retail capture confirms the order of the swing, creative action and movement input during recovery."
+
+[[gap]]
 id = "gameplay-attack-admission"
 kind = "defect"
 gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
@@ -312,6 +336,38 @@ gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
 paths = ["crates/sim/src/destroy.rs"]
 summary = "Sword and shears speeds, effective durability and the full mining calculation are provisional, without live mining acceptance."
 closes_when = "Live mining of each tool family matches."
+
+[[gap]]
+id = "gameplay-destroy-catch-up-collision"
+kind = "defect"
+gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
+paths = ["app/src/melee/held_break.rs", "crates/gameplay/src/movement/frame.rs", "crates/gameplay/src/survival_mining.rs"]
+summary = "When a held break finishes after the first tick of a catch-up frame, movement for the break tick can still collide with the block."
+closes_when = "Mining the floor in a two-tick frame produces the same break and movement on each tick as two single-tick frames."
+
+[[gap]]
+id = "gameplay-destroy-effect-expiry"
+kind = "unverified"
+gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
+paths = ["crates/gameplay/src/movement/frame.rs", "crates/gameplay/src/survival_mining.rs"]
+summary = "The break tick when Haste, Conduit Power or Mining Fatigue expires during mining lacks a matched retail capture."
+closes_when = "A retail capture matches the break tick for each effect expiring on a start and during a hold."
+
+[[gap]]
+id = "gameplay-destroy-restored-block"
+kind = "defect"
+gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
+paths = ["crates/gameplay/src/survival_mining.rs"]
+summary = "A block the server restores while Attack stays held is mined from zero after the break delay, without credit for the ticks held since it broke."
+closes_when = "The held ticks of the delay count toward the restored block."
+
+[[gap]]
+id = "gameplay-destroy-start-tick"
+kind = "unverified"
+gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
+paths = ["crates/gameplay/src/survival_mining.rs", "crates/gameplay/src/melee/admission.rs"]
+summary = "The progress of a block's start tick, a release before that tick, and the start, continue and break sent in one input lack a matched retail capture."
+closes_when = "A retail capture matches the ticks and actions of all three."
 
 [[gap]]
 id = "gameplay-edit-rules"
@@ -512,8 +568,8 @@ id = "gameplay-quick-move-order"
 kind = "unverified"
 gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
 paths = ["crates/inventory/src/inventory_ledger/quick_move.rs"]
-summary = "Shift-click destination order and station role tables have no retail confirmation for every screen."
-closes_when = "Each screen matches a retail run."
+summary = "Retail checks are incomplete for Shift-click destination order, station roles and hotbar transfers with a full chest-style or virtual menu open."
+closes_when = "Each screen matches a retail run, including the transfer request, order and timing for a full menu."
 
 [[gap]]
 id = "gameplay-station-timing"
@@ -746,3 +802,19 @@ gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
 paths = ["crates/protocol/src/inventory/air_blocks.rs", "app/src/runtime/network/equipment.rs"]
 summary = "Bedrock 26.30 drops any block a server names that is not the item's and restores the item's own, but here only air is dropped, a block item labelled with air is left with none, and a held item known only from its equipment packet keeps the label."
 closes_when = "A mislabelled block item is sent with its own block, and held items known only from equipment follow the same rule."
+
+[[gap]]
+id = "gameplay-server-item-components"
+kind = "unverified"
+gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
+paths = ["crates/protocol/src/item/components.rs", "crates/protocol/src/item/components/extra.rs"]
+summary = "Legacy armor protection and the additional server item declarations lack a paired retail registry and equipment comparison."
+closes_when = "A version-matched server registry produces the expected protection and item facts in both clients."
+
+[[gap]]
+id = "gameplay-server-item-component-effects"
+kind = "defect"
+gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
+paths = ["crates/protocol/src/item/components/extra.rs"]
+summary = "Preserved armor texture, enchantment, dye, fire resistance, composting, projectile, record and swing metadata have no new client-side consumers."
+closes_when = "Each declaration is used by the client where retail behavior requires it."

@@ -18,6 +18,7 @@ mod crosshair_options;
 mod death_screen;
 mod effects;
 mod experience_spacing;
+mod gamepad;
 mod geometry;
 mod locator;
 mod long_chat;

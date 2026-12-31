@@ -49,7 +49,7 @@ pub use attack::{
     ItemAttackCooldown, ItemAttackTiming, ItemCooldownEvent, KineticWeaponTiming, cooldown_category,
 };
 pub use banner::{item_banner_patterns, item_banner_type};
-pub use components::{FoodProperties, ItemComponents, ItemUseCooldown};
+pub use components::{ExtraItemComponents, FoodProperties, ItemComponents, ItemUseCooldown};
 use contents::item_contents;
 pub use contents::{ContainedItem, ContainedItems};
 pub use digger::{DiggerBlock, DiggerSpeed, DiggerStates, ItemDigger};

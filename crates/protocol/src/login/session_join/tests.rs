@@ -231,7 +231,7 @@ async fn check_handed_off_packs(cached: bool) {
         core.send(handoff_frame(
             serde_json::json!({
                 "identity": {"display_name": "Account Player", "xuid": "2535", "uuid": "00000000-0000-4000-8000-000000000001"}, "client_cache": false, "packs_required": true,
-                "stack_required": false, "pack_metadata": pack_metadata(),
+                "stack_required": false, "pack_metadata": pack_metadata(), "friend_destination": "realm",
                 "packs": [
                     {"uuid": "00112233-4455-6677-8899-aabbccddeeff", "version": "1.0.0", "sub_pack": "high", "content_key": "a2V5LWE=", "size": 5, "cache": reference},
                     {"uuid": "11223344-5566-7788-99aa-bbccddeeff00", "version": "2.0.0", "sub_pack": "", "content_key": "", "size": 3},
@@ -287,6 +287,10 @@ async fn check_handed_off_packs(cached: bool) {
     assert!(!game_data.settings.experiments_previously_used);
     assert_eq!(session.identity().display_name, "Account Player");
     assert_eq!(session.identity().xuid, "2535");
+    assert_eq!(
+        session.friend_destination(),
+        Some(bridge::FriendDestination::Realm)
+    );
     assert_eq!(game_data.world.local_player_runtime_id, RUNTIME_ID);
     assert!(
         !session.blob_cache_enabled(),

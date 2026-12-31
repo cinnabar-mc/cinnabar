@@ -93,6 +93,10 @@ pub(crate) fn advance(
     attempt: &ActorUse,
 ) -> bool {
     let outcome = attempt.decision.outcome;
+    let local_use = LocalUse::for_actor(outcome);
+    if context.suppress_after_attack(runtime, false) {
+        return true;
+    }
     if outcome.takes_press() {
         runtime.suppress_held_pose_for_interaction();
     }
@@ -114,7 +118,7 @@ pub(crate) fn advance(
                 ItemUseTrigger::PlayerInput,
                 attempt.due,
                 attempt.tick,
-                LocalUse::for_actor(outcome),
+                local_use,
                 outcome.takes_press(),
                 attempt.clock,
                 true,

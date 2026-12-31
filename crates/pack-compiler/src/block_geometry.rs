@@ -37,6 +37,8 @@ pub struct FaceUv {
 pub struct Cube {
     /// The bone that owns the cube, which bone visibility hides by name.
     pub bone: Arc<str>,
+    /// Position in the bone's authored cube list, shared by the parts of a built-in cross.
+    pub index: usize,
     /// Block-local pixel bounds in world orientation (0..16 spans the block).
     pub min: [f32; 3],
     pub max: [f32; 3],
@@ -64,7 +66,8 @@ impl Geometry {
         Self {
             texture_size: [16.0; 2],
             cubes: vec![Cube {
-                bone: Arc::default(),
+                bone: "block".into(),
+                index: 0,
                 min: [0.0; 3],
                 max: [16.0; 3],
                 faces: std::array::from_fn(|face| {
@@ -96,6 +99,8 @@ impl Geometry {
             cubes: [45.0, -45.0]
                 .map(|turn| Cube {
                     bone: "cube".into(),
+                    // Both rendered planes make up one built-in cross part.
+                    index: 0,
                     min: [-2.2, 0.0, 8.0],
                     max: [18.2, 16.0, 8.0],
                     faces: FACE_NAMES.map(|face| {
@@ -191,14 +196,20 @@ fn parse_bones(bones: &Value, texture_size: [f32; 2]) -> Geometry {
                 .and_then(|name| by_name.get(name).copied());
         }
         let name: Arc<str> = bone["name"].as_str().unwrap_or_default().into();
-        for cube in bone["cubes"].as_array().map_or(&[][..], Vec::as_slice) {
+        let inflate = number(&bone["inflate"]).unwrap_or(0.0);
+        let mirrored = bone["mirror"].as_bool().unwrap_or(false);
+        let cubes = bone["cubes"].as_array().map_or(&[][..], Vec::as_slice);
+        for (index, cube) in cubes.iter().enumerate() {
             if geometry.cubes.len() >= cube_budget(bones.len()) {
                 return geometry;
             }
-            let Some(mut parsed) = parse_cube(cube, &name) else {
+            let Some(mut parsed) = parse_cube(cube, &name, inflate) else {
                 geometry.skipped_cubes = geometry.skipped_cubes.saturating_add(1);
                 continue;
             };
+            if cube["mirror"].as_bool().unwrap_or(mirrored) {
+                parsed.mirror();
+            }
             if is_rotated(&cube["rotation"])
                 && let Some(rotation) = vector(&cube["rotation"])
             {
@@ -209,6 +220,7 @@ fn parse_bones(bones: &Value, texture_size: [f32; 2]) -> Geometry {
                     .rotations
                     .push((world_pivot(pivot), world_angles(rotation)));
             }
+            parsed.index = index;
             parsed.rotations.extend(chain.iter().copied());
             geometry.cubes.push(parsed);
         }
@@ -234,10 +246,10 @@ fn rotate_around(point: [f32; 3], pivot: [f32; 3], degrees: [f32; 3]) -> [f32; 3
 }
 
 /// Admits a finite cube and its per-face or box UV mapping.
-fn parse_cube(cube: &Value, bone: &Arc<str>) -> Option<Cube> {
+fn parse_cube(cube: &Value, bone: &Arc<str>, bone_inflate: f32) -> Option<Cube> {
     let origin = vector(&cube["origin"])?;
     let size = vector(&cube["size"])?;
-    let inflate = number(&cube["inflate"]).unwrap_or(0.0);
+    let inflate = number(&cube["inflate"]).unwrap_or(bone_inflate);
     let geo_max = [
         origin[0] + size[0],
         origin[1] + size[1],
@@ -258,15 +270,16 @@ fn parse_cube(cube: &Value, bone: &Arc<str>) -> Option<Cube> {
     }
     let per_face_uv = cube["uv"].is_object();
     let faces = match &cube["uv"] {
-        Value::Object(faces) => FACE_NAMES.map(|name| {
-            let face = faces.get(name)?;
+        Value::Object(faces) => std::array::from_fn(|index| {
+            let face = faces.get(FACE_NAMES[index])?;
+            let [w, h, d] = size;
             let uv = face["uv"].as_array()?;
             Some(FaceUv {
                 uv: [number(uv.first()?)?, number(uv.get(1)?)?],
                 size: face["uv_size"]
                     .as_array()
                     .and_then(|size| Some([number(size.first()?)?, number(size.get(1)?)?]))
-                    .unwrap_or([0.0, 0.0]),
+                    .unwrap_or([[d, h], [w, d], [w, h]][index / 2]),
                 quarter_turns: match face["uv_rotation"].as_i64() {
                     Some(90) => 1,
                     Some(180) => 2,
@@ -281,6 +294,7 @@ fn parse_cube(cube: &Value, bone: &Arc<str>) -> Option<Cube> {
     };
     Some(Cube {
         bone: Arc::clone(bone),
+        index: 0,
         min,
         max,
         faces,
@@ -311,8 +325,36 @@ fn box_uv(offset: [f32; 2], size: [f32; 3]) -> [Option<FaceUv>; 6] {
     ]
 }
 
+/// A face's corners between `min` and `max`, counter-clockwise from outside.
+pub fn face_corners<T: Copy>(
+    face: usize,
+    [x0, y0, z0]: [T; 3],
+    [x1, y1, z1]: [T; 3],
+) -> [[T; 3]; 4] {
+    match face {
+        0 => [[x0, y0, z0], [x0, y0, z1], [x0, y1, z1], [x0, y1, z0]],
+        1 => [[x1, y0, z0], [x1, y1, z0], [x1, y1, z1], [x1, y0, z1]],
+        2 => [[x0, y0, z0], [x1, y0, z0], [x1, y0, z1], [x0, y0, z1]],
+        3 => [[x0, y1, z0], [x0, y1, z1], [x1, y1, z1], [x1, y1, z0]],
+        4 => [[x0, y0, z0], [x0, y1, z0], [x1, y1, z0], [x1, y0, z0]],
+        _ => [[x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1]],
+    }
+}
+
 impl Cube {
-    /// Emits every face that has a UV entry and non-zero area.
+    /// Flips every face horizontally and swaps the west and east faces, as `mirror` does.
+    fn mirror(&mut self) {
+        self.faces.swap(0, 1);
+        for uv in self.faces.iter_mut().flatten() {
+            // The flip applies after the face's own turn, so quarter turns flip `v` instead.
+            let axis = uv.quarter_turns % 2;
+            uv.uv[axis] += uv.size[axis];
+            uv.size[axis] = -uv.size[axis];
+        }
+    }
+
+    /// Emits every face that has a UV entry and non-zero area; a per-face UV without width or
+    /// height hides its face.
     pub fn quads(&self) -> Vec<(FaceQuad, Option<&str>)> {
         let ([x0, y0, z0], [x1, y1, z1]) = (self.min, self.max);
         let mut quads = Vec::with_capacity(6);
@@ -320,20 +362,13 @@ impl Cube {
             let Some(uv) = uv else {
                 continue;
             };
-            let mut positions = match face {
-                0 => [[x0, y0, z0], [x0, y0, z1], [x0, y1, z1], [x0, y1, z0]],
-                1 => [[x1, y0, z0], [x1, y1, z0], [x1, y1, z1], [x1, y0, z1]],
-                2 => [[x0, y0, z0], [x1, y0, z0], [x1, y0, z1], [x0, y0, z1]],
-                3 => [[x0, y1, z0], [x0, y1, z1], [x1, y1, z1], [x1, y1, z0]],
-                4 => [[x0, y0, z0], [x0, y1, z0], [x1, y1, z0], [x1, y0, z0]],
-                _ => [[x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1]],
-            };
+            let mut positions = face_corners(face, self.min, self.max);
             let degenerate = match face {
                 0 | 1 => y0 == y1 || z0 == z1,
                 2 | 3 => x0 == x1 || z0 == z1,
                 _ => x0 == x1 || y0 == y1,
             };
-            if degenerate {
+            if degenerate || self.per_face_uv && uv.size.contains(&0.0) {
                 continue;
             }
             for &(pivot, angles) in &self.rotations {

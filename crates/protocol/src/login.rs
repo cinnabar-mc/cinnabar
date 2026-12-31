@@ -57,6 +57,7 @@ pub struct LoginSequence;
 pub struct PlaySession<R = bridge::FramedReader> {
     transport: SessionTransport<R>,
     identity: crate::session_wire::SessionIdentity,
+    friend_destination: Option<bridge::FriendDestination>,
     pending_initialization: Option<u64>, // the runtime ID until loading completes
     terrain_before_spawn: bool,
     decode_errors: u64,
@@ -127,6 +128,7 @@ impl<R: bridge::FrameRead> PlaySession<R> {
         Self {
             transport,
             identity: Default::default(),
+            friend_destination: None,
             pending_initialization: Some(runtime_id),
             terrain_before_spawn,
             decode_errors: 0,
@@ -148,6 +150,11 @@ impl<R: bridge::FrameRead> PlaySession<R> {
     /// The exact login identity handed off by the core for this server connection.
     pub fn identity(&self) -> &crate::session_wire::SessionIdentity {
         &self.identity
+    }
+
+    /// What the core found a joined friend playing; `None` for any other target.
+    pub fn friend_destination(&self) -> Option<bridge::FriendDestination> {
+        self.friend_destination
     }
 
     /// Takes the most recent normalized server-initiated disconnect, if any.

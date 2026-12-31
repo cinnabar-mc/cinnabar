@@ -136,3 +136,29 @@ fn pause_compact_layout_preserves_actions_without_manual_input_toggle() {
         "Compact pause menu must preserve Save & Quit"
     );
 }
+
+/// An invite that arrives during play shows on the button that opens it, while signed in.
+#[test]
+fn the_social_button_counts_pending_invites() {
+    let mut view = MenuView::new(true, "Fixture".into());
+    view.auth_state = launcher::menu::auth::AuthState::Authenticated;
+    let label = |view: &MenuView| {
+        let (_, hits, nodes) = paint(Default::default(), |c| {
+            draw(c, view, [1280.0, 720.0], &|_| None).unwrap();
+        });
+        let social = MenuAction::Navigate(MenuScreen::Friends);
+        let bounds = hits.iter().find(|(found, _)| *found == social).unwrap().1;
+        crate::destructive_tests::label(&nodes, bounds)
+    };
+    assert_eq!(label(&view), "CinnabarSocial");
+    std::sync::Arc::make_mut(&mut view.social).invites =
+        vec![launcher::menu::social::WorldInvite {
+            id: 1,
+            gamertag: "Sender".into(),
+            xuid: String::new(),
+            expires: None,
+        }];
+    assert_eq!(label(&view), "CinnabarSocial(1)");
+    view.auth_state = launcher::menu::auth::AuthState::SignedOut;
+    assert_eq!(label(&view), "CinnabarSocial");
+}

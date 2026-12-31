@@ -197,6 +197,7 @@ fn table_domain(file: &str) -> &'static str {
         | "item-durability-v2259.json"
         | "default-sprite-bindings-1.26.70.json" => "retail_item",
         "block-entities-v2259.json"
+        | "reserved-block-runs-v2259.json"
         | "block-item-routes-v2259.json"
         | "gui-cube-lighting-v2193.json"
         | "native-materials.json"

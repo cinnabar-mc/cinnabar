@@ -344,7 +344,8 @@ impl PlayerInventoryLedger {
         let Cell::Inventory(slot) = source else {
             return player(0..protocol::PLAYER_INVENTORY_SLOTS);
         };
-        let mut cells = match self.quick_move_window() {
+        let window = self.quick_move_window();
+        let mut cells = match window {
             Some(kind) => self.window_destinations(kind, stack.network_id, stack.metadata),
             None => self.equipment_destinations(from),
         };
@@ -352,7 +353,14 @@ impl PlayerInventoryLedger {
             !matches!(cell, Cell::Storage(slot) if !permits_storage(*slot))
                 && self.placement_capacity(*cell, stack) != Some(0)
         });
-        if !cells.is_empty() {
+        // A shop can have confirmed slots but no room for this stack.
+        let has_destination = match window {
+            Some(WindowKind::Storage | WindowKind::VirtualContainer) => cells
+                .iter()
+                .any(|&cell| self.has_quick_move_room(cell, from)),
+            _ => !cells.is_empty(),
+        };
+        if has_destination {
             return cells;
         }
         if slot < protocol::HOTBAR_SLOT_COUNT {
@@ -371,26 +379,25 @@ impl PlayerInventoryLedger {
             .map(Cell::Armor)
             .into_iter()
             .chain((admission.offhand == Some(true)).then_some(Cell::Offhand))
-            .find(|cell| {
-                self.confirmed.contains(*cell)
-                    && self.view().get(*cell).is_none_or(|held| {
-                        if self.awaiting_identity(held) {
-                            return false;
-                        }
-                        match self.occupied_stack_relation(from, held) {
-                            OccupiedStackRelation::Compatible { capacity } => {
-                                let capacity = self
-                                    .placement_capacity(*cell, &from.stack)
-                                    .unwrap_or(capacity)
-                                    .min(capacity);
-                                held.stack.count < capacity
-                            }
-                            _ => false,
-                        }
-                    })
-            })
+            .find(|&cell| self.confirmed.contains(cell) && self.has_quick_move_room(cell, from))
             .into_iter()
             .collect()
+    }
+
+    /// An eligible destination must be empty or able to merge at least one item.
+    fn has_quick_move_room(&self, cell: Cell, from: &Held) -> bool {
+        let Some(into) = self.view().get(cell) else {
+            return true;
+        };
+        let OccupiedStackRelation::Compatible { capacity } =
+            self.occupied_stack_relation(from, into)
+        else {
+            return false;
+        };
+        let limit = self
+            .placement_capacity(cell, &from.stack)
+            .unwrap_or(capacity);
+        into.stack.count < limit.min(capacity)
     }
 
     /// The window cells a negotiated stack shift-clicks into.

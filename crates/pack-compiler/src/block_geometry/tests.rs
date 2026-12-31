@@ -1,6 +1,18 @@
 use serde_json::{Value, json};
 
-use super::{Cube, FaceQuad, Geometry, parse_cube};
+use super::{Cube, FaceQuad, Geometry, parse_bones, parse_cube};
+
+#[test]
+fn culling_keeps_the_authored_index_after_a_rejected_cube() {
+    let bones = json!([{"name": "block", "cubes": [
+        {"origin": [0, 0, 0]},
+        {"origin": [-4, 0, -4], "size": [8, 8, 8], "uv": [0, 0]}
+    ]}]);
+    let geometry = parse_bones(&bones, [16.0; 2]);
+    assert_eq!(geometry.skipped_cubes, 1);
+    assert_eq!(geometry.cubes.len(), 1);
+    assert_eq!(geometry.cubes[0].index, 1);
+}
 
 const WEST: f32 = 0.0;
 const EAST: f32 = 16.0;
@@ -11,6 +23,7 @@ fn full_cube(uv: Value) -> Cube {
     parse_cube(
         &json!({ "origin": [-8, 0, -8], "size": [16, 16, 16], "uv": uv }),
         &Default::default(),
+        0.0,
     )
     .unwrap()
 }
@@ -115,6 +128,7 @@ fn box_layout_maps_top_and_bottom_from_the_cross() {
             "origin": [-8, 0, -8], "size": [16, 2, 16], "uv": [10, 20],
         }),
         &Default::default(),
+        0.0,
     )
     .unwrap();
     assert_eq!(
@@ -209,4 +223,65 @@ fn builtin_cross_is_two_diagonal_planes_using_the_whole_texture() {
             assert_eq!(uvs, [[0.0, 0.0], [0.0, 16.0], [16.0, 0.0], [16.0, 16.0]]);
         }
     }
+}
+
+/// Omitted sizes take the cube's dimensions, and a zero size hides its face.
+#[test]
+fn per_face_sizes_default_to_the_cube_and_zero_sizes_hide_the_face() {
+    let cube = parse_cube(
+        &json!({"origin": [0, 0, 0], "size": [2, 3, 4], "uv": {
+            "east": {"uv": [0, 0]}, "up": {"uv": [0, 0]}, "north": {"uv": [0, 0]},
+            "south": {"uv": [0, 0], "uv_size": [0, 3]}
+        }}),
+        &Default::default(),
+        0.0,
+    )
+    .unwrap();
+    let sizes = cube
+        .faces
+        .each_ref()
+        .map(|uv| uv.as_ref().map(|uv| uv.size));
+    assert_eq!(sizes[1], Some([4.0, 3.0]));
+    assert_eq!(sizes[3], Some([2.0, 4.0]));
+    assert_eq!(sizes[4], Some([2.0, 3.0]));
+    assert_eq!(cube.quads().len(), 3);
+}
+
+/// A mirrored bone flips each face and exchanges west and east unless its cube says otherwise.
+#[test]
+fn mirrored_cubes_flip_faces_and_exchange_the_x_sides() {
+    let source = br#"{"minecraft:geometry": [{
+        "description": {"identifier": "geometry.mirror", "texture_width": 16, "texture_height": 16},
+        "bones": [{"name": "a", "mirror": true, "cubes": [
+            {"origin": [0, 0, 0], "size": [2, 3, 4], "uv": [0, 0]},
+            {"origin": [0, 0, 0], "size": [2, 3, 4], "uv": [0, 0], "mirror": false}
+        ]}]
+    }]}"#;
+    let models = super::parse_geometry_file(source);
+    let [mirrored, plain] = &models[0].1.cubes[..] else {
+        panic!("two cubes");
+    };
+    let rect = |cube: &Cube, face: usize| {
+        let uv = cube.faces[face].as_ref().unwrap();
+        (uv.uv, uv.size)
+    };
+    assert_eq!(rect(plain, 1), ([0.0, 4.0], [4.0, 3.0]));
+    assert_eq!(rect(mirrored, 0), ([4.0, 4.0], [-4.0, 3.0]));
+    assert_eq!(rect(plain, 4), ([4.0, 4.0], [2.0, 3.0]));
+    assert_eq!(rect(mirrored, 4), ([6.0, 4.0], [-2.0, 3.0]));
+}
+
+#[test]
+fn bone_inflate_is_a_default_and_never_resizes_uvs() {
+    let geometry = super::parse_bones(
+        &json!([{"name":"body","inflate":1,"cubes":[
+            {"origin":[-8,0,-8],"size":[16,16,16],"uv":[0,0]},
+            {"origin":[-8,0,-8],"size":[16,16,16],"uv":[0,0],"inflate":0}
+        ]}]),
+        [64.0; 2],
+    );
+    let cubes = &geometry.cubes;
+    assert_eq!((cubes[0].min, cubes[0].max), ([-1.0; 3], [17.0; 3]));
+    assert_eq!((cubes[1].min, cubes[1].max), ([0.0; 3], [16.0; 3]));
+    assert_eq!(face(&cubes[0], 3).uvs, face(&cubes[1], 3).uvs);
 }

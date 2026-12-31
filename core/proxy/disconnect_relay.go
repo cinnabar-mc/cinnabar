@@ -6,6 +6,7 @@ import (
 	"github.com/go-jose/go-jose/v4/jwt"
 	"github.com/sandertv/gophertunnel/minecraft"
 	"github.com/sandertv/gophertunnel/minecraft/protocol/packet"
+	"github.com/sandertv/gophertunnel/minecraft/realms"
 
 	"github.com/hashimthearab/rust-mcbe/core/internal/bridgecontract"
 	"github.com/hashimthearab/rust-mcbe/core/internal/streamnet"
@@ -76,9 +77,18 @@ func joinFailureKey(err error) string {
 		return bridgecontract.DisconnectKeyLocalWorldOffline
 	case errors.Is(err, errLoginUnanswered):
 		return bridgecontract.DisconnectKeyLoginUnanswered
+	case realmStoriesOptInRequired(err):
+		return bridgecontract.DisconnectKeyRealmStoriesOptIn
 	case errors.As(err, &realm):
 		return bridgecontract.DisconnectKeyCantConnectToRealm
 	default:
 		return bridgecontract.DisconnectKeyCantConnect
 	}
+}
+
+// realmStoriesOptInRequired reports whether the Realms service refused a join because the member has
+// not opted in to the Realm's Stories timeline. The refusal's cause still reads as missing membership.
+func realmStoriesOptInRequired(err error) bool {
+	var response *realms.ResponseError
+	return errors.As(err, &response) && response.ErrorCode == 6015 && response.Reason == "opt_in_required"
 }

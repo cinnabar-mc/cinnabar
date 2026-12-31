@@ -280,6 +280,18 @@ const (
 	FriendRealm
 )
 
+// Destination is the bridge contract's FriendDestination for the kind.
+func (k FriendWorldKind) Destination() string {
+	switch k {
+	case FriendRealm:
+		return bridgecontract.FriendDestinationRealm
+	case FriendExperience:
+		return bridgecontract.FriendDestinationExperience
+	default:
+		return bridgecontract.FriendDestinationWorld
+	}
+}
+
 // FriendWorld pairs a card with the activity bound to the caller's Xbox client.
 type FriendWorld struct {
 	Card  Friend

@@ -1,5 +1,5 @@
-//! Cinnabar Social brings together joinable friend worlds, the account's Xbox friends and session
-//! invitations.
+//! Cinnabar Social brings together world invites, joinable friend worlds, the account's Xbox friends
+//! and session invitations.
 
 use super::grid::space;
 use super::icons::{self, Icon};
@@ -13,7 +13,7 @@ use super::theme::{
 use super::widgets::{Variant, button, panel, screen_overlay};
 use launcher::menu::auth::AuthState;
 use launcher::menu::invite::{self, Friend, Section};
-use launcher::menu::social::FeedStatus;
+use launcher::menu::social::{FeedStatus, WorldInvite};
 use launcher::menu::{MenuAction, MenuField, MenuFriendCard, MenuView};
 use ui_engine::engine::screen::PaintError;
 
@@ -25,6 +25,14 @@ const PERSON_HEIGHT: f32 = 4.8;
 
 #[cfg(test)]
 mod tests;
+
+/// The label of a button that opens Social, counting the worlds it offers to join.
+pub(super) fn entry_label(view: &MenuView, name: &str) -> String {
+    match view.social_count() {
+        0 => name.to_owned(),
+        count => format!("{name} ({count})"),
+    }
+}
 
 /// Fits the drawer's fixed chrome while retaining a visible portion of its first row.
 pub(super) fn draw(
@@ -221,7 +229,8 @@ impl List {
     }
 }
 
-/// Draws what loaded: joinable worlds, then online and offline friends, under any failure notice.
+/// Draws what loaded: world invites, joinable worlds, then online and offline friends, under any
+/// failure notice.
 fn lists(canvas: &mut Canvas<'_>, view: &MenuView, list: &mut List) -> Result<(), PaintError> {
     let social = &view.social;
     let failed = |status| status == FeedStatus::Failed;
@@ -239,17 +248,27 @@ fn lists(canvas: &mut Canvas<'_>, view: &MenuView, list: &mut List) -> Result<()
         let verb = if kept { "refresh" } else { "load" };
         list.warning(canvas, &format!("Couldn't {verb} {what}."))?;
     }
+    let invites: Vec<_> = view.pending_world_invites().collect();
+    if !invites.is_empty() {
+        list.heading(canvas, "World invites", invites.len())?;
+    }
+    for invite in &invites {
+        invite_row(canvas, view, list, invite)?;
+    }
     let worlds: Vec<_> = view.joinable_friend_worlds().collect();
     if !worlds.is_empty() {
+        if !invites.is_empty() {
+            list.y += space(canvas, 1);
+        }
         list.heading(canvas, "Joinable worlds", worlds.len())?;
     }
     for (xuid, world) in &worlds {
         world_row(canvas, view, list, *xuid, world)?;
     }
-    let mut empty = worlds.is_empty();
+    let mut empty = invites.is_empty() && worlds.is_empty();
     let people_loading = social.people_status == FeedStatus::Loading;
     let worlds_loading = social.worlds_status == FeedStatus::Loading;
-    if empty && worlds_loading && !people_loading {
+    if worlds.is_empty() && worlds_loading && !people_loading {
         list.note(canvas, "Looking for friends' worlds...")?;
     }
     for (section, name) in [(Section::Online, "Online"), (Section::Offline, "Offline")] {
@@ -286,6 +305,76 @@ fn lists(canvas: &mut Canvas<'_>, view: &MenuView, list: &mut List) -> Result<()
     }
 }
 
+/// An invite's row; Xbox names only its sender, so the world is unknown until joined.
+fn invite_row(
+    canvas: &mut Canvas<'_>,
+    view: &MenuView,
+    list: &mut List,
+    invite: &WorldInvite,
+) -> Result<(), PaintError> {
+    let (bounds, shown) = list.row(canvas, FRIEND_HEIGHT);
+    let [left, top, right, bottom] = bounds;
+    let [button_top, button_bottom] = [top + canvas.r(1.0), bottom - canvas.r(1.0)];
+    let dismiss_right = right - space(canvas, 2);
+    let dismiss_left = dismiss_right - canvas.r(8.0);
+    let join_right = dismiss_left - space(canvas, 1);
+    let join_left = join_right - canvas.r(6.0);
+    let join = [join_left, button_top, join_right, button_bottom];
+    let dismiss = [dismiss_left, button_top, dismiss_right, button_bottom];
+    let join_action = MenuAction::JoinWorldInvite(invite.id);
+    let dismiss_action = MenuAction::DismissWorldInvite(invite.id);
+    if !shown {
+        canvas.focus_target(join_action, join)?;
+        return canvas.focus_target(dismiss_action, dismiss);
+    }
+    panel(canvas, bounds)?;
+    button(
+        canvas,
+        view,
+        join,
+        Variant::Secondary,
+        "Join",
+        Some(join_action),
+    )?;
+    button(
+        canvas,
+        view,
+        dismiss,
+        Variant::Neutral,
+        "Dismiss",
+        Some(dismiss_action),
+    )?;
+    portrait_and_lines(
+        canvas,
+        [left, top, join_left, bottom],
+        view.social.picture(&invite.xuid),
+        &invite.gamertag,
+        "Invited you to play",
+    )
+}
+
+/// Draws a row's gamerpic with a name over one detail line, all left of its buttons.
+fn portrait_and_lines(
+    canvas: &mut Canvas<'_>,
+    [left, top, right, bottom]: Bounds,
+    picture: &str,
+    name: &str,
+    detail: &str,
+) -> Result<(), PaintError> {
+    let inner = canvas.r(1.2);
+    let text_left = portrait(canvas, [left + inner, top, bottom], 4.0, picture)? + inner;
+    let width = right - text_left - inner;
+    canvas.text_line(name, [text_left, top + canvas.r(1.0)], width, BODY, TEXT)?;
+    canvas.text_line(
+        detail,
+        [text_left, top + canvas.r(3.4)],
+        width,
+        CAPTION,
+        TEXT_DIMMER,
+    )?;
+    Ok(())
+}
+
 fn world_row(
     canvas: &mut Canvas<'_>,
     view: &MenuView,
@@ -307,30 +396,18 @@ fn world_row(
     }
     panel(canvas, bounds)?;
     button(canvas, view, join, Variant::Secondary, "Join", Some(action))?;
-    let inner = canvas.r(1.2);
-    let picture = view.social.picture(&world.xuid);
-    let text_left = portrait(canvas, [left + inner, top, bottom], 4.0, picture)? + inner;
-    let text_width = join[0] - text_left - inner;
-    canvas.text_line(
-        &world.gamertag,
-        [text_left, top + canvas.r(1.0)],
-        text_width,
-        BODY,
-        TEXT,
-    )?;
     let detail = if world.members.is_empty() {
         world.world_name.clone()
     } else {
         format!("{} · {}", world.world_name, world.members)
     };
-    canvas.text_line(
+    portrait_and_lines(
+        canvas,
+        [left, top, join[0], bottom],
+        view.social.picture(&world.xuid),
+        &world.gamertag,
         &detail,
-        [text_left, top + canvas.r(3.4)],
-        text_width,
-        CAPTION,
-        TEXT_DIMMER,
-    )?;
-    Ok(())
+    )
 }
 
 /// A friend's row takes keyboard focus only so that the list scrolls to it.

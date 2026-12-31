@@ -999,3 +999,79 @@ fn use_modifiers_retain_the_always_start_policy() {
         assert_eq!(parse_components(&root).unwrap().use_start_always, always);
     }
 }
+
+#[test]
+fn legacy_armor_protection_requires_a_wearable_declaration() {
+    let bytes = compound(
+        "",
+        &[compound(
+            "components",
+            &[compound("minecraft:armor", &[int("protection", 6)])],
+        )],
+    );
+    let facts = parse_components(&bytes).unwrap();
+    assert!(!facts.wearable_declared);
+    assert_eq!(facts.wearable_protection, None);
+}
+
+#[test]
+fn legacy_armor_and_other_registry_fields_survive_network_decoding() {
+    for (protection, expected) in [(None, Some(6)), (Some(0), Some(0)), (Some(-1), None)] {
+        let mut wearable = vec![string("slot", "slot.armor.chest")];
+        if let Some(value) = protection {
+            wearable.push(int("protection", value));
+        }
+        let bytes = compound(
+            "",
+            &[compound(
+                "components",
+                &[
+                    compound("minecraft:wearable", &wearable),
+                    compound(
+                        "minecraft:armor",
+                        &[int("protection", 6), string("texture_type", "iron")],
+                    ),
+                    compound(
+                        "minecraft:enchantable",
+                        &[byte("value", 12), string("slot", "armor_torso")],
+                    ),
+                    compound("minecraft:compostable", &[byte("composting_chance", 101)]),
+                    compound("minecraft:fire_resistant", &[byte("value", 0)]),
+                    compound(
+                        "minecraft:projectile",
+                        &[
+                            string("projectile_entity", "test:bolt"),
+                            float("minimum_critical_power", 0.5),
+                        ],
+                    ),
+                    compound(
+                        "minecraft:record",
+                        &[
+                            string("sound_event", "test:music"),
+                            float("duration", 2.5),
+                            int("comparator_signal", 15),
+                        ],
+                    ),
+                    compound(
+                        "minecraft:swing_sounds",
+                        &[string("attack_hit", "test:hit")],
+                    ),
+                    compound("minecraft:dyeable", &[string("default_color", "#abcdef")]),
+                ],
+            )],
+        );
+        let facts = parse_components(&bytes).unwrap();
+        assert_eq!(facts.wearable_protection, expected);
+        let extra = facts.extra.as_ref().unwrap();
+        assert_eq!(extra.armor_texture.as_deref(), Some("iron"));
+        assert_eq!(extra.enchant_value, Some(12));
+        assert_eq!(extra.fire_resistant, Some(false));
+        assert_eq!(extra.composting_percent, None);
+        assert_eq!(extra.projectile_entity.as_deref(), Some("test:bolt"));
+        assert_eq!(extra.minimum_critical_power_bits, Some(0.5f32.to_bits()));
+        assert_eq!(extra.record_ticks, Some(50));
+        assert_eq!(extra.comparator_signal, Some(15));
+        assert_eq!(extra.attack_hit.as_deref(), Some("test:hit"));
+        assert_eq!(extra.default_color.as_deref(), Some("#abcdef"));
+    }
+}

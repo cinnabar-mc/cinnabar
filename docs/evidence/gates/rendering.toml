@@ -166,6 +166,13 @@ summary = "Weather fog's mixed-biome rain and snow counters wait for positional 
 closes_when = "Positional temperature feeds the counters in native order."
 
 [[gap]]
+id = "rendering-custom-block-culling"
+kind = "unverified"
+paths = ["crates/block-overlay/src/compiler/culling.rs", "crates/meshing/src/chunk/build.rs"]
+summary = "Authored neighbor culling, including the built-in full block and cross models, lacks paired retail captures."
+closes_when = "Matching packs produce the same visible faces under rotation and for each neighbor condition."
+
+[[gap]]
 id = "rendering-dynamic-light"
 kind = "provisional"
 gate = "P2.7-ATMOSPHERE"
@@ -174,12 +181,26 @@ summary = "Vanilla dynamic light is a lightmap prototype: its 2-8 block curve is
 closes_when = "A version-matched reference sets the curve, and texture contrast, source blending and cost pass."
 
 [[gap]]
+id = "rendering-custom-geometry-uv-lock"
+kind = "unverified"
+paths = ["crates/block-overlay/src/compiler/uv_lock.rs", "crates/protocol/src/world/custom_blocks.rs"]
+summary = "Custom block UV locking and wrapped rectangles lack paired retail captures."
+closes_when = "Matching packs keep the same texture orientation and repeat sampling across rotations in both clients."
+
+[[gap]]
 id = "rendering-filtered-lightmap"
 kind = "unverified"
 gate = "P2.7-ATMOSPHERE"
 paths = ["crates/render/src/lighting.wesl", "crates/render/src/lightmap_texture.rs"]
 summary = "Hardware lightmap filtering lacks matched retail captures and target GPU timings on DX12, Vulkan and Metal."
 closes_when = "Paired day, night and torchlight views confirm the filtered colours and record opaque terrain and actor GPU times on each backend."
+
+[[gap]]
+id = "rendering-custom-geometry-transforms"
+kind = "unverified"
+paths = ["crates/block-overlay/src/compiler", "crates/pack-compiler/src/block_geometry.rs", "crates/protocol/src/world/custom_blocks.rs"]
+summary = "Custom geometry pivots, inherited inflation and mirroring lack paired retail captures."
+closes_when = "Matching packs produce the same rendered bounds and texture orientation in both clients."
 
 [[gap]]
 id = "rendering-lighting-transfer"

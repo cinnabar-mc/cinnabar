@@ -27,7 +27,7 @@ use launcher::menu::view::{
 };
 use launcher::menu::{
     auth::AuthState,
-    social::FeedStatus,
+    social::{FeedStatus, WorldInvite},
     view::{MenuFriendCard, MenuLanCard, MenuRealmCard, MenuServerCard},
 };
 
@@ -47,6 +47,7 @@ mod pings;
 pub mod profile_worker;
 mod realm_leave;
 mod realm_membership;
+mod world_invites;
 
 #[cfg(all(test, unix))]
 mod presence_polling_tests;
@@ -122,6 +123,7 @@ struct Snapshot {
     people_schedule: invites::PeopleSchedule,
     realm_membership: Option<RealmMembershipResponse>,
     realm_leave: Option<RealmLeaveResponse>,
+    world_invites: world_invites::Incoming,
 }
 
 impl Snapshot {
@@ -138,6 +140,7 @@ impl Snapshot {
         self.people_schedule.retire();
         self.realm_membership = None;
         self.realm_leave = None;
+        self.world_invites.retire();
         self.home = None;
         self.catalogs.wake();
         if let Some(wake) = &self.profile_wake {
@@ -180,6 +183,7 @@ pub struct LauncherAccount {
     invites: Sender<(u64, Vec<String>)>,
     realm_membership: tokio::sync::mpsc::UnboundedSender<realm_membership::Request>,
     realm_leave: tokio::sync::mpsc::UnboundedSender<realm_leave::Request>,
+    invite_dismissals: Sender<world_invites::Dismissal>,
     cinnabar_rosters: Sender<cinnabar_players::Roster>,
     /// Dropping it stops the catalog and feed workers.
     _alive: Sender<()>,
@@ -198,12 +202,14 @@ impl LauncherAccount {
         let (profile_refresh, profile_requests) = bounded(1);
         let (lan_wake, lan_changes) = bounded(1);
         let (people_wake, people_changes) = bounded(1);
+        let (invites_wake, invites_changes) = bounded(1);
         let (report, reports) = bounded(1);
         let snapshot = Arc::new(Mutex::new(Snapshot {
             directory: directory::DirectoryState::reporting(report),
             lan_wake: Some(lan_wake),
             catalogs: CatalogSchedule::new(catalog_wake),
             people_schedule: invites::PeopleSchedule::new(people_wake),
+            world_invites: world_invites::Incoming::new(invites_wake),
             feed_wake: Some(feed_wake.clone()),
             home_wake: Some(home_wake.clone()),
             profile_wake: Some(profile_refresh.clone()),
@@ -221,6 +227,12 @@ impl LauncherAccount {
         );
         let realm_membership = realm_membership::start(socket_dir.clone(), Arc::clone(&snapshot));
         let realm_leave = realm_leave::start(socket_dir.clone(), Arc::clone(&snapshot));
+        let invite_dismissals = world_invites::start(
+            socket_dir.clone(),
+            Arc::clone(&snapshot),
+            stop.clone(),
+            invites_changes,
+        );
         let cinnabar_rosters = cinnabar_players::start(socket_dir.clone(), Arc::clone(&snapshot));
         let shared = Arc::clone(&snapshot);
         let dir = socket_dir.clone();
@@ -260,6 +272,7 @@ impl LauncherAccount {
             invites,
             realm_membership,
             realm_leave,
+            invite_dismissals,
             cinnabar_rosters,
             _alive: alive,
             socket_dir,
@@ -921,6 +934,13 @@ impl AccountControl for LauncherAccount {
     fn send_invites(&mut self, xuids: Vec<String>) {
         let generation = auth_generation(&self.snapshot);
         let _ = self.invites.send((generation, xuids));
+    }
+
+    fn world_invites(&mut self) -> Option<Vec<WorldInvite>> {
+        self.with(|snapshot| snapshot.world_invites.take())
+    }
+    fn dismiss_world_invite(&mut self, invite: &WorldInvite) {
+        self.dismiss_world_invite_control(invite);
     }
 }
 

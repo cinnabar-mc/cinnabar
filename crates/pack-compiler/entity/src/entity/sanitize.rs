@@ -1,6 +1,6 @@
 //! Lenient normalisation of a server pack's geometry JSON to the schema the entity compile
-//! accepts: unknown fields and malformed optional values are dropped, negative cube sizes
-//! are flipped, and unsupported format versions are read as the nearest supported one.
+//! accepts: unknown fields and malformed optional values are dropped, and unsupported
+//! format versions are read as the nearest supported one.
 
 use serde_json::{Map, Value};
 
@@ -60,18 +60,12 @@ fn sanitize_cube(cube: &mut Value) -> bool {
         return false;
     };
     keep_keys(object, &CUBE_FIELDS);
-    let (Some(mut origin), Some(mut size)) = (
+    let (Some(origin), Some(size)) = (
         object.get("origin").and_then(numbers::<3>),
         object.get("size").and_then(numbers::<3>),
     ) else {
         return false;
     };
-    for axis in 0..3 {
-        if size[axis] < 0.0 {
-            origin[axis] += size[axis];
-            size[axis] = -size[axis];
-        }
-    }
     object.insert("origin".into(), origin.to_vec().into());
     object.insert("size".into(), size.to_vec().into());
     drop_unless(object, "pivot", |value| numbers::<3>(value).is_some());
@@ -293,7 +287,7 @@ mod tests {
 
     use super::sanitize_geometry;
 
-    // Unknown fields drop, a negative cube flips, and an odd version reads as supported.
+    // Unsupported fields and versions are normalized without changing the cube's winding.
     #[test]
     fn geometry_is_normalised_to_the_accepted_schema() {
         let mut root = json!({
@@ -312,8 +306,8 @@ mod tests {
         assert_eq!(root["format_version"], "1.12.0");
         let cubes = &root["minecraft:geometry"][0]["bones"][0]["cubes"];
         assert_eq!(cubes.as_array().unwrap().len(), 1);
-        assert_eq!(cubes[0]["origin"], json!([-2.0, 0.0, 0.0]));
-        assert_eq!(cubes[0]["size"], json!([2.0, 4.0, 4.0]));
+        assert_eq!(cubes[0]["origin"], json!([0.0, 0.0, 0.0]));
+        assert_eq!(cubes[0]["size"], json!([-2.0, 4.0, 4.0]));
         assert_eq!(cubes[0]["uv"], json!({}));
         assert!(root.get("other").is_none());
     }

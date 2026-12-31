@@ -49,6 +49,7 @@ fn dragging_off_the_attack_button_turns_while_attacking_until_lift() {
     };
 
     assert!(capture.begin(1, [0.8, 0.7], 1, Some(button)));
+    assert_eq!(capture.follow_fingers(), [touch::ATTACK]);
     assert!(route(capture.sample()).phases[Action::Attack as usize].pressed);
     for (sequence, position, direction) in [(2, [0.85, 0.75], 1.0), (3, [0.5, 0.4], -1.0)] {
         assert!(capture.move_to(1, position, sequence));

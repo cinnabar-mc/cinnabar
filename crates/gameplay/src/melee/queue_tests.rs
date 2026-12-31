@@ -147,7 +147,7 @@ impl Harness {
             .synchronize(self.movement.interaction_authority_identity());
         self.runtime.defer(self.now);
         // The model orders the queue; the attack delay has its own tests.
-        self.runtime.action_delay_until = None;
+        self.runtime.action_delay = None;
         self.swings.sync_ticks(
             self.movement.interaction_authority_identity(),
             self.movement.completed_tick(),
@@ -214,7 +214,7 @@ impl Harness {
                 attack,
                 mining_target: match input {
                     DestroyInput::Held(target) | DestroyInput::Continue(target) => target,
-                    DestroyInput::Released => None,
+                    DestroyInput::Released | DestroyInput::Pressed(_) => None,
                 },
                 allow_mining_start: true,
                 attack_held: held,
