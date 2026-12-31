@@ -25,7 +25,15 @@ impl EquipmentRuntime {
     /// Identifies the map texture catalog generation so map caches rebuild after a pack swap.
     #[must_use]
     pub fn map_texture_generation(&self) -> u64 {
-        self.map_texture_generation
+        let base = self
+            .catalog
+            .as_ref()
+            .map_or(0, |catalog| Arc::as_ptr(catalog) as usize as u64);
+        let pack = self
+            .pack
+            .as_ref()
+            .map_or(0, |pack| pack.map_texture_generation);
+        base.rotate_left(32) ^ pack
     }
 
     /// Shares pack paper at its authored resolution, falling back to the startup pack.

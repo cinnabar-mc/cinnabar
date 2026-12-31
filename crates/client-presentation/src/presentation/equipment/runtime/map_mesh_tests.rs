@@ -2,14 +2,17 @@
 use super::*;
 
 #[test]
-fn pack_layer_replacements_advance_map_texture_generation() {
+fn pack_layer_replacements_get_distinct_map_texture_generations() {
     let (mut runtime, _, _) = block_fixture();
+    let assets = Arc::clone(&runtime.assets);
     let initial = runtime.map_texture_generation();
-    runtime.set_pack_layer(None);
+    runtime.set_pack_layer(Some((Arc::clone(&assets), None, Vec::new())));
     let first = runtime.map_texture_generation();
     assert_ne!(first, initial);
-    runtime.set_pack_layer(None);
+    runtime.set_pack_layer(Some((assets, None, Vec::new())));
     assert_ne!(runtime.map_texture_generation(), first);
+    runtime.set_pack_layer(None);
+    assert_eq!(runtime.map_texture_generation(), initial);
 }
 
 #[test]

@@ -1,6 +1,10 @@
 //! The session's server-pack attachable layer, consulted before the startup catalog.
 
 use super::*;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+/// Allocates a unique generation for each session pack layer that owns map textures.
+static NEXT_MAP_TEXTURE_GENERATION: AtomicU64 = AtomicU64::new(1);
 
 /// The selected model and the owner-admitted startup definition for missing artwork.
 #[derive(Clone)]
@@ -77,6 +81,7 @@ pub type PackEquipmentLayer = (
 pub struct PackEquipment {
     pub(super) assets: Arc<RuntimeEntityAssets>,
     pub(super) catalog: Option<Arc<RuntimeEquipmentCatalog>>,
+    pub(super) map_texture_generation: u64,
     pub(super) held_reaches: BTreeMap<Box<str>, f32>,
     pub(super) native_items: BTreeMap<Box<str>, super::native::NativeItem>,
     pub(super) texture_locations: BTreeMap<Box<str>, TextureArtwork>,
@@ -436,7 +441,9 @@ impl EquipmentRuntime {
     /// Installs the session's pack layer, or removes it. `locations` parallel the catalog's
     /// textures (the pages `pack_rasters` produced).
     pub fn set_pack_layer(&mut self, layer: Option<PackEquipmentLayer>) {
-        self.map_texture_generation = self.map_texture_generation.wrapping_add(1);
+        let map_texture_generation = layer
+            .as_ref()
+            .map(|_| NEXT_MAP_TEXTURE_GENERATION.fetch_add(1, Ordering::Relaxed));
         self.clear_shield_patterns();
         self.trims.clear();
         self.rigs.selections.clear();
@@ -470,6 +477,8 @@ impl EquipmentRuntime {
         });
         self.bones.body.retain(|body, _| !is_pack_body_key(*body));
         self.pack = layer.map(|(assets, catalog, locations)| PackEquipment {
+            map_texture_generation: map_texture_generation
+                .expect("a pack layer has an assigned map generation"),
             held_reaches: BTreeMap::new(),
             native_items: super::native::recognize(
                 &assets,
