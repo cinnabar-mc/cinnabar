@@ -225,10 +225,17 @@ closes_when = "Each passes against the live service."
 
 [[gap]]
 id = "networking-realm-stories-opt-in"
-kind = "unverified"
+kind = "defect"
 paths = ["core/proxy/disconnect_relay.go"]
-summary = "A Realm that requires the Stories opt-in only names it in the disconnect text; there is no in-client opt-in, and retail's prompt is uncompared."
+summary = "A Realm that requires the Stories opt-in only names it in the disconnect text; there is no in-client opt-in."
 closes_when = "A member can opt in from the client as retail offers."
+
+[[gap]]
+id = "networking-realm-stories-prompt"
+kind = "unverified"
+paths = ["crates/launcher/src/menu/disconnect.rs"]
+summary = "The text shown when a Realm requires the Stories opt-in has not been compared with retail's prompt."
+closes_when = "A matched retail capture settles the prompt."
 
 [[gap]]
 id = "networking-friend-visible-presence"
