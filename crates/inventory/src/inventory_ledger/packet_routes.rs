@@ -51,14 +51,10 @@ impl PlayerInventoryLedger {
         true
     }
 
-    /// A dynamic key needs a retained entry or an item with both required storage components.
+    /// A dynamic key needs a retained entry or a bundle item.
     pub(super) fn admit_bundle_key(&self, id: u32, item: Option<&NetworkItemStack>) -> bool {
         self.bundles.contains_key(&id)
-            || item.filter(|item| !item.is_empty()).is_some_and(|item| {
-                self.negotiated_item_entry(item.network_id)
-                    .and_then(|entry| entry.components.as_ref())
-                    .is_some_and(|components| components.storage_container)
-            })
+            || item.is_some_and(|item| !item.is_empty() && self.is_bundle(item))
     }
     /// Registry Content addresses a registered model independently of the legacy window ID.
     pub(super) fn apply_registry_content(&mut self, content: &InventoryContentEvent) -> bool {

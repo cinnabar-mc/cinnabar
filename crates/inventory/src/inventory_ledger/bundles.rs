@@ -22,6 +22,8 @@ const MAX_BUNDLES: usize = 64;
 const MAX_BUNDLE_SLOTS: usize = 64;
 /// What a full stack weighs, and what a bundle that declares no limit holds.
 const FULL_STACK_WEIGHT: u32 = 64;
+/// What vanilla's own bundles weigh in another bundle, leaving out their contents.
+const NATIVE_BUNDLE_WEIGHT: u32 = 4;
 /// Stacks a tooltip lists for a bundle that declares no number.
 const DEFAULT_VIEWABLE_SLOTS: u32 = 12;
 /// The fewest columns a bundle's tooltip has.
@@ -64,6 +66,11 @@ fn add_items(into: &mut NetworkItemStack, item: &NetworkItemStack, amount: u16, 
     };
     into.count = held + amount;
     into.stack_network_id = request_id;
+}
+
+/// Whether `entry` is one of vanilla's bundles, registered without component data.
+fn is_native_bundle(entry: &protocol::ItemRegistryEntry) -> bool {
+    entry.is_unmodified_native() && assets::facts::is_bundle_item(&entry.identifier)
 }
 
 /// How the tooltip of a bundle lays out its stacks.
@@ -251,8 +258,7 @@ impl PlayerInventoryLedger {
             .is_some_and(|entry| {
                 let components = entry.components.as_ref();
                 components.is_some_and(|components| components.storage_container)
-                    || (entry.is_unmodified_native()
-                        && assets::facts::is_bundle_item(&entry.identifier))
+                    || is_native_bundle(entry)
             })
     }
 
@@ -368,6 +374,11 @@ impl PlayerInventoryLedger {
             .and_then(|entry| entry.components.as_ref())
             .filter(|components| components.storage_container)
             .and_then(|components| components.storage_weight_modifier)
+            .or_else(|| {
+                entry
+                    .is_some_and(is_native_bundle)
+                    .then_some(NATIVE_BUNDLE_WEIGHT)
+            })
             .unwrap_or_else(|| {
                 let capacity = entry
                     .and_then(entry_capacity)

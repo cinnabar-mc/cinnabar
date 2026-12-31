@@ -813,6 +813,67 @@ fn an_empty_vanilla_bundle_without_component_data_is_a_bundle() {
     }
 }
 
+/// Dropping these contents would show a filled vanilla bundle as empty.
+#[test]
+fn a_filled_vanilla_bundle_without_component_data_lists_and_weighs_its_stacks() {
+    let retail = protocol::vanilla_item_registry();
+    let id = |identifier: &str| {
+        let entry = retail.iter().find(|entry| &*entry.identifier == identifier);
+        entry.unwrap().network_id
+    };
+    let (bundle, dirt) = (id("minecraft:bundle"), id("minecraft:dirt"));
+    let vanilla = |contents| NetworkItemStack {
+        network_id: bundle,
+        ..bundle_item(90, contents)
+    };
+    let mut ledger = PlayerInventoryLedger::default();
+    ledger.apply_registry(&ItemRegistryEvent {
+        entries: Arc::clone(&retail),
+    });
+    let restated = |contents, slots: Vec<_>, storage_item| {
+        InventoryEvent::Content(InventoryContentEvent {
+            container: ContainerIdentity {
+                window_id: Some(protocol::DYNAMIC_STORAGE_WINDOW_ID),
+                ..dynamic(contents)
+            },
+            slots: slots.into(),
+            storage_item,
+        })
+    };
+    ledger.apply(&restated(9, vec![stack(dirt, 80, 1)], stack(dirt, 90, 1)));
+    assert_eq!(ledger.bundle_contents(9), None);
+
+    let slots = vec![stack(dirt, 80, 3), stack(dirt, 81, 5)];
+    ledger.apply(&restated(7, slots, vanilla(7)));
+    let outer = vanilla(7);
+    let counts = |ledger: &PlayerInventoryLedger| -> Vec<u16> {
+        let shown = ledger.bundle_tooltip(&outer);
+        shown.map(|(_, stack)| stack.count).collect()
+    };
+    assert_eq!(counts(&ledger), [5, 3]);
+    assert_eq!(ledger.bundle_fill(&outer), (8, 64));
+
+    // A bundle inside weighs 4 beside its own contents, and one slot can name it first.
+    ledger.apply(&InventoryEvent::Slot(InventorySlotEvent {
+        identity: SlotIdentity {
+            container: ContainerIdentity {
+                window_id: Some(protocol::DYNAMIC_STORAGE_WINDOW_ID),
+                ..dynamic(8)
+            },
+            slot: 0,
+        },
+        stack: stack(dirt, 82, 10),
+        storage_item: Some(vanilla(8)),
+    }));
+    ledger.apply(&restated(
+        7,
+        vec![stack(dirt, 80, 3), vanilla(8)],
+        vanilla(7),
+    ));
+    assert_eq!(counts(&ledger), [1, 3]);
+    assert_eq!(ledger.bundle_fill(&outer), (17, 64));
+}
+
 /// Leaving the gap open would make later requests name slots the server has already emptied.
 #[test]
 fn taking_the_selected_stack_moves_later_stacks_down_in_the_same_request() {
