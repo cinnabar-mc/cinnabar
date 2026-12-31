@@ -129,11 +129,43 @@ class GuardrailTests(unittest.TestCase):
     def test_budget_runner_build_skips_client_tools(self):
         """A client change should not force the budget runner to rebuild client dependencies."""
         build = step("perf-budgets", "Build the budget runner")
-        [flags] = re.findall(r"^        run: cargo build (.+)$", build, re.MULTILINE)
-        self.assertCountEqual(flags.split(), ["-p", "devtool", "--no-default-features", "--locked"])
+        [flags] = re.findall(r"^          cargo build (.+)$", build, re.MULTILINE)
+        self.assertCountEqual(flags.split(), ["-p", "devtool", "--no-default-features", "--locked",
+                                             "--message-format", "json-render-diagnostics"])
+
+    def test_perf_cache_uses_complete_build_messages(self):
+        """A completed build can populate the cache even when a measured budget fails."""
         check = step("perf-budgets", "Check performance budgets")
-        [command] = [line.strip() for line in check.splitlines() if "instruction-budgets" in line]
-        self.assertEqual(command, 'target/debug/devtool instruction-budgets "${args[@]}"')
+        script = textwrap.dedent(check.split("        run: |\n")[1])
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            runner = root / "target/debug/devtool"
+            runner.parent.mkdir(parents=True)
+            runner.write_text(
+                '#!/bin/bash\n'
+                '[[ "$1" == instruction-budgets && "$2" == --out ]] || exit 99\n'
+                'if [ "$BUILD_COMPLETED" = true ]; then\n'
+                '  printf "perf messages\\n" > "$CINNABAR_PERF_CARGO_MESSAGES"\n'
+                'fi\n'
+                'exit "$CHECK_STATUS"\n'
+            )
+            runner.chmod(0o755)
+            combined, perf, output = (root / name for name in ("cargo-units.jsonl", "perf.jsonl", "output"))
+            for debug, completed, status in ((True, True, 0), (True, True, 1), (True, False, 1), (False, True, 0)):
+                with self.subTest(debug=debug, completed=completed, status=status):
+                    debug_messages = "debug messages\n" if debug else ""
+                    combined.write_text(debug_messages)
+                    output.write_text("")
+                    perf.unlink(missing_ok=True)
+                    env = {**os.environ, "RUNNER_TEMP": directory, "GITHUB_OUTPUT": str(output),
+                           "PULL_REQUEST": "", "CINNABAR_PERF_CARGO_MESSAGES": str(perf),
+                           "BUILD_COMPLETED": str(completed).lower(), "CHECK_STATUS": str(status)}
+                    result = subprocess.run(["bash", "-e", "-c", script], cwd=root, env=env)
+                    self.assertEqual(result.returncode, status)
+                    self.assertEqual(output.read_text(), f"cargo-messages={combined}\n" if debug and completed else "")
+                    self.assertEqual(combined.read_text(), debug_messages + ("perf messages\n" if debug and completed else ""))
+        save = step("perf-budgets", "Save Rust build cache")
+        self.assertIn("cargo-messages: ${{ steps.budgets.outputs.cargo-messages }}", save)
 
     def test_linux_go_tests_always_use_the_race_detector(self):
         """A race found only after a merge would reach main first."""
