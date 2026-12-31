@@ -2,6 +2,7 @@
 
 use std::{collections::VecDeque, time::Duration};
 
+use super::{TouchInput, TouchPhase};
 use crate::semantic_controls::TouchFood;
 use semantic_input::{TouchContact, TouchControlMode, TouchGesture, TouchGestures, touch};
 
@@ -80,37 +81,44 @@ struct FingerRay {
     frames: u8,
 }
 
-/// Measures from the original touch positions before conversion to viewport fractions,
-/// so a movement of exactly ten pixels stays on the boundary.
-pub(super) fn offset(
-    touches: &super::Touches,
-    events: &[super::TouchInput],
-    scale: f32,
-    id: u64,
-    lifted: bool,
-) -> [f32; 2] {
-    let offset = if lifted {
-        // Bevy's released touch keeps the position before the lift event.
-        touches.get_released(id).and_then(|touch| {
-            events
-                .iter()
-                .rev()
-                .find(|event| event.id == id && event.phase == super::TouchPhase::Ended)
-                .map(|event| event.position - touch.start_position())
-        })
-    } else {
-        touches.get_pressed(id).map(|touch| touch.distance())
-    };
-    (offset.unwrap_or_default() * scale).to_array()
-}
-
-/// Touch mode and physical pixel dimensions for converting viewport fractions.
+/// World gestures use the ordered events for this frame, including the lift position.
 #[derive(Clone, Copy)]
 pub(super) struct TouchViewport<'a> {
     pub(super) mode: TouchControlMode,
     pub(super) size: [f32; 2],
-    /// Signed pixel displacement from touchdown for a held or lifted contact.
-    pub(super) offset: &'a dyn Fn(u64, bool) -> [f32; 2],
+    pub(super) scale: f32,
+    pub(super) events: &'a [TouchInput],
+    pub(super) world_lifts: &'a [usize],
+}
+
+impl TouchViewport<'_> {
+    /// Restrict motion to the captured press, even if another control reuses its id.
+    fn positions(&self, id: u64, lifted: bool) -> impl Iterator<Item = [f32; 2]> {
+        let mut events = self.events;
+        if lifted && let Some(&end) = self.world_lifts.iter().rfind(|&&i| events[i].id == id) {
+            events = &events[..=end];
+        }
+        let start = events
+            .iter()
+            .rposition(|e| e.id == id && e.phase == TouchPhase::Started)
+            .unwrap_or(0);
+        events[start..]
+            .iter()
+            .filter(move |e| e.id == id)
+            .map(|event| {
+                // Recover whole physical coordinates before subtracting. Keep subpixel
+                // positions when the nearest pixel doesn't round-trip to the same input.
+                event.position.to_array().map(|logical| {
+                    let physical = logical * self.scale;
+                    let pixel = physical.round();
+                    if pixel / self.scale == logical {
+                        pixel
+                    } else {
+                        physical
+                    }
+                })
+            })
+    }
 }
 
 /// Gesture state of the fingers on the world, kept between frames.
@@ -157,7 +165,7 @@ impl WorldTouches {
                 sample,
                 view.mode,
                 view.size,
-                (view.offset)(sample.contact_id, true),
+                view.positions(sample.contact_id, true),
                 now,
             );
             let gesture = self.gestures.end(sample.contact_id, now);
@@ -198,7 +206,7 @@ impl WorldTouches {
                 sample,
                 view.mode,
                 view.size,
-                (view.offset)(sample.contact_id, false),
+                view.positions(sample.contact_id, false),
                 now,
             ) == Some(TouchGesture::HoldStarted)
             {
@@ -301,12 +309,25 @@ mod tests {
     const TOUCH: TouchViewport = TouchViewport {
         mode: TouchControlMode::Touch,
         size: [1000.0, 500.0],
-        offset: &|_, _| [0.; 2],
+        scale: 1.,
+        events: &[],
+        world_lifts: &[],
     };
     const CLASSIC: TouchViewport = TouchViewport {
         mode: TouchControlMode::Classic,
         ..TOUCH
     };
+
+    /// One position of the world finger, relative to a touchdown at the origin.
+    const fn position(at: [f32; 2]) -> TouchInput {
+        TouchInput {
+            id: 4,
+            phase: TouchPhase::Moved,
+            position: bevy::prelude::Vec2::from_array(at),
+            window: bevy::prelude::Entity::PLACEHOLDER,
+            force: None,
+        }
+    }
 
     fn ms(value: u64) -> Duration {
         Duration::from_millis(value)
@@ -331,7 +352,10 @@ mod tests {
     ) -> (WorldFrame, TouchContact) {
         let mut held = [finger(delta)];
         let view = TouchViewport {
-            offset: &|_, _| std::array::from_fn(|i| delta[i] * TOUCH.size[i]),
+            events: &[
+                position([0.; 2]),
+                position(std::array::from_fn(|i| delta[i] * TOUCH.size[i])),
+            ],
             ..TOUCH
         };
         let frame = world.apply(&mut held, &mut Vec::new(), ms(at), view, target, None);
@@ -538,7 +562,7 @@ mod tests {
             &mut Vec::new(),
             ms(416),
             TouchViewport {
-                offset: &|_, _| [20., 0.],
+                events: &[position([20., 0.])],
                 ..TOUCH
             },
             WorldTarget::Block,
@@ -699,7 +723,7 @@ mod tests {
             &mut Vec::new(),
             ms(416),
             TouchViewport {
-                offset: &|_, _| [20., 0.],
+                events: &[position([20., 0.])],
                 ..TOUCH
             },
             WorldTarget::Block,
@@ -752,7 +776,7 @@ mod tests {
             &mut lifted,
             ms(16),
             TouchViewport {
-                offset: &|_, _| [12., 0.],
+                events: &[position([12., 0.])],
                 ..TOUCH
             },
             WorldTarget::Block,
@@ -808,7 +832,7 @@ mod tests {
                 &mut Vec::new(),
                 ms(416),
                 TouchViewport {
-                    offset: &|_, _| [x, 0.],
+                    events: &[position([x, 0.])],
                     ..TOUCH
                 },
                 WorldTarget::Nothing,

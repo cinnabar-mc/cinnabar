@@ -745,6 +745,9 @@ impl SemanticInputRouter {
         if invert_y {
             raw_look[1] = -raw_look[1];
             strengths.swap(Action::LookUp as usize, Action::LookDown as usize);
+            if input_mode == InputMode::Touch {
+                pressed.swap(Action::LookUp as usize, Action::LookDown as usize);
+            }
         }
         let mut look_delta = [
             scale_look_axis(raw_look[0], sensitivity),

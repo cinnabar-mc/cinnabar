@@ -11,13 +11,20 @@ use protocol::PlayerInputFlags;
 use std::time::Duration;
 
 fn touch(app: &mut App, window: Entity, phase: TouchPhase, position: Vec2) {
-    app.world_mut().write_message(TouchInput {
-        window,
-        id: 1,
-        phase,
-        position,
-        force: None,
-    });
+    touch_frame(app, window, &[(phase, position)]);
+}
+
+/// Delivers consecutive samples for one platform id before the next update.
+fn touch_frame(app: &mut App, window: Entity, events: &[(TouchPhase, Vec2)]) {
+    for &(phase, position) in events {
+        app.world_mut().write_message(TouchInput {
+            window,
+            id: 1,
+            phase,
+            position,
+            force: None,
+        });
+    }
     app.update();
 }
 
@@ -56,11 +63,8 @@ fn touch_app(mut presentation: UiPresentationRuntime) -> (App, Entity) {
     (app, window)
 }
 
-/// A pack's HUD button selects its slot and turns the camera when dragged only without
-/// `prevent_touch_input`, and a finger that starts in an area the pack keeps off the world neither
-/// looks, attacks nor picks.
-#[test]
-fn pack_hud_buttons_select_slots_and_areas_stay_off_the_world() {
+/// Shows two pack buttons and an area that blocks world taps in the upper left.
+fn pack_hud_app() -> (App, Entity) {
     let mut presentation = client_ui::test_support::mini_engine_presentation();
     presentation.set_server_ui_pack(&client_ui::ui_runtime::presentation::ServerUiPack {
         ui_layers: vec![vec![
@@ -86,7 +90,15 @@ fn pack_hud_buttons_select_slots_and_areas_stay_off_the_world() {
         ]],
         ..Default::default()
     });
-    let (mut app, window) = touch_app(presentation);
+    touch_app(presentation)
+}
+
+/// A pack's HUD button selects its slot and turns the camera when dragged only without
+/// `prevent_touch_input`, and a finger that starts in an area the pack keeps off the world neither
+/// looks, attacks nor picks.
+#[test]
+fn pack_hud_buttons_select_slots_and_areas_stay_off_the_world() {
+    let (mut app, window) = pack_hud_app();
     let pressed = |app: &App, action| {
         app.world()
             .resource::<SemanticInputSnapshot>()
@@ -120,6 +132,85 @@ fn pack_hud_buttons_select_slots_and_areas_stay_off_the_world() {
         assert!(!pressed(&app, Action::Attack) && !pressed(&app, Action::Use));
         assert_eq!(app.world().resource::<FreeformPickPoint>().0, None);
     }
+}
+
+/// Checks the net horizontal movement that reaches the camera in a 1280-wide window.
+fn assert_swipe(app: &App, dx: f32) {
+    let look = app.world().resource::<SemanticInputSnapshot>().look_delta();
+    let pixels = look[0] / semantic_input::MAX_LOOK_DELTA_PER_FRAME * 1280. / 4.;
+    assert!((pixels - dx).abs() < 0.001, "expected {dx}, got {pixels}");
+}
+
+#[test]
+fn a_reused_hud_contact_does_not_redirect_the_world_swipe_on_lift() {
+    for phase in [TouchPhase::Ended, TouchPhase::Canceled] {
+        let (mut app, window) = pack_hud_app();
+        let hud = Vec2::splat(5.);
+        touch(&mut app, window, TouchPhase::Started, Vec2::new(800., 360.));
+        touch(&mut app, window, TouchPhase::Moved, Vec2::new(840., 360.));
+        assert_swipe(&app, 40.);
+        touch_frame(
+            &mut app,
+            window,
+            &[
+                (TouchPhase::Ended, Vec2::new(844., 360.)),
+                (TouchPhase::Started, hud),
+                (phase, hud),
+            ],
+        );
+        assert_swipe(&app, 4.);
+    }
+}
+
+#[test]
+fn joystick_swipe_keeps_a_reversal_within_one_frame() {
+    for phase in [TouchPhase::Moved, TouchPhase::Ended] {
+        let (mut app, window) = touch_app(client_ui::test_support::mini_hud_presentation());
+        let at = |x: f32| Vec2::new(640. + x, 360.);
+        touch(&mut app, window, TouchPhase::Started, at(0.));
+        touch_frame(
+            &mut app,
+            window,
+            &[(TouchPhase::Moved, at(12.)), (phase, at(9.))],
+        );
+        assert_swipe(&app, 9.);
+        if phase == TouchPhase::Moved {
+            touch(&mut app, window, TouchPhase::Ended, at(8.));
+            assert_swipe(&app, -1.);
+        }
+        assert_eq!(app.world().resource::<FreeformPickPoint>().0, None);
+    }
+}
+
+#[test]
+fn scaled_joystick_swipe_waits_through_ten_physical_pixels() {
+    for scale in [1.5, 3.] {
+        let (mut app, window) = touch_app(client_ui::test_support::mini_hud_presentation());
+        let mut win = app.world_mut().get_mut::<Window>(window).unwrap();
+        win.resolution.set_scale_factor(scale);
+        win.resolution.set(1280., 720.);
+        let at = |dx: f32| Vec2::new((960. + dx) / scale, 360.);
+        touch(&mut app, window, TouchPhase::Started, at(0.));
+        touch(&mut app, window, TouchPhase::Moved, at(10.));
+        assert_swipe(&app, 0.);
+        touch(&mut app, window, TouchPhase::Ended, at(10.25));
+        assert_swipe(&app, 10.25 / scale);
+    }
+}
+
+#[test]
+fn scaled_classic_swipe_does_not_tap_after_a_fast_step() {
+    let (mut app, window) = touch_app(client_ui::test_support::mini_hud_presentation());
+    app.world_mut()
+        .resource_mut::<UiPresentationResource>()
+        .set_touch_control_mode(semantic_input::TouchControlMode::Classic);
+    let mut win = app.world_mut().get_mut::<Window>(window).unwrap();
+    win.resolution.set_scale_factor(3.);
+    win.resolution.set(1280., 720.);
+    touch(&mut app, window, TouchPhase::Started, Vec2::new(640., 360.));
+    touch(&mut app, window, TouchPhase::Ended, Vec2::new(710., 360.));
+    assert_swipe(&app, 70.);
+    assert_eq!(app.world().resource::<FreeformPickPoint>().0, None);
 }
 
 #[test]

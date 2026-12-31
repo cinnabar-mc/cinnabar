@@ -34,7 +34,7 @@ impl TouchControlMode {
 const CLASSIC_DRAG_TRAVEL: f32 = 0.05;
 /// Distance from touchdown through which joystick Touch waits before turning.
 const TOUCH_DRAG_PIXELS: f32 = 10.0;
-/// A single movement step longer than this many pixels is a jump in the reported position
+/// A single Classic step longer than this many logical pixels is a jump in the reported position
 /// rather than finger travel.
 const MAX_STEP_PIXELS: f32 = 200.0;
 /// A still finger held this long becomes a hold.
@@ -47,7 +47,7 @@ const TAP_WITHIN: Duration = Duration::from_millis(250);
 #[derive(Clone, Copy, Debug)]
 enum Motion {
     Classic { travel: f32 },
-    Touch { last_turn: Option<[f32; 2]> },
+    Touch { previous: [f32; 2], turning: bool },
 }
 
 /// A world touch's classified gesture this frame.
@@ -74,12 +74,17 @@ impl Gesture {
     fn dragging(&self) -> bool {
         match self.motion {
             Motion::Classic { travel } => travel >= CLASSIC_DRAG_TRAVEL,
-            Motion::Touch { last_turn } => last_turn.is_some(),
+            Motion::Touch { turning, .. } => turning,
         }
     }
 
     /// Classifies travel separately from look motion. Classic always passes its delta through.
-    fn apply_motion(&mut self, sample: &mut TouchContact, size: [f32; 2], offset: [f32; 2]) {
+    fn apply_motion(
+        &mut self,
+        sample: &mut TouchContact,
+        size: [f32; 2],
+        positions: impl Iterator<Item = [f32; 2]>,
+    ) {
         match &mut self.motion {
             Motion::Classic { travel } => {
                 let step = (sample.delta[0] * size[0]).hypot(sample.delta[1] * size[1]);
@@ -87,13 +92,16 @@ impl Gesture {
                     *travel += step / size[0];
                 }
             }
-            Motion::Touch { last_turn } => {
-                if last_turn.is_none() && offset[0].hypot(offset[1]) <= TOUCH_DRAG_PIXELS {
-                    sample.delta = [0.0; 2];
-                    return;
+            Motion::Touch { previous, turning } => {
+                // A finger can cross the threshold and return inside it in a single frame.
+                let from = *previous;
+                for [x, y] in positions {
+                    if *turning || (x - from[0]).hypot(y - from[1]) > TOUCH_DRAG_PIXELS {
+                        *turning = true;
+                        *previous = [x, y];
+                    }
                 }
-                let previous = last_turn.replace(offset).unwrap_or_default();
-                sample.delta = std::array::from_fn(|i| (offset[i] - previous[i]) / size[i]);
+                sample.delta = std::array::from_fn(|i| (previous[i] - from[i]) / size[i]);
             }
         }
     }
@@ -107,16 +115,18 @@ pub struct TouchGestures {
 
 impl TouchGestures {
     /// Updates a world contact in viewport fractions, leaving this frame's look movement in
-    /// `sample.delta`. Both the viewport size and signed offset from touchdown are in pixels.
+    /// `sample.delta`. Classic classifies in logical pixels. Joystick Touch takes physical
+    /// dimensions and ordered physical positions, starting with touchdown on the first frame.
     pub fn advance(
         &mut self,
         sample: &mut TouchContact,
         mode: TouchControlMode,
         size: [f32; 2],
-        offset: [f32; 2],
+        positions: impl IntoIterator<Item = [f32; 2]>,
         now: Duration,
     ) -> Option<TouchGesture> {
         let contact_id = sample.contact_id;
+        let mut positions = positions.into_iter();
         let gesture = match self
             .gestures
             .iter_mut()
@@ -127,7 +137,10 @@ impl TouchGestures {
                 let motion = if mode == TouchControlMode::Classic {
                     Motion::Classic { travel: 0.0 }
                 } else {
-                    Motion::Touch { last_turn: None }
+                    Motion::Touch {
+                        previous: positions.next().unwrap_or_default(),
+                        turning: false,
+                    }
                 };
                 self.gestures.push_mut(Gesture {
                     contact_id,
@@ -137,7 +150,7 @@ impl TouchGestures {
                 })
             }
         };
-        gesture.apply_motion(sample, size, offset);
+        gesture.apply_motion(sample, size, positions);
         if !gesture.holding
             && !gesture.dragging()
             && now.saturating_sub(gesture.started) >= HOLD_AFTER
@@ -198,7 +211,7 @@ mod tests {
             delta: std::array::from_fn(|i| (to[i] - from[i]) / SIZE[i]),
             hit_id: Some(crate::touch::LOOK_SURFACE),
         };
-        let event = gestures.advance(&mut sample, mode, SIZE, to, ms(at));
+        let event = gestures.advance(&mut sample, mode, SIZE, [from, to], ms(at));
         (sample.delta, event)
     }
 

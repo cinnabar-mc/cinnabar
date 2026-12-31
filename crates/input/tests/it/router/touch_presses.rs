@@ -66,6 +66,38 @@ fn dragging_off_the_attack_button_turns_while_attacking_until_lift() {
 }
 
 #[test]
+fn inverted_touch_look_presses_and_holds_the_same_direction() {
+    let mut settings = ControlSettings::default();
+    settings.invert_touch_y = true;
+    let mut router = SemanticInputRouter::default();
+    router.replace_bindings(settings).unwrap();
+    let mut swipe = |dy| {
+        router
+            .route(DeviceFrame {
+                touches: vec![semantic_input::TouchContact {
+                    contact_id: 1,
+                    activity_sequence: 1,
+                    position: [0.5; 2],
+                    delta: [0., dy],
+                    hit_id: Some(semantic_input::touch::LOOK_SURFACE),
+                }],
+                ..Default::default()
+            })
+            .unwrap();
+        router.finalize().unwrap()
+    };
+    let up = swipe(0.01);
+    assert!(up.look_delta[1] < 0.);
+    let phase = up.phases[Action::LookUp as usize];
+    assert!(phase.pressed && phase.held);
+    assert_eq!(up.phases[Action::LookDown as usize], Default::default());
+    let down = swipe(-0.01);
+    assert!(down.phases[Action::LookUp as usize].released);
+    let phase = down.phases[Action::LookDown as usize];
+    assert!(phase.pressed && phase.held);
+}
+
+#[test]
 fn a_look_surface_overrides_button_deltas_even_when_stationary() {
     use semantic_input::{TouchContact, touch};
 

@@ -34,6 +34,8 @@ const LOOK_GAIN: [f32; 2] = [4.0, 2.0];
 struct TouchFrame {
     /// Lifted contacts' last samples, one per id.
     lifted: Vec<TouchContact>,
+    /// Event indices of world lifts, before the platform can reuse their ids.
+    world_lifts: Vec<usize>,
     /// Controls a finger newly pressed, even if it lifted again in the same frame.
     pressed: Vec<u16>,
     /// Mod buttons whose finger lifted inside them, in completion order.
@@ -80,7 +82,7 @@ fn apply_touch_events(
     region: impl Fn([f32; 2]) -> Option<TouchControlRegion>,
 ) -> Result<TouchFrame, u16> {
     let mut frame = TouchFrame::default();
-    for (id, phase, position) in events {
+    for (index, (id, phase, position)) in events.into_iter().enumerate() {
         match phase {
             TouchPhase::Started => {
                 let region = region(position);
@@ -128,6 +130,9 @@ fn apply_touch_events(
                     if sample.hit_id == Some(touch::HUD_AREA) {
                         continue;
                     }
+                    if sample.hit_id == Some(touch::LOOK_SURFACE) {
+                        frame.world_lifts.push(index);
+                    }
                     // A reused id may lift twice in one frame; a frame carries each id once.
                     frame
                         .lifted
@@ -137,7 +142,9 @@ fn apply_touch_events(
             }
             TouchPhase::Canceled => {
                 state.release(id);
-                frame.cancelled.push(id);
+                if !frame.lifted.iter().any(|sample| sample.contact_id == id) {
+                    frame.cancelled.push(id);
+                }
             }
         }
     }
@@ -248,7 +255,7 @@ pub(crate) fn drive_gameplay_touch_targets(
 ) {
     targets.release_all();
     // Every event is consumed each frame, so none replays once gameplay regains input.
-    let raw_events: Vec<_> = touch_input
+    let mut raw_events: Vec<_> = touch_input
         .as_deref()
         .map(|messages| touch_cursor.read(messages).cloned().collect())
         .unwrap_or_default();
@@ -289,14 +296,14 @@ pub(crate) fn drive_gameplay_touch_targets(
         state.release_controls(|id| presentation.touch_control_hidden(id));
     }
     let size = [window.width().max(1.0), window.height().max(1.0)];
+    raw_events.retain(|event| {
+        event.phase != TouchPhase::Started
+            || !claimed
+                .as_ref()
+                .is_some_and(|claimed| claimed.0.contains(&event.id))
+    });
     let events: Vec<_> = raw_events
         .iter()
-        .filter(|event| {
-            event.phase != TouchPhase::Started
-                || !claimed
-                    .as_ref()
-                    .is_some_and(|claimed| claimed.0.contains(&event.id))
-        })
         .map(|event| {
             let position = [
                 (event.position.x / size[0]).clamp(0.0, 1.0),
@@ -317,12 +324,7 @@ pub(crate) fn drive_gameplay_touch_targets(
             presentation.touch_hud(id, hud_phase(phase), at, size, now.as_secs_f64()) | changed
         })
     });
-    let TouchFrame {
-        mut lifted,
-        pressed,
-        mod_taps,
-        cancelled,
-    } = match apply_touch_events(&mut state, events, |position| {
+    let contacts = match apply_touch_events(&mut state, events, |position| {
         // Hiding takes effect before the next paint retires the controls' regions.
         presentation
             .gameplay_touch_region(position, size)
@@ -379,23 +381,24 @@ pub(crate) fn drive_gameplay_touch_targets(
             return;
         }
     };
-    for hit_id in pressed {
+    for hit_id in contacts.pressed {
         targets.press(hit_id);
     }
     if mod_buttons_covered {
         cancel_mod_button_contacts(&mut state);
     } else {
-        for hit_id in mod_taps {
+        for hit_id in contacts.mod_taps {
             presentation.complete_mod_touch_tap(hit_id);
         }
     }
     let mut held = state.sample();
+    let mut lifted = contacts.lifted;
     let viewport =
         [window.physical_width(), window.physical_height()].map(|side| side.max(1) as f32);
     let mode = presentation.touch_control_mode();
     if mode.interacts_by_touch() {
         let target = world_touches.target();
-        for id in cancelled {
+        for id in contacts.cancelled {
             world_touches.touches.cancel(id);
         }
         let food = world
@@ -403,10 +406,10 @@ pub(crate) fn drive_gameplay_touch_targets(
             .and_then(|world| edible_food(&held, &player, world.stream()?));
         let view = TouchViewport {
             mode,
-            size: viewport,
-            offset: &|id, lifted| {
-                world_gestures::offset(&touches, &raw_events, window.scale_factor(), id, lifted)
-            },
+            size: if mode.uses_dpad() { size } else { viewport },
+            scale: window.scale_factor(),
+            events: &raw_events,
+            world_lifts: &contacts.world_lifts,
         };
         let frame = world_touches
             .touches
