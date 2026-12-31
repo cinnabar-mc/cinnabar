@@ -542,9 +542,19 @@ closes_when = "Every pack cursor matches retail."
 id = "ui-hud-toggle-visibility"
 kind = "unverified"
 gate = "P5.2-HUD"
-paths = ["crates/json-ui/src/bind/apply.rs", "crates/json-ui/src/hud.rs", "crates/json-ui/tests/it/bind_parity.rs", "crates/json-ui/tests/it/interaction/widgets.rs"]
-summary = "HUD toggles with pack-supplied initial values, unanswered bindings or gamepad flags lack a live comparison with retail."
-closes_when = "Matched pack runs show the same linked controls on open, on touch release, across refreshes, on the next tap and after switching back to keyboard."
+paths = [
+    "crates/json-ui/src/bind.rs",
+    "crates/json-ui/src/bind/apply.rs",
+    "crates/json-ui/src/bind/data.rs",
+    "crates/json-ui/src/bind/reuse.rs",
+    "crates/json-ui/src/bind/state.rs",
+    "crates/json-ui/src/bind/view.rs",
+    "crates/json-ui/src/hud.rs",
+    "crates/json-ui/tests/it/bind_parity.rs",
+    "crates/json-ui/tests/it/interaction/widgets.rs",
+]
+summary = "Pack toggle defaults, unanswered bindings, storage tabs, dropdowns and HUD input hints lack a live comparison with retail."
+closes_when = "Matched packs show the same linked controls on open, on press or touch release, across refreshes and on the next activation, with matching hints and touch shortcuts after input changes."
 
 [[gap]]
 id = "ui-hud-pack-touches"

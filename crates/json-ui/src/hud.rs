@@ -271,6 +271,7 @@ pub fn hud_clocks(model: &HudModel) -> std::collections::BTreeMap<String, f64> {
 pub fn hud_data_source(model: &HudModel) -> DataSource {
     let mut data = DataSource::new();
     data.set_strict(true);
+    data.default_off = GAMEPAD_FLAGS;
     for write in HUD_PARTS {
         write(&mut data, model, None);
     }
@@ -348,6 +349,7 @@ impl HudBindings {
         if changes.components().into_iter().any(|changed| changed) {
             let data = std::sync::Arc::make_mut(&mut self.data);
             data.set_strict(true);
+            data.default_off = GAMEPAD_FLAGS;
             for ((part, changed), write) in self
                 .parts
                 .iter_mut()
@@ -467,6 +469,16 @@ fn status_data(data: &mut DataSource, model: &HudModel, _: Option<&DataSource>) 
     data.set_global("#gamertag", Scalar::Text(String::new()));
 }
 
+const LEFT_HELPERS: &str = "left_helper_collection";
+const RIGHT_HELPERS: &str = "right_helper_collection";
+const TOOLTIP_VISIBLE: &str = "#tooltip_visible";
+const GAMEPAD_FLAGS: &[(Option<&str>, &str)] = &[
+    (None, "#is_using_gamepad"),
+    (None, "#is_gamepad_tip"),
+    (Some(LEFT_HELPERS), TOOLTIP_VISIBLE),
+    (Some(RIGHT_HELPERS), TOOLTIP_VISIBLE),
+];
+
 /// Writes item cells and their matching icon references.
 fn hotbar_data(data: &mut DataSource, model: &HudModel, _: Option<&DataSource>) {
     data.set_grid_dimensions("#hotbar_grid_dimensions", [model.hotbar.len() as u32, 1]);
@@ -479,10 +491,6 @@ fn hotbar_data(data: &mut DataSource, model: &HudModel, _: Option<&DataSource>) 
         "offhand_items",
         model.offhand.iter().map(slot_item).collect(),
     );
-    // Retained toggles need an explicit off value when gamepad input ends.
-    for flag in ["#is_using_gamepad", "#is_gamepad_tip"] {
-        data.set_global(flag, Scalar::Bool(model.gamepad.is_some()));
-    }
     if let Some(buttons) = model.gamepad {
         gamepad_data(data, model, buttons);
     }
@@ -490,17 +498,22 @@ fn hotbar_data(data: &mut DataSource, model: &HudModel, _: Option<&DataSource>) 
 
 /// Supplies the HUD's two helper factories, retaining the indices of hidden actions.
 fn gamepad_data(data: &mut DataSource, model: &HudModel, buttons: HudGamepad) {
+    for &(collection, flag) in GAMEPAD_FLAGS {
+        if collection.is_none() {
+            data.set_global(flag, Scalar::Bool(true));
+        }
+    }
     let holding_item = model
         .hotbar
         .iter()
         .any(|slot| slot.selected && slot.count > 0);
-    let hidden = || CollectionItem::default().with("#tooltip_visible", Scalar::Bool(false));
+    let hidden = || CollectionItem::default().with(TOOLTIP_VISIBLE, Scalar::Bool(false));
     let prompt = |key: &str, icon: Option<&str>| {
         let Some(icon) = icon.filter(|_| model.hotbar_visible) else {
             return hidden();
         };
         CollectionItem::default()
-            .with("#tooltip_visible", Scalar::Bool(true))
+            .with(TOOLTIP_VISIBLE, Scalar::Bool(true))
             .with("#helper_description", Scalar::Text(key.into()))
             .with(
                 "#gamepad_button_icon",
@@ -524,8 +537,8 @@ fn gamepad_data(data: &mut DataSource, model: &HudModel, buttons: HudGamepad) {
         hidden(),
     ];
     for (count, collection, rows) in [
-        ("#left_helper_count", "left_helper_collection", left),
-        ("#right_helper_count", "right_helper_collection", right),
+        ("#left_helper_count", LEFT_HELPERS, left),
+        ("#right_helper_count", RIGHT_HELPERS, right),
     ] {
         data.set_global(count, Scalar::Num(rows.len() as f64));
         data.set_collection(collection, rows);

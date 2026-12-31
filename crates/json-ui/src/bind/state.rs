@@ -160,12 +160,20 @@ impl Retained {
     /// targets notify their readers before ordinary view settling can overwrite them.
     pub(super) fn refresh_creation_values(
         &mut self,
+        control: &ResolvedControl,
         own: &mut super::bag::Bag,
         inputs: &super::bag::Bag,
         bindings: &[super::spec::Binding],
     ) {
         for (name, value) in inputs {
             let changed = self.creation_inputs.get(name) != Some(value);
+            // The toggle owns its state after initialization, including a pack default.
+            if !changed
+                && name == "#toggle_state"
+                && matches!(control.control_type.as_deref(), Some("toggle" | "dropdown"))
+            {
+                continue;
+            }
             let mut written = false;
             for (index, binding) in bindings.iter().enumerate() {
                 if matches!(&binding.kind, super::spec::Kind::View { target, .. } if target == name)

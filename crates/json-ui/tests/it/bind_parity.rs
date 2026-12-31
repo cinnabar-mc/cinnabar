@@ -790,6 +790,99 @@ fn hud_toggle_bag_seed_shows_the_linked_panel_on_open() {
 }
 
 #[test]
+fn hud_toggle_default_reads_the_pack_bag_before_showing_its_panel() {
+    let data = hud_data_source(&HudModel::default());
+    for checked in [true, false] {
+        let root = toggle_panel(
+            json!({
+                "property_bag": { "#start": checked, "#toggle_state": true },
+                "toggle_default_state": "#start"
+            }),
+            "#toggle_state",
+        );
+        let bound = bind(&root, &data, &EmptyLibrary);
+        assert_eq!(
+            get(find(&bound, "linked"), "visible"),
+            Some(&json!(checked))
+        );
+    }
+}
+
+#[test]
+fn toggle_creation_input_does_not_replace_the_default_on_refresh() {
+    let mut data = hud_data_source(&HudModel::default());
+    for checked in [true, false] {
+        data.set_creation_value("#toggle_state", Scalar::Bool(!checked));
+        let root = toggle_panel(
+            json!({
+                "toggle_default_state": checked,
+                "bindings": [{"binding_name": "#toggle_state"}]
+            }),
+            "#toggle_state",
+        );
+        for bound in [
+            bind(&root, &data, &EmptyLibrary),
+            refresh(&root, &data, &data),
+        ] {
+            assert_eq!(
+                get(find(&bound, "linked"), "visible"),
+                Some(&json!(checked))
+            );
+        }
+    }
+}
+
+#[test]
+fn radio_tabs_open_only_the_default_page_despite_checked_placeholders() {
+    let mut data = DataSource::new();
+    data.set_strict(true);
+    let mut root = ctrl("root", "panel", json!({}), vec![]);
+    for (index, tab) in ["first", "second"].into_iter().enumerate() {
+        let mut props = json!({
+            "radio_toggle_group": true, "toggle_name": "tabs", "toggle_group_forced_index": index,
+            "property_bag": { "#toggle_state": index != 0 },
+            "bindings": [{"binding_name": "#toggle_state", "binding_condition": "visible"}]
+        });
+        if index == 0 {
+            props["toggle_default_state"] = json!(true);
+        }
+        root.children.push(leaf(tab, "toggle", props));
+        root.children.push(leaf(
+            &format!("{tab}_page"),
+            "panel",
+            json!({"bindings": [view(tab, "#toggle_state", "#visible")]}),
+        ));
+    }
+    let pages = |bound: &ResolvedControl| {
+        ["first_page", "second_page"].map(|page| find(bound, page).properties["visible"].clone())
+    };
+    assert_eq!(pages(&bind(&root, &data, &EmptyLibrary)), [true, false]);
+    let mut selected = data.clone();
+    selected.select_radio("tabs", 1);
+    assert_eq!(pages(&refresh(&root, &data, &selected)), [false, true]);
+}
+
+#[test]
+fn dropdown_without_a_bag_starts_closed_and_opens_on_activation() {
+    let mut root = toggle_panel(
+        json!({ "dropdown_name": "switch", "dropdown_content_control": "linked",
+            "bindings": [{"binding_name": "#toggle_state"}] }),
+        "#toggle_state",
+    );
+    root.children[0].control_type = Some("dropdown".into());
+    let root = Arc::new(root);
+    let mut state = BindState::new();
+    let data = hud_data_source(&HudModel::default());
+    for open in [false, true] {
+        if open {
+            state.publish("/root/switch", "#toggle_state", Scalar::Bool(true));
+        }
+        let (bound, _) = bind_stateful(&root, &data, &EmptyLibrary, &mut state);
+        assert_eq!(get(find(&bound, "linked"), "visible"), Some(&json!(open)));
+    }
+}
+
+#[test]
 fn hud_toggle_unanswered_expression_keeps_a_checked_default() {
     let data = hud_data_source(&HudModel::default());
     for binding in [
@@ -818,22 +911,55 @@ fn hud_toggle_keyboard_hint_returns_after_gamepad_input() {
     });
     let keyboard = hud_data_source(&HudModel::default());
     for flag in ["#is_using_gamepad", "#is_gamepad_tip"] {
-        let root = toggle_panel(
-            json!({ "bindings": [{ "binding_name": flag, "binding_name_override": "#toggle_state" }] }),
+        for bindings in [
+            json!([{ "binding_name": flag, "binding_name_override": "#toggle_state" }]),
+            json!([{ "binding_name": flag, "binding_name_override": "#pad" },
+                view("", "#pad", "#toggle_state")]),
+            json!([view("", flag, "#toggle_state")]),
+        ] {
+            let root = toggle_panel(json!({ "bindings": bindings }), "(not #toggle_state)");
+            let bound = bind(&root, &gamepad, &EmptyLibrary);
+            assert_eq!(
+                get(find(&bound, "linked"), "visible"),
+                Some(&json!(false)),
+                "{bindings}"
+            );
+            let bound = refresh(&root, &gamepad, &keyboard);
+            assert_eq!(
+                get(find(&bound, "linked"), "visible"),
+                Some(&json!(true)),
+                "{bindings}"
+            );
+        }
+    }
+}
+
+#[test]
+fn hud_toggle_keyboard_hint_returns_when_gamepad_helper_rows_retire() {
+    let gamepad = hud_data_source(&HudModel {
+        hotbar_visible: true,
+        gamepad: Some(json_ui::HudGamepad {
+            emote: Some("emote"),
+            inventory: Some("inventory"),
+            ..Default::default()
+        }),
+        ..Default::default()
+    });
+    let keyboard = hud_data_source(&HudModel::default());
+    for collection in ["left_helper_collection", "right_helper_collection"] {
+        let mut root = toggle_panel(
+            json!({"collection_index": 1, "bindings": [{
+                "binding_type": "collection", "binding_collection_name": collection,
+                "binding_name": "#tooltip_visible", "binding_name_override": "#toggle_state"
+            }]}),
             "(not #toggle_state)",
         );
-        let bound = bind(&root, &gamepad, &EmptyLibrary);
-        assert_eq!(
-            get(find(&bound, "linked"), "visible"),
-            Some(&json!(false)),
-            "{flag}"
-        );
+        root.properties
+            .insert("collection_name".into(), json!(collection));
+        let active = bind(&root, &gamepad, &EmptyLibrary);
+        assert_eq!(get(find(&active, "linked"), "visible"), Some(&json!(false)));
         let bound = refresh(&root, &gamepad, &keyboard);
-        assert_eq!(
-            get(find(&bound, "linked"), "visible"),
-            Some(&json!(true)),
-            "{flag}"
-        );
+        assert_eq!(get(find(&bound, "linked"), "visible"), Some(&json!(true)));
     }
 }
 

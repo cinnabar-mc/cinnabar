@@ -207,6 +207,7 @@ impl Track {
 pub(super) fn changes(old: &DataSource, new: &DataSource) -> Option<Changes> {
     if old.creation_values != new.creation_values
         || old.strict != new.strict
+        || old.default_off != new.default_off
         || old.factory_id != new.factory_id
         || old.track_components != new.track_components
         || (!new.track_components && (!old.components.is_empty() || !new.components.is_empty()))

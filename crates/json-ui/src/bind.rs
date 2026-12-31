@@ -484,11 +484,17 @@ impl<'a> Binder<'a> {
             for (name, value) in scope.values.iter() {
                 own.entry(name.clone()).or_insert_with(|| value.clone());
             }
-            apply::widget_defaults(control, &mut own);
+            let bound_radio = self.data.strict
+                && declaration.radio_group
+                && bindings.iter().any(|binding| {
+                    matches!(binding.kind, spec::Kind::Global { .. })
+                        && binding.writes("#toggle_state")
+                });
+            apply::widget_defaults(control, &mut own, bound_radio);
             own
         } else {
             let mut own = std::mem::take(&mut memory.bag);
-            memory.refresh_creation_values(&mut own, &scope.values, &bindings);
+            memory.refresh_creation_values(control, &mut own, &scope.values, &bindings);
             own
         };
         memory.creation_inputs = Arc::clone(&scope.values);

@@ -56,8 +56,17 @@ fn unanswered_hud_toggle_keeps_its_state_and_updates_visibility() {
         }]}),
         vec![],
     );
-    let root = std::sync::Arc::new(page(vec![switch, indicator]));
-    for (mode, activate_on_press) in [(InputMode::Mouse, true), (InputMode::Touch, false)] {
+    let mut radio = switch.clone();
+    radio
+        .properties
+        .insert("radio_toggle_group".into(), json!(true));
+    for (control, mode, activate_on_press) in [
+        (switch.clone(), InputMode::Mouse, true),
+        (switch, InputMode::Touch, false),
+        (radio, InputMode::Mouse, true),
+    ] {
+        let is_radio = control.properties.contains_key("radio_toggle_group");
+        let root = std::sync::Arc::new(page(vec![control, indicator.clone()]));
         let mut data = hud_data_source(&HudModel::default());
         let mut state = BindState::new();
         let mut view = ViewState::default();
@@ -95,7 +104,7 @@ fn unanswered_hud_toggle_keeps_its_state_and_updates_visibility() {
                 ScreenEvent::Toggle { checked, .. } => Some(*checked),
                 _ => None,
             });
-            if down == activate_on_press {
+            if down == activate_on_press && !(is_radio && checked) {
                 checked = !checked;
                 assert_eq!(toggled, Some(checked));
             } else {
@@ -104,6 +113,38 @@ fn unanswered_hud_toggle_keeps_its_state_and_updates_visibility() {
             refresh(&view, checked);
             hits = refresh(&view, checked);
         }
+    }
+}
+
+#[test]
+fn inactive_gamepad_flags_leave_hud_touch_shortcuts_enabled() {
+    use json_ui::{EmptyLibrary, HudModel, hit_regions, hud_data_source};
+    let data = hud_data_source(&HudModel {
+        touch_inventory: true,
+        ..Default::default()
+    });
+    for mut binding in [
+        json!({"binding_name": "#is_using_gamepad"}),
+        json!({"binding_name": "#is_gamepad_tip"}),
+        json!({"binding_type": "collection", "binding_collection_name": "right_helper_collection",
+            "binding_name": "#tooltip_visible"}),
+    ] {
+        let mut button = mapped(json!([{
+            "from_button_id": "button.menu_select", "to_button_id": "button.inventory",
+            "mapping_type": "pressed"
+        }]));
+        binding["binding_name_override"] = json!("#enabled");
+        button
+            .properties
+            .insert("bindings".into(), json!([binding]));
+        let bound = bind(&page(vec![button]), &data, &EmptyLibrary);
+        let (laid, _) = layout_with(&bound, [200.0, 200.0], &env(), &ViewState::default());
+        assert!(
+            hit_regions(&laid)
+                .iter()
+                .any(|hit| hit.name == "b" && hit.enabled),
+            "{binding}"
+        );
     }
 }
 

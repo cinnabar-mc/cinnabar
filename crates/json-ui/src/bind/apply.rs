@@ -95,6 +95,7 @@ impl Binder<'_> {
                         })
                         .or_else(|| {
                             data.global(index, name)
+                                .or_else(|| data.flag_default(None, name, rename))
                                 .map(|v| (v.clone(), Inputs::global(name, v)))
                         })
                 });
@@ -140,8 +141,9 @@ impl Binder<'_> {
                     }
                     self.data
                         .collection_defaults
-                        .get(key)?
-                        .get(name)
+                        .get(key)
+                        .and_then(|defaults| defaults.get(name))
+                        .or_else(|| self.data.flag_default(Some(key), name, rename))
                         .map(|v| (v.clone(), Inputs::default()))
                 });
             }
@@ -248,7 +250,7 @@ fn details(collection: &str, prefix: &str, scope: &Scope, own: &mut Bag) {
 }
 
 /// Bag values a widget component publishes when created, before any binding.
-pub(super) fn widget_defaults(control: &ResolvedControl, own: &mut Bag) {
+pub(super) fn widget_defaults(control: &ResolvedControl, own: &mut Bag, bound_radio: bool) {
     if control.control_type.as_deref() == Some("selection_wheel") {
         // The native component's constructor publishes no hovered slice,
         // replacing the template's initial literal before controller writes.
@@ -263,17 +265,28 @@ pub(super) fn widget_defaults(control: &ResolvedControl, own: &mut Bag) {
     if control.control_type.as_deref() == Some("scrollbar_box") {
         own.insert("#is_scroll_bar_box".to_owned(), Scalar::Bool(true));
     }
-    // An explicit initial state replaces the template placeholder. Otherwise a pack
-    // can supply the starting state in the bag.
-    if control.control_type.as_deref() == Some("toggle")
-        && (!own.contains_key("#toggle_state")
-            || control.properties.contains_key("#toggle_state")
-            || control.properties.contains_key("toggle_default_state"))
-    {
-        own.insert(
-            "#toggle_state".to_owned(),
-            Scalar::Bool(crate::widgets::toggle_checked(control)),
-        );
+    if matches!(control.control_type.as_deref(), Some("toggle" | "dropdown")) {
+        // Defaults can reference the creation bag. A bound radio's shared
+        // placeholder does not select a tab in the absence of a default.
+        let initial = |name| {
+            crate::widgets::bound_bool(control, name).or_else(|| {
+                let reference = control
+                    .properties
+                    .get(name)?
+                    .as_str()
+                    .filter(|s| s.starts_with('#'))?;
+                own.get(reference)?.as_bool()
+            })
+        };
+        let checked = initial("#toggle_state")
+            .or_else(|| initial("toggle_default_state"))
+            .or_else(|| bound_radio.then_some(false));
+        if let Some(checked) = checked {
+            own.insert("#toggle_state".to_owned(), Scalar::Bool(checked));
+        } else {
+            own.entry("#toggle_state".to_owned())
+                .or_insert(Scalar::Bool(false));
+        }
     }
 }
 
