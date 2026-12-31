@@ -35,7 +35,7 @@ const LOOK_GAIN: [f32; 2] = [4.0, 2.0];
 struct TouchFrame {
     /// Lifted contacts' last samples, one per id.
     lifted: Vec<TouchContact>,
-    /// Controls a finger newly captured, even if it lifted again in the same frame.
+    /// Controls a finger newly pressed, even if it lifted again in the same frame.
     pressed: Vec<u16>,
     /// Mod buttons whose finger lifted inside them, in completion order.
     mod_taps: Vec<u16>,
@@ -67,19 +67,10 @@ fn hud_phase(phase: TouchPhase) -> HudTouchPhase {
     }
 }
 
-/// Cancels fingers held on the controls `retired` names, so neither holding nor lifting them acts.
-fn cancel_contacts(state: &mut TouchControlState, retired: impl Fn(u16) -> bool) {
-    for contact in state.sample() {
-        if contact.hit_id.is_some_and(&retired) {
-            state.release(contact.contact_id);
-        }
-    }
-}
-
 /// Cancels fingers held on mod buttons, so a lift after the buttons change cannot complete a
 /// tap on a different button.
 fn cancel_mod_button_contacts(state: &mut TouchControlState) {
-    cancel_contacts(state, |id| touch::mod_button_slot(id).is_some());
+    state.release_controls(|id| touch::mod_button_slot(id).is_some());
 }
 
 /// Applies touch events in arrival order, so an id Android reuses after a lift starts a fresh
@@ -109,6 +100,7 @@ fn apply_touch_events(
                 if state.begin(id, position, 0, region)
                     && let Some(region) = region
                     && !bypasses_router(region.hit_id)
+                    && !TouchControlState::follows_finger(region.hit_id)
                 {
                     frame.pressed.push(region.hit_id);
                 }
@@ -150,6 +142,7 @@ fn apply_touch_events(
             }
         }
     }
+    frame.pressed.extend(state.follow_fingers());
     Ok(frame)
 }
 
@@ -294,7 +287,7 @@ pub(crate) fn drive_gameplay_touch_targets(
         cancel_mod_button_contacts(&mut state);
     }
     if presentation.touch_controls_hidden() {
-        cancel_contacts(&mut state, |id| presentation.touch_control_hidden(id));
+        state.release_controls(|id| presentation.touch_control_hidden(id));
     }
     let size = [window.width().max(1.0), window.height().max(1.0)];
     let events: Vec<_> = events
@@ -494,6 +487,7 @@ mod tests {
         ));
         let lifted = state.end(2).unwrap();
         assert!(state.move_to(1, [0.3, 0.8], 3));
+        assert_eq!(state.follow_fingers(), [touch::ATTACK]);
 
         let mut targets = SemanticTouchTargets::default();
         targets.pulse(scale_touch_look(lifted));
@@ -845,6 +839,44 @@ mod tests {
         let lifted =
             apply_touch_events(&mut state, [(2, TouchPhase::Ended, inside)], controls).unwrap();
         assert!(lifted.mod_taps.is_empty());
+    }
+
+    /// A second thumb that lands before the first lifts still clicks once the button has come up.
+    #[test]
+    fn overlapping_thumbs_each_click_the_attack_button() {
+        use semantic_input::{Action, DeviceFrame, SemanticInputRouter};
+
+        let at = [0.5, 0.5];
+        let attack = |position| {
+            stick(position).map(|region| TouchControlRegion {
+                hit_id: touch::ATTACK,
+                ..region
+            })
+        };
+        let mut state = TouchControlState::default();
+        let mut router = SemanticInputRouter::default();
+        let mut clicks = Vec::new();
+        for events in [
+            vec![(1, TouchPhase::Started, at)],
+            vec![(2, TouchPhase::Started, at)],
+            vec![(1, TouchPhase::Ended, at)],
+            vec![(1, TouchPhase::Started, at)],
+            vec![(2, TouchPhase::Ended, at)],
+            vec![],
+        ] {
+            let frame = apply_touch_events(&mut state, events, attack).unwrap();
+            router
+                .route(DeviceFrame {
+                    touches: state.sample(),
+                    touch_presses: frame.pressed,
+                    ..Default::default()
+                })
+                .unwrap();
+            let phase = router.finalize().unwrap().phases[Action::Attack as usize];
+            clicks.push((phase.pressed, phase.held));
+        }
+        let (press, hold, up) = ((true, true), (false, true), (false, false));
+        assert_eq!(clicks, [press, hold, up, press, up, press]);
     }
 
     #[test]

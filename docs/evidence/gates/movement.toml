@@ -553,7 +553,7 @@ id = "movement-touch-press-stream"
 kind = "defect"
 gate = "P3.4-INPUT-CAMERA"
 paths = ["crates/input/src/touch_controls.rs"]
-summary = "A control pressed twice in one frame presses once, and a control passed between fingers stays held instead of releasing."
+summary = "A control pressed twice in one frame presses once, a finger that slides onto Attack or Use does not press it, and any other control stays held when it passes between fingers."
 closes_when = "Touch has an ordered event stream like desktop."
 
 [[gap]]
