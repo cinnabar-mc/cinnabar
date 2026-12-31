@@ -69,6 +69,9 @@ impl ActorSnapshot {
             hitboxes: None,
         };
         snapshot.set_current_pose(pose);
+        if spawn.velocity != [0.0; 3] {
+            snapshot.seed_arrow_rotation();
+        }
         // Falling-block, boat and minecart spawns carry their network offset, as movement does;
         // a falling block's box sets it and `apply_metadata` rebases onto the spawn's box.
         let spawn_offset = snapshot.spawn_network_offset();

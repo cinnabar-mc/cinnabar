@@ -992,6 +992,14 @@ closes_when = "Both comparisons pass."
 
 # Item-use presentation
 [[gap]]
+id = "actors-arrow-spawn-rotation"
+kind = "unverified"
+gate = "P4.5-ITEM-ACTIONS"
+paths = ["crates/client-world/src/actor_store/projectile.rs", "docs/projectile-rendering.md"]
+summary = "Arrows spawned with velocity and zero rotation lack a matched retail comparison of their launch angles."
+closes_when = "The first visible arrow pose matches retail for the same launch velocities."
+
+[[gap]]
 id = "actors-tridents"
 kind = "defect"
 gate = "P4.5-ITEM-ACTIONS"
