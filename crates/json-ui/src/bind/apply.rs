@@ -169,18 +169,13 @@ impl Binder<'_> {
                     memory.write_inputs(target, inputs);
                     own.insert(target.to_owned(), value);
                 }
-                // A controller answers a visibility or checked flag, or an
-                // expression operand, it does not know with `false`.
+                // Strict screens default unknown visibility flags and expression
+                // operands to false. An unanswered toggle keeps its component value.
                 None if strict
-                    && (matches!(target, "#visible" | "#toggle_state")
-                        || matches!(source, Source::Expression { .. })) =>
+                    && (target == "#visible" || matches!(source, Source::Expression { .. })) =>
                 {
-                    // An unanswered toggle keeps its state, initially the authored default.
-                    let checked = target == "#toggle_state"
-                        && control.properties.get("toggle_default_state")
-                            == Some(&Value::Bool(true));
                     memory.hud_inputs.remove(target);
-                    own.insert(target.to_owned(), Scalar::Bool(checked));
+                    own.insert(target.to_owned(), Scalar::Bool(false));
                 }
                 None => {}
             }
@@ -263,15 +258,11 @@ pub(super) fn widget_defaults(control: &ResolvedControl, own: &mut Bag) {
         own.insert("#is_scroll_bar_box".to_owned(), Scalar::Bool(true));
     }
     if control.control_type.as_deref() == Some("toggle") {
-        // An authored `#toggle_state` is the toggle's starting state.
-        let checked = control
-            .properties
-            .get("#toggle_state")
-            .or_else(|| control.properties.get("toggle_default_state"))
-            .and_then(Value::as_bool)
-            .unwrap_or(false);
-        own.entry("#toggle_state".to_owned())
-            .or_insert(Scalar::Bool(checked));
+        // The toggle publishes its initial state over the template's bag placeholder.
+        own.insert(
+            "#toggle_state".to_owned(),
+            Scalar::Bool(crate::widgets::toggle_checked(control)),
+        );
     }
 }
 

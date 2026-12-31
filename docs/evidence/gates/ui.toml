@@ -539,6 +539,14 @@ summary = "Pack cursors hide the crosshair only when text switches them and by s
 closes_when = "Every pack cursor matches retail."
 
 [[gap]]
+id = "ui-hud-toggle-visibility"
+kind = "unverified"
+gate = "P5.2-HUD"
+paths = ["crates/json-ui/src/bind/apply.rs", "crates/json-ui/tests/it/interaction/widgets.rs"]
+summary = "HUD controls bound to a toggle with an unanswered global binding lack a live comparison with retail."
+closes_when = "Matched taps in the same pack show the linked controls on release, keep them visible across refreshes and hide them on the next tap."
+
+[[gap]]
 id = "ui-hud-pack-touches"
 kind = "defect"
 gate = "P5.2-HUD"

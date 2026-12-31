@@ -32,6 +32,81 @@ fn toggles_keep_their_own_state() {
     assert!(screen.visible("t_off"));
 }
 
+/// The common toggle template binds its checked state even when the HUD has no value for it.
+#[test]
+fn unanswered_hud_toggle_keeps_its_state_and_updates_visibility() {
+    use json_ui::{
+        BindState, ButtonInput, Dispatcher, EmptyLibrary, HudModel, bind_stateful, hit_regions,
+        hud_data_source,
+    };
+    let switch = toggle(
+        "switch",
+        json!({
+            "toggle_default_state": false, "property_bag": {"#toggle_state": true},
+            "bindings": [{"binding_type": "global", "binding_condition": "visible",
+                "binding_name": "#toggle_state", "binding_name_override": "#toggle_state"}]
+        }),
+    );
+    let indicator = ctrl(
+        "indicator",
+        "label",
+        json!({"bindings": [{
+            "binding_type": "view", "source_control_name": "switch",
+            "source_property_name": "#toggle_state", "target_property_name": "#visible"
+        }]}),
+        vec![],
+    );
+    let root = std::sync::Arc::new(page(vec![switch, indicator]));
+    for (mode, activate_on_press) in [(InputMode::Mouse, true), (InputMode::Touch, false)] {
+        let mut data = hud_data_source(&HudModel::default());
+        let mut state = BindState::new();
+        let mut view = ViewState::default();
+        let mut dispatcher = Dispatcher::default();
+        let mut refresh = |view: &ViewState, expected| {
+            data.set_components(view.components.clone());
+            let (bound, _) = bind_stateful(&root, &data, &EmptyLibrary, &mut state);
+            let (laid, _) = layout_with(&bound, [200.0, 200.0], &env(), view);
+            assert_eq!(find(&laid, "indicator").visible, expected, "{mode:?}");
+            hit_regions(&laid)
+        };
+        let mut hits = refresh(&view, false);
+        let point = Some([5.0, 5.0]);
+        dispatcher.pointer(
+            &hits,
+            &mut view,
+            PointerInput {
+                point,
+                held: false,
+                mode,
+                now: 0.0,
+            },
+        );
+        let mut checked = false;
+        for down in [true, false, true, false] {
+            let edge = ButtonInput {
+                id: "button.menu_select",
+                down,
+                point,
+                mode,
+                now: 0.0,
+            };
+            let output = dispatcher.button(&hits, &mut view, edge);
+            let toggled = output.events.iter().find_map(|event| match event {
+                ScreenEvent::Toggle { checked, .. } => Some(*checked),
+                _ => None,
+            });
+            if down == activate_on_press {
+                checked = !checked;
+                assert_eq!(toggled, Some(checked));
+            } else {
+                assert_eq!(toggled, None);
+            }
+            refresh(&view, checked);
+            hits = refresh(&view, checked);
+        }
+    }
+}
+
 /// Touch releases interact only with the control that accepted their corresponding press.
 #[test]
 fn touch_release_over_a_different_toggle_cannot_change_it() {
