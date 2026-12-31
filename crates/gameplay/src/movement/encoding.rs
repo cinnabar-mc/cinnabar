@@ -92,20 +92,30 @@ pub(super) fn input_flags(sample: &PhysicsMovementSample, previous: HeldInput) -
     }
 
     let raw_sneak = merge_phases(sample.input.sneak, sample.input.fly_down_slow);
-    // Touch replaces its sneak control with a descend control while flying.
+    // A toggle changes the resulting mode before encoding, but the press still belongs
+    // to the controls that were active at the start of this tick.
+    let flying = match sample.processed.flight_request {
+        Some(start) => !start,
+        None => sample.processed.mode == sim::MovementMode::Flying,
+    };
     let touch_descend = sample.input_mode == protocol::PlayerInputMode::Touch
-        && sample.processed.mode == sim::MovementMode::Flying;
+        && sample.processed.ride.is_none()
+        && flying;
+    let ordinary_touch_flight = touch_descend && !sample.processed.spectator;
+    let sneak_down = if ordinary_touch_flight {
+        sample.input.touch_descend_down()
+    } else {
+        sample.input.sneak_down
+    };
     flags = flags
-        .with_mask(PlayerInputFlags::SNEAKING, sample.input.sneak_down)
+        .with_mask(PlayerInputFlags::SNEAKING, sneak_down)
+        .with_mask(PlayerInputFlags::SNEAK_DOWN, sneak_down && !touch_descend)
+        .with_mask(PlayerInputFlags::DESCEND, sneak_down && touch_descend)
         .with_mask(
-            PlayerInputFlags::SNEAK_DOWN,
-            sample.input.sneak_down && !touch_descend,
+            PlayerInputFlags::CHANGE_HEIGHT,
+            sneak_down && ordinary_touch_flight,
         )
-        .with_mask(
-            PlayerInputFlags::DESCEND,
-            sample.input.sneak_down && touch_descend,
-        )
-        .with_mask(PlayerInputFlags::WANT_DOWN, sample.input.sneak_down)
+        .with_mask(PlayerInputFlags::WANT_DOWN, sneak_down)
         .with_mask(
             PlayerInputFlags::SNEAK_TOGGLE_DOWN,
             sample.input.sneak_toggle_down,

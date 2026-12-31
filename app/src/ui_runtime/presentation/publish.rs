@@ -292,8 +292,10 @@ pub(crate) fn prepare_ui_runtime(
         let toggles = locomotion
             .as_deref()
             .map_or((false, false), |state| state.latched_buttons());
+        let flying = physics.mode() == sim::MovementMode::Flying
+            && player_runtime.facts.player_game_mode() != Some(protocol::PlayerGameMode::Spectator);
         client_shell::ui_resources::update(&mut presentation, |presentation| {
-            presentation.set_touch_toggles(toggles)
+            presentation.set_touch_toggles(toggles) | presentation.set_touch_flying(flying)
         });
     }
     let stream = client_world.stream();

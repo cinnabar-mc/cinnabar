@@ -1,6 +1,5 @@
 use std::{
     io::Write,
-    path::Path,
     process::{Command, Output, Stdio},
 };
 
@@ -17,6 +16,75 @@ const FPS: u32 = 60;
 /// Small enough to encode instantly and large enough for hardware encoders' minimums.
 pub(crate) const SIZE: [u32; 2] = [270, 480];
 const FRAMES: usize = 6;
+
+#[test]
+fn macos_finds_homebrew_ffmpeg_outside_path() {
+    let finder = std::env::join_paths(["/usr/bin", "/bin"]).unwrap();
+    let executable = executable_fixture();
+    for installed in ["/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg"] {
+        let installed = Path::new(installed);
+        let lookup = |path: Option<&OsStr>, macos| {
+            find_tool_in("ffmpeg", path, macos, |candidate| {
+                if candidate == installed {
+                    executable.path().metadata()
+                } else {
+                    Err(std::io::ErrorKind::NotFound.into())
+                }
+            })
+        };
+        assert_eq!(lookup(Some(&finder), true).as_deref(), Some(installed));
+        assert_eq!(lookup(None, true).as_deref(), Some(installed));
+        assert_eq!(lookup(Some(&finder), false), None);
+    }
+}
+
+#[test]
+fn macos_prefers_ffmpeg_on_path_and_reports_a_missing_install() {
+    let path = std::env::join_paths(["/custom/bin", "/usr/bin"]).unwrap();
+    let executable = executable_fixture();
+    let found = find_tool_in("ffmpeg", Some(&path), true, |_| {
+        executable.path().metadata()
+    });
+    assert_eq!(found, Some(PathBuf::from("/custom/bin/ffmpeg")));
+    assert_eq!(
+        find_tool_in("ffmpeg", Some(&path), true, |_| Err(
+            std::io::ErrorKind::NotFound.into()
+        )),
+        None
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn macos_skips_homebrew_ffmpeg_without_execute_permission() {
+    use std::{fs, os::unix::fs::PermissionsExt};
+
+    let arm = tempfile::NamedTempFile::new().unwrap();
+    fs::set_permissions(arm.path(), fs::Permissions::from_mode(0o644)).unwrap();
+    let intel = executable_fixture();
+    let intel_path = Path::new("/usr/local/bin/ffmpeg");
+    let finder = std::env::join_paths(["/usr/bin", "/bin"]).unwrap();
+    let found = find_tool_in("ffmpeg", Some(&finder), true, |candidate| {
+        match candidate.to_str().unwrap() {
+            "/opt/homebrew/bin/ffmpeg" => arm.path().metadata(),
+            "/usr/local/bin/ffmpeg" => intel.path().metadata(),
+            _ => Err(std::io::ErrorKind::NotFound.into()),
+        }
+    });
+    assert_eq!(found.as_deref(), Some(intel_path));
+}
+
+/// Creates a regular file with execute permission for the lookup tests.
+fn executable_fixture() -> tempfile::NamedTempFile {
+    let fixture = tempfile::NamedTempFile::new().unwrap();
+    #[cfg(unix)]
+    {
+        use std::{fs, os::unix::fs::PermissionsExt};
+
+        fs::set_permissions(fixture.path(), fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    fixture
+}
 
 fn value_after<'a>(args: &'a [String], flag: &str) -> &'a str {
     let at = args.iter().rposition(|arg| arg == flag).expect(flag);
