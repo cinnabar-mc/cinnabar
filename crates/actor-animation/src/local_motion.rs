@@ -1,4 +1,4 @@
-use super::motion::WalkState;
+use super::motion::{WalkState, sample_walk_distance};
 use super::{ActorTickInput, JavaMotion, LocalSwingProgress, MotionInput, MotionState, java::body};
 use simulation_clock::identity::{PositionAuthorityGeneration, SessionGeneration};
 
@@ -103,6 +103,11 @@ impl State {
         Some(ActorTickInput {
             distance_moved: sample(previous.distance, walk.distance),
             move_speed: sample(previous.speed.min(1.0), walk.speed.min(1.0)),
+            walk_distance: sample_walk_distance(
+                previous.walk_distance(),
+                walk.walk_distance(),
+                alpha,
+            ),
             ..input
         })
     }
@@ -110,10 +115,10 @@ impl State {
     /// Whether local gait endpoints differ or the retained actor input has yet to catch up.
     pub(super) fn walk_changed(&self, walk: &MotionState, input: ActorTickInput) -> bool {
         self.previous_walk.is_some_and(|previous| {
-            previous.distance != walk.distance
-                || previous.speed != walk.speed
+            previous != walk.walk_state()
                 || input.distance_moved != walk.distance
                 || input.move_speed != walk.speed.min(1.0)
+                || input.walk_distance != walk.walk_distance()
         })
     }
 

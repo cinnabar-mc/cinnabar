@@ -987,8 +987,8 @@ closes_when = "Each matches native."
 id = "actors-held-spears"
 kind = "unverified"
 gate = "P4.5-ITEM-ACTIONS"
-paths = ["crates/actor-animation/src/spear.rs", "docs/reference/spear-actions.md"]
-summary = "Held spears' attack and charge poses, sampled between ticks, have no retail comparison."
+paths = ["crates/actor-animation/src/spear.rs", "crates/actor-animation/src/motion.rs", "docs/reference/spear-actions.md"]
+summary = "Held spears' attack and charge poses lack a retail comparison, and first-person walk bob remains unverified at matching points in a step."
 closes_when = "A matched capture passes in both perspectives."
 
 [[gap]]

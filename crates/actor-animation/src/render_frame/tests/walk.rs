@@ -4,6 +4,79 @@ use assets::{
     MolangSymbolKind,
 };
 
+/// Expose the walk phase as a bone offset, without other motion queries driving frame sampling.
+#[test]
+fn first_person_walk_distance_follows_the_step_at_the_physics_fraction() {
+    use simulation_clock::identity::{PositionAuthorityGeneration, SessionGeneration};
+
+    let mut compiled = crate::test_support::counting_random_compiled("minecraft:player");
+    compiled.rig_bindings[0].pre_animation = None;
+    compiled.render.layers[0].color = None;
+    compiled.molang_symbols[4].identifier = "query.walk_distance".into();
+    compiled.molang_ops[11] = MolangOp::LoadQuery(4);
+    compiled.animation_keyframes[0].expressions = [None, Some(3), None];
+    let assets = RuntimeEntityAssets::from_compiled(compiled.with_unresolved_admissions()).unwrap();
+    let mut store = ActorAnimationStore::with_assets(Arc::new(assets));
+    let actor = TestActor {
+        kind: ActorKind::Player {
+            uuid: [1; 16],
+            username: "walker".into(),
+        },
+        on_ground: Some(true),
+        ..Default::default()
+    };
+    store.insert(1, 0, &actor);
+    let actors = HashMap::from([(1, actor)]);
+    let authority = (
+        SessionGeneration::new(1),
+        PositionAuthorityGeneration::new(1),
+    );
+    store.set_local_motion_authority(1, Some(authority));
+    let context = ActorTickContext {
+        is_local: true,
+        is_local_player: true,
+        is_local_first_person: true,
+        main_hand: Some("minecraft:wooden_spear".into()),
+        main_hand_is_spear: true,
+        ..Default::default()
+    };
+    store.advance_tick(&actors, None, Some(1), true, true, |_| context.clone());
+    for (physics, actor) in [(0.0, 0.9), (0.25, 0.99), (0.5, 0.0), (1.0, 0.2)] {
+        let step = LocalSwingMotionSample {
+            tick: 1,
+            delta: [0.0, 0.0, 0.2],
+            yaw: 0.0,
+            jumping: false,
+            progress: LocalSwingProgress {
+                frame_alpha: Some(physics),
+                ..Default::default()
+            },
+        };
+        store.sync_local_swing_motion(1, authority, [step]);
+        if physics == 0.0 {
+            store.advance_tick(&actors, None, Some(1), true, false, |_| context.clone());
+        }
+        let mut budget = MAX_MOLANG_OPS_PER_RENDER_FRAME;
+        let layers = store
+            .render_layers(&actors[&1], actor, [0.0; 2], [0.0; 3], &mut budget, false)
+            .unwrap();
+        let layer = &layers.render[0];
+        let rig = store.get(1).unwrap();
+        let y = |bones: &[BoneTransform]| bones[0].translation_scale[1];
+        let (from, to) = if layer.pose.is_empty() {
+            (y(rig.previous), y(rig.current))
+        } else {
+            (y(&layer.previous_pose), y(&layer.pose))
+        };
+        let drawn = from + (to - from) * actor;
+        let expected = render_api::BEDROCK_112.walk_gain * 0.2 * (1.0 + physics);
+        assert!(
+            (drawn - expected).abs() < 1e-5,
+            "physics {physics}: {drawn} vs {expected}"
+        );
+    }
+}
+
 /// A limb swinging as `cos(stride·38.17)·speed·57.3`, the vanilla walk curve, under a layer
 /// tinted by the stride.
 fn walk_assets() -> Arc<RuntimeEntityAssets> {
