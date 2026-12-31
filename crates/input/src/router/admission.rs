@@ -1,46 +1,9 @@
 //! Final desktop held state, shared by gameplay gates and raw admission observations.
 
 use super::*;
-use crate::{DesktopEvent, ModifierChord};
+use crate::ModifierChord;
 
 impl SemanticInputRouter {
-    /// Whether a held stick keeps gameplay until another device has new input.
-    pub(super) fn held_stick_owns_gameplay(&self, frame: &DeviceFrame) -> bool {
-        let state = evaluate_controller_state(frame.controllers.iter(), &self.settings);
-        self.context == InputContext::Gameplay
-            && (self.input_mode == InputMode::GamePad || self.pending_stick_resume)
-            && (state.axis_family_is_active(0) || state.axis_family_is_active(2))
-    }
-
-    /// Whether a frame without quarantined controls holds, presses and moves nothing on the
-    /// desktop. Releases are not input: they end a press that a screen or gameplay already used.
-    pub(super) fn desktop_idle(&self, frame: &DeviceFrame) -> bool {
-        // A quarantined control that is released and pressed again in one batch acts once more.
-        let pressed_again = !self.pending_release_barrier
-            && frame.desktop_events.as_ref().is_some_and(|events| {
-                let mut released = Vec::new();
-                events.events().iter().any(|event| match *event {
-                    DesktopEvent::Button {
-                        control, pressed, ..
-                    } => {
-                        if !pressed {
-                            released.push(control);
-                        }
-                        pressed && released.contains(&control)
-                    }
-                    DesktopEvent::Scroll { .. } => false,
-                })
-            });
-        !pressed_again
-            && frame.keyboard_mouse.as_ref().is_none_or(|keyboard| {
-                keyboard.keys.is_empty()
-                    && keyboard.mouse_buttons.is_empty()
-                    && keyboard.mouse_motion == [0.0; 2]
-                    && keyboard.key_edges.pressed.is_empty()
-                    && keyboard.mouse_edges.pressed.is_empty()
-            })
-    }
-
     /// Re-evaluates final holds after ordered releases can re-arm quarantined controls.
     /// Edge modifiers remain event-local; held modifiers come only from admitted held keys.
     pub(super) fn finalize_desktop_admission(

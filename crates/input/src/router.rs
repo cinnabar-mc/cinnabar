@@ -3,6 +3,7 @@ use std::borrow::Cow;
 use crate::button_events::{button_edges, discard_button_edges};
 use crate::identity::{InputAuthorityGeneration, InputSequence};
 
+mod activity;
 mod admission;
 mod desktop_holds;
 mod ordered;
@@ -119,26 +120,6 @@ impl SemanticInputRouter {
             touch_layout,
             ..Self::default()
         })
-    }
-
-    /// Reports whether the merged, deadzone-adjusted controller state has new input. Letting go
-    /// of a button, easing off a trigger and centering a stick are not, so none of them takes
-    /// over from another device.
-    pub fn controller_activity_changed<'a, 'b>(
-        &self,
-        previous: impl IntoIterator<Item = &'a ControllerFrame>,
-        current: impl IntoIterator<Item = &'b ControllerFrame>,
-    ) -> bool {
-        let previous = evaluate_controller_state(previous, &self.settings);
-        let current = evaluate_controller_state(current, &self.settings);
-        current.buttons & !previous.buttons != 0
-            || (0..CONTROLLER_AXES).any(|axis| {
-                let (now, before) = (current.axes[axis], previous.axes[axis]);
-                match axis {
-                    0..=3 => now != before && current.axis_family_is_active(axis),
-                    _ => now.abs() > before.abs(),
-                }
-            })
     }
 
     /// Returns the manual fallback mode used when no active input candidates exist.
@@ -431,8 +412,8 @@ impl SemanticInputRouter {
             || self.quarantined_controls.len() > previous_quarantine_len
             || pending_mouse_motion;
         if reason == ReleaseReason::UiFocusTaken {
-            // Vanilla sends a held stick again after a screen opens or closes. A stick already
-            // waiting for its center, such as after a session change, keeps waiting.
+            // Vanilla sends a held stick again when a screen closes. A stick already waiting for
+            // its center, as after a session or settings change, keeps waiting.
             self.quarantined_controls
                 .extract_if(previous_quarantine_len.., |control| {
                     control.is_gameplay_stick(&self.settings)
@@ -487,7 +468,7 @@ impl SemanticInputRouter {
         let keyboard = frame
             .keyboard_mouse
             .as_ref()
-            .filter(|_| !(self.held_stick_owns_gameplay(frame) && self.desktop_idle(frame)))
+            .filter(|_| !self.held_stick_owns_gameplay(frame))
             .map(|sample| (InputMode::KeyboardMouse, sample.activity_sequence));
         let gamepad = frame
             .controllers

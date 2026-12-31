@@ -827,6 +827,29 @@ fn a_key_pressed_as_a_menu_closes_wins_over_the_held_stick_on_mobile() {
     }
 }
 
+/// Coming back to the window closes no screen, so the touch controls stay.
+#[test]
+fn refocusing_keeps_touch_controls_beside_a_held_stick_on_mobile() {
+    let _globals = ingress::lock_test_globals();
+    reset_platform_globals();
+    let (mut app, window) = mobile_app(false);
+    let pad = app.world_mut().spawn(Gamepad::default()).id();
+    app.world_mut()
+        .write_message(RawGamepadEvent::Axis(RawGamepadAxisChangedEvent::new(
+            pad,
+            GamepadAxis::LeftStickY,
+            -1.0,
+        )));
+    expect_mode(&mut app, InputMode::GamePad);
+    app.world_mut().write_message(gameplay_touch_start(41));
+    expect_mode(&mut app, InputMode::Touch);
+    lift_gameplay_finger(&mut app, 41);
+    for focused in [false, true] {
+        app.world_mut().get_mut::<Window>(window).unwrap().focused = focused;
+        expect_mode(&mut app, InputMode::Touch);
+    }
+}
+
 /// A paired controller yields to touch and can be used again without reconnecting.
 #[test]
 fn android_and_ios_gamepads_switch_the_touch_overlay_and_gameplay_together() {

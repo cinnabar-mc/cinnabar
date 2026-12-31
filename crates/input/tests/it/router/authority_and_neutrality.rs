@@ -388,6 +388,52 @@ fn a_new_click_in_the_batch_that_releases_resume_takes_over_from_the_stick() {
     assert!(clicked.phases[Action::Attack as usize].pressed);
 }
 
+/// Mouse motion belongs to the screen that closes on that frame.
+#[test]
+fn mouse_motion_on_the_closing_frame_leaves_gameplay_to_the_held_stick() {
+    let mut router = SemanticInputRouter::default();
+    let mut frame = stick_frame(0.0, -1.0);
+    router.set_context(InputContext::UiFocused);
+    router.route(frame.clone()).unwrap();
+    router.finalize().unwrap();
+    frame.keyboard_mouse = Some(KeyboardMouseFrame {
+        activity_sequence: 2,
+        mouse_motion: [3.0, 0.0],
+        ..Default::default()
+    });
+    router.route(frame.clone()).unwrap();
+    router.set_context(InputContext::Gameplay);
+    assert_eq!(router.finalize().unwrap().movement, [0.0; 2]);
+
+    let keyboard = frame.keyboard_mouse.as_mut().unwrap();
+    keyboard.activity_sequence = 3;
+    keyboard.mouse_motion = [0.0; 2];
+    router.route(frame).unwrap();
+    assert_eq!(router.finalize().unwrap().movement, [0.0, -1.0]);
+}
+
+/// A click too short for the sampled state still arrives in the ordered events.
+#[test]
+fn an_ordered_only_click_takes_over_from_the_held_stick() {
+    let mut router = SemanticInputRouter::default();
+    let mut frame = stick_frame(0.0, -1.0);
+    router.route(frame.clone()).unwrap();
+    assert_eq!(router.finalize().unwrap().input_mode, InputMode::GamePad);
+    frame.keyboard_mouse = Some(KeyboardMouseFrame {
+        activity_sequence: 2,
+        ..Default::default()
+    });
+    let mut events = desktop_button(PhysicalControl::MouseButton(1), true).unwrap();
+    events.push(semantic_input::DesktopEvent::Button {
+        control: PhysicalControl::MouseButton(1),
+        pressed: false,
+        modifiers: Default::default(),
+    });
+    frame.desktop_events = Some(events);
+    router.route(frame).unwrap();
+    assert!(router.finalize().unwrap().phases[Action::Attack as usize].pressed);
+}
+
 #[test]
 fn held_ui_accept_cannot_become_gameplay_jump_after_context_return() {
     let mut router = SemanticInputRouter::default();

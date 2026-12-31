@@ -81,13 +81,13 @@ pub struct PlatformMouseActivity(pub bool);
 #[derive(Clone, Debug, Default, PartialEq, Resource)]
 pub struct PlatformButtonModifiers(pub Vec<(MouseButtonInput, semantic_input::ModifierChord)>);
 
-/// The previous frame's devices, trigger values and gameplay ownership, to detect what is new.
+/// The previous frame's devices, trigger values and screen, to detect what is new.
 #[cfg(not(target_arch = "wasm32"))]
 #[derive(Default)]
 pub struct PreviousDeviceState {
     pub mice: u32,
     pub keyboards: u32,
-    gameplay_active: bool,
+    screen_open: bool,
     triggers: std::collections::HashMap<(Entity, GamepadButton), f32>,
 }
 
@@ -222,19 +222,18 @@ pub(crate) fn arbitrate_gameplay_input_mode(
             .is_none_or(|focus| !focus.absorbs_input && !focus.menu_visible && !focus.ui_focused),
     };
 
-    let gameplay_active = gameplay_active
-        && !menu.as_deref().is_some_and(MenuRuntime::is_visible)
-        && window.is_none_or(|window| window.focused);
+    let screen_open = !gameplay_active || menu.as_deref().is_some_and(MenuRuntime::is_visible);
+    let gameplay_active = !screen_open && window.is_none_or(|window| window.focused);
 
     // Vanilla sends a held stick again when a screen closes, so it needs no new axis event.
     let stick_resumed = gameplay_active
-        && !previous.gameplay_active
+        && previous.screen_open
         && pads.iter().any(|pad| {
             [pad.left_stick(), pad.right_stick()]
                 .iter()
                 .any(|stick| stick.length() > semantic_input::DEFAULT_GAMEPAD_DEADZONE)
         });
-    previous.gameplay_active = gameplay_active;
+    previous.screen_open = screen_open;
 
     let target_mode = if touches.active(gameplay_active) {
         InputMode::Touch
