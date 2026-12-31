@@ -119,8 +119,7 @@ fn apply_touch_events(
                 state.move_to(id, position, 0);
             }
             TouchPhase::Ended => {
-                state.move_to(id, position, 0);
-                if let Some(sample) = state.end(id) {
+                if let Some(sample) = state.end_at(id, position, 0, &region) {
                     if let Some(hit_id) = sample
                         .hit_id
                         .filter(|id| touch::UTILITY_CHOICES.contains(id))

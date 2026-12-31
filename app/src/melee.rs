@@ -439,8 +439,15 @@ fn maintain_attacks(
     })();
     let focused =
         !context.focus.menu_visible && context.windows.single().is_ok_and(|window| window.focused);
-    let held =
-        held_break::HeldMining::read(&player, &context, &target, &runtime, &item_use, focused);
+    let held = held_break::HeldMining::read(
+        &player,
+        &context,
+        &target,
+        &runtime,
+        &item_use,
+        block_use.as_deref(),
+        focused,
+    );
     let active = held.active;
     let attack_held = held.attack;
     let wants_target = active

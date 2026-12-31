@@ -279,6 +279,46 @@ fn attack_slide_starts_one_jump() {
 }
 
 #[test]
+fn attack_slide_places_once_when_the_move_and_lift_arrive_together() {
+    let (mut app, window, position) = held_attack(semantic_input::touch::USE);
+    app.world_mut().write_message(TouchInput {
+        window,
+        id: 1,
+        phase: TouchPhase::Moved,
+        position,
+        force: None,
+    });
+    touch(&mut app, window, TouchPhase::Ended, position);
+    let input = app.world().resource::<SemanticInputSnapshot>();
+    assert!(input.phase(Action::Attack).released);
+    assert!(input.phase(Action::Use).pressed);
+    let (mut world, mut captured) = crate::block_use::published_tests::floor_fixture(
+        [4.5, 2.620_01, 8.32],
+        bevy::prelude::Quat::from_rotation_x(-0.9601),
+    );
+    world.insert_resource(input.clone());
+    world
+        .run_system_cached(crate::block_use::produce_block_use)
+        .unwrap();
+    app.update();
+    let input = app.world().resource::<SemanticInputSnapshot>();
+    assert!(input.phase(Action::Use).released);
+    world.insert_resource(input.clone());
+    world
+        .run_system_cached(crate::block_use::produce_block_use)
+        .unwrap();
+    let placed: Vec<_> = captured
+        .drain()
+        .iter()
+        .filter_map(protocol::test_support::transactions::observe_transaction)
+        .filter_map(|tx| tx.item_use().cloned())
+        .filter(|click| click.predicted_success)
+        .map(|click| click.position)
+        .collect();
+    assert_eq!(placed, [[4, 0, 7]]);
+}
+
+#[test]
 fn separate_place_finger_does_not_take_priority_over_held_attack() {
     let (mut app, window, position) = held_attack(semantic_input::touch::USE);
     app.world_mut().write_message(TouchInput {

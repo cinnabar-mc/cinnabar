@@ -673,6 +673,92 @@ fn attack_slide_cannot_press_after_a_rest_or_look_update() {
 }
 
 #[test]
+fn attack_slide_uses_the_first_move_even_when_moves_are_batched() {
+    for button in [touch::JUMP, touch::USE] {
+        let destination = slide_region(button);
+        let hit = |at| destination.bounds.contains(at).then_some(destination);
+        for x in [0.4, 0.2, 0.21] {
+            let mut state = TouchControlState::default();
+            state.begin(1, [0.2, 0.8], 1, Some(region(touch::ATTACK)));
+            state.follow_fingers_at(hit);
+            state.sample();
+            state.move_to(1, [x, 0.8], 2);
+            state.move_to(1, [0.6, 0.8], 3);
+            assert_eq!(state.follow_fingers_at(hit), (vec![], None));
+            assert!(state.sample()[0].delta[0] > 0.);
+        }
+    }
+}
+
+#[test]
+fn a_lift_alone_or_after_a_gap_does_not_tap_place() {
+    let place = slide_region(touch::USE);
+    let hit = |at| place.bounds.contains(at).then_some(place);
+    for gap in [false, true] {
+        let mut state = TouchControlState::default();
+        state.begin(1, [0.2, 0.8], 1, Some(region(touch::ATTACK)));
+        state.follow_fingers_at(hit);
+        state.sample();
+        if gap {
+            state.move_to(1, [0.4, 0.8], 2);
+            state.move_to(1, [0.6, 0.8], 3);
+        }
+        assert_eq!(state.end_at(1, [0.6, 0.8], 4, hit), None);
+        assert_eq!(state.follow_fingers_at(hit), (vec![], None));
+    }
+}
+
+#[test]
+fn attack_slide_checks_jump_ownership_before_a_later_lift() {
+    let jump = slide_region(touch::JUMP);
+    let hit = |at| jump.bounds.contains(at).then_some(jump);
+    let mut state = TouchControlState::default();
+    state.begin(1, [0.2, 0.8], 1, Some(region(touch::ATTACK)));
+    state.begin(2, [0.6, 0.8], 2, Some(jump));
+    state.follow_fingers_at(hit);
+    state.sample();
+    state.move_to(1, [0.6, 0.8], 3);
+    state.end(2);
+    assert_eq!(state.follow_fingers_at(hit), (vec![], None));
+    assert!(state.sample()[0].delta[0] > 0.);
+}
+
+#[test]
+fn attack_slide_survives_the_look_finger_lifting_after_the_move() {
+    for button in [touch::JUMP, touch::USE] {
+        let destination = slide_region(button);
+        let hit = |at| destination.bounds.contains(at).then_some(destination);
+        let mut state = TouchControlState::default();
+        state.begin(1, [0.2, 0.8], 1, Some(region(touch::ATTACK)));
+        state.begin(2, [0.8, 0.2], 2, Some(look()));
+        state.follow_fingers_at(hit);
+        state.sample();
+        state.move_to(1, [0.6, 0.8], 3);
+        state.end(2);
+        let (pressed, slide) = state.follow_fingers_at(hit);
+        assert_eq!(pressed, [button]);
+        assert_eq!(slide.unwrap().hit_id, Some(button));
+        assert_eq!(state.sample()[0].delta, [0.; 2]);
+    }
+}
+
+#[test]
+fn retiring_place_releases_an_attack_slide() {
+    let place = slide_region(touch::USE);
+    let hit = |at| place.bounds.contains(at).then_some(place);
+    let mut state = TouchControlState::default();
+    state.begin(1, [0.2, 0.8], 1, Some(region(touch::ATTACK)));
+    state.follow_fingers_at(hit);
+    state.move_to(1, [0.6, 0.8], 2);
+    assert_eq!(state.follow_fingers_at(hit).0, [touch::USE]);
+    state.release_controls(|id| id == touch::USE);
+    assert_eq!(state.follow_fingers_at(hit), (vec![], None));
+    assert_eq!(state.sample()[0].hit_id, Some(touch::ATTACK));
+    state.begin(2, [0.6, 0.8], 3, Some(place));
+    assert_eq!(state.follow_fingers_at(hit).0, [touch::USE]);
+}
+
+#[test]
 fn attack_slide_cancellation_releases_place_for_another_finger() {
     let destination = slide_region(touch::USE);
     let hit = |at| destination.bounds.contains(at).then_some(destination);

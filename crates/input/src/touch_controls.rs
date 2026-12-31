@@ -144,10 +144,41 @@ struct CapturedContact {
     region: Option<TouchControlRegion>,
     /// Went down since [`TouchControlState::follow_fingers`] last ran.
     landed: bool,
-    /// Only the first update after pressing Attack can add a button before look takes over.
-    can_slide: bool,
     /// A D-pad finger's current direction, which latches forward for the diagonals.
     dpad: [f32; 2],
+}
+
+/// The Attack finger gets one move before camera capture. A later move or lift in the
+/// same batch must not change which button was free under that first sample.
+#[derive(Clone, Copy, Debug, Default)]
+enum AttackSlide {
+    #[default]
+    Closed,
+    Ready,
+    Moved {
+        position: [f32; 2],
+        jump_free: bool,
+    },
+}
+
+impl AttackSlide {
+    /// Looks up the first move independently of the camera's drag origin.
+    fn destination(
+        self,
+        region: impl FnOnce([f32; 2]) -> Option<TouchControlRegion>,
+    ) -> Option<TouchControlRegion> {
+        let Self::Moved {
+            position,
+            jump_free,
+        } = self
+        else {
+            return None;
+        };
+        region(position).filter(|hit| {
+            hit.bounds.contains(position)
+                && (hit.hit_id == touch::USE || (hit.hit_id == touch::JUMP && jump_free))
+        })
+    }
 }
 
 /// The buttons that follow one finger at a time.
@@ -175,6 +206,7 @@ pub struct TouchControlState {
     contacts: Vec<CapturedContact>,
     /// Parallel to [`FOLLOWING_BUTTONS`].
     follows: [Follow; FOLLOWING_BUTTONS.len()],
+    slide: AttackSlide,
     /// The stick last pressed, kept for its finger's final sample.
     stick: Option<TouchBounds>,
 }
@@ -220,7 +252,6 @@ impl TouchControlState {
             look_delta: [0.0; 2],
             region,
             landed: true,
-            can_slide: false,
             dpad: [0.0; 2],
         };
         contact.steer_dpad();
@@ -255,6 +286,16 @@ impl TouchControlState {
             self.release(contact_id);
             return false;
         }
+        if self.follows[0] == Follow::Finger(contact_id) && matches!(self.slide, AttackSlide::Ready)
+        {
+            self.slide = AttackSlide::Moved {
+                position,
+                jump_free: !self
+                    .contacts
+                    .iter()
+                    .any(|c| c.region.is_some_and(|r| r.hit_id == touch::JUMP)),
+            };
+        }
         let Some(contact) = self
             .contacts
             .iter_mut()
@@ -283,6 +324,10 @@ impl TouchControlState {
 
     /// Cancels every finger on a control that `retired` names.
     pub fn release_controls(&mut self, retired: impl Fn(u16) -> bool) {
+        let [attack, place] = self.follows;
+        if matches!(attack, Follow::Finger(_)) && place == attack && retired(touch::USE) {
+            self.follows[1] = Follow::Lifted;
+        }
         let ids: Vec<_> = self
             .contacts
             .iter()
@@ -333,8 +378,11 @@ impl TouchControlState {
         }
         let slide = self.attack_slide(region, previous_use, &mut pressed);
         let [attack, _] = self.follows;
+        self.slide = AttackSlide::Closed;
         for contact in &mut self.contacts {
-            contact.can_slide = contact.landed && attack == Follow::Finger(contact.contact_id);
+            if contact.landed && attack == Follow::Finger(contact.contact_id) {
+                self.slide = AttackSlide::Ready;
+            }
             contact.landed = false;
         }
         (pressed, slide)
@@ -352,26 +400,14 @@ impl TouchControlState {
             return None;
         };
         let index = self.contacts.iter().position(|c| c.contact_id == id)?;
-        let finger = &self.contacts[index];
         let hit_id = if *place == *attack {
             touch::USE
         } else {
-            if !finger.can_slide || finger.position == finger.drag_origin {
-                return None;
-            }
-            let hit = region(finger.position)?;
-            let free = match hit.hit_id {
-                touch::USE => previous_use == Follow::Free && *place == Follow::Free,
-                touch::JUMP => !self
-                    .contacts
-                    .iter()
-                    .any(|contact| contact.region.is_some_and(|r| r.hit_id == touch::JUMP)),
-                _ => false,
-            };
-            if !free || !hit.bounds.contains(finger.position) {
-                return None;
-            }
+            let hit = self.slide.destination(region)?;
             if hit.hit_id == touch::USE {
+                if previous_use != Follow::Free || *place != Follow::Free {
+                    return None;
+                }
                 *place = *attack;
             }
             pressed.push(hit.hit_id);
@@ -420,16 +456,51 @@ impl TouchControlState {
     pub fn clear(&mut self) {
         self.contacts.clear();
         self.follows = Default::default();
+        self.slide = AttackSlide::Closed;
     }
 
     /// Frees a finger's id and returns its final sample. Action buttons only pulse for
     /// taps that ended before the first sample, never for a drag or an already routed hold.
     pub fn end(&mut self, contact_id: u64) -> Option<TouchContact> {
-        let mut contact = self.remove(contact_id)?;
-        let hit_id = contact.region?.hit_id;
+        let contact = self.remove(contact_id)?;
         if !contact.pulse_on_lift {
             return None;
         }
+        self.tap(contact)
+    }
+
+    /// A move onto free Place followed by a lift in the same batch is a single Use tap.
+    /// The lift's own position is a final sample, not another chance to slide.
+    pub fn end_at(
+        &mut self,
+        contact_id: u64,
+        position: [f32; 2],
+        activity_sequence: u64,
+        region: impl FnOnce([f32; 2]) -> Option<TouchControlRegion>,
+    ) -> Option<TouchContact> {
+        if self.follows == [Follow::Finger(contact_id), Follow::Free]
+            && valid_position(position)
+            && let Some(hit) = self
+                .slide
+                .destination(region)
+                .filter(|hit| hit.hit_id == touch::USE)
+            && !self
+                .contacts
+                .iter()
+                .any(|c| c.region.is_some_and(|r| r.hit_id == touch::USE))
+        {
+            let mut contact = self.remove(contact_id)?;
+            contact.region = Some(hit);
+            contact.look_delta = [0.; 2];
+            return self.tap(contact);
+        }
+        self.move_to(contact_id, position, activity_sequence);
+        self.end(contact_id)
+    }
+
+    /// Routes the last sample under a distinct id for each tapped action button.
+    fn tap(&mut self, mut contact: CapturedContact) -> Option<TouchContact> {
+        let hit_id = contact.region?.hit_id;
         if let Some(index) = FOLLOWING_BUTTONS.iter().position(|id| *id == hit_id) {
             if self.follows[index] != Follow::Free {
                 return None;
