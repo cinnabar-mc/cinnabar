@@ -217,14 +217,13 @@ pub(crate) fn arbitrate_gameplay_input_mode(
         && window.is_none_or(|window| window.focused);
 
     // Vanilla sends a held stick again when a screen closes, so it needs no new axis event.
-    let gamepad_active = gamepad_active
-        || (gameplay_active
-            && !previous.gameplay_active
-            && pads.iter().any(|pad| {
-                [pad.left_stick(), pad.right_stick()]
-                    .iter()
-                    .any(|stick| stick.length() > semantic_input::DEFAULT_GAMEPAD_DEADZONE)
-            }));
+    let stick_resumed = gameplay_active
+        && !previous.gameplay_active
+        && pads.iter().any(|pad| {
+            [pad.left_stick(), pad.right_stick()]
+                .iter()
+                .any(|stick| stick.length() > semantic_input::DEFAULT_GAMEPAD_DEADZONE)
+        });
     previous.gameplay_active = gameplay_active;
 
     let target_mode = if touches.active(gameplay_active) {
@@ -233,6 +232,8 @@ pub(crate) fn arbitrate_gameplay_input_mode(
         InputMode::GamePad
     } else if mouse_active || keyboard_active || mice_arrived || keyboards_arrived {
         InputMode::KeyboardMouse
+    } else if stick_resumed {
+        InputMode::GamePad
     } else if effective.0 == InputMode::KeyboardMouse && disconnected_all_devices {
         InputMode::Touch
     } else if effective.0 == InputMode::GamePad && pads.is_empty() {

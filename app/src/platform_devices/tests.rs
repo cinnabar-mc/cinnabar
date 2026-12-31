@@ -792,6 +792,41 @@ fn a_physical_resume_click_keeps_the_held_movement_stick_on_mobile() {
     }
 }
 
+/// The held stick returns with gameplay, but a key pressed on that same frame is newer input.
+#[test]
+fn a_key_pressed_as_a_menu_closes_wins_over_the_held_stick_on_mobile() {
+    let _globals = ingress::lock_test_globals();
+    reset_platform_globals();
+    for key_pressed in [false, true] {
+        let (mut app, window) = mobile_app(false);
+        let pad = app.world_mut().spawn(Gamepad::default()).id();
+        app.world_mut()
+            .write_message(RawGamepadEvent::Axis(RawGamepadAxisChangedEvent::new(
+                pad,
+                GamepadAxis::LeftStickY,
+                -1.0,
+            )));
+        expect_mode(&mut app, InputMode::GamePad);
+        app.world_mut()
+            .resource_mut::<MenuRuntime>()
+            .set_visible(true);
+        app.world_mut()
+            .write_message(key_press(window, KeyCode::KeyA));
+        expect_mode(&mut app, InputMode::KeyboardMouse);
+
+        app.world_mut()
+            .resource_mut::<MenuRuntime>()
+            .set_visible(false);
+        if key_pressed {
+            app.world_mut()
+                .write_message(key_press(window, KeyCode::KeyW));
+            expect_mode(&mut app, InputMode::KeyboardMouse);
+        } else {
+            expect_mode(&mut app, InputMode::GamePad);
+        }
+    }
+}
+
 /// A paired controller yields to touch and can be used again without reconnecting.
 #[test]
 fn android_and_ios_gamepads_switch_the_touch_overlay_and_gameplay_together() {
