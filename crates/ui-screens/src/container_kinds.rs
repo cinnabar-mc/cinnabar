@@ -107,6 +107,20 @@ pub fn storage_kind(slots: usize, block_entity: Option<&str>) -> &'static Contai
     }
 }
 
+/// The chest screen a storage window paints. A `cc_custom*` title always takes
+/// the small chest screen: its variables route each pack custom menu's
+/// `$screen_content`, while the slot-count screens only exclude the prefix.
+pub fn storage_kind_for_title(
+    slots: usize,
+    block_entity: Option<&str>,
+    title: Option<&str>,
+) -> &'static ContainerKind {
+    match title {
+        Some(title) if title.starts_with("cc_custom*") => &SMALL_CHEST,
+        _ => storage_kind(slots, block_entity),
+    }
+}
+
 /// Container lengths supported by the retained storage cells and server layouts.
 pub fn supported_storage_slots(slots: usize) -> bool {
     matches!(WindowKind::Storage.open_cells(), Some(protocol::OpenCells::Generic(lengths)) if lengths.contains(&slots))
@@ -354,6 +368,31 @@ mod tests {
         assert_eq!(
             storage_kind(27, Some("Barrel")).screen,
             "chest.barrel_screen"
+        );
+    }
+
+    #[test]
+    fn custom_menu_titles_take_the_dispatching_chest_screen() {
+        for title in [
+            "cc_custom*duels_casualCasual Duels",
+            "cc_custom*generic_9x6Generic Chest",
+        ] {
+            assert_eq!(
+                storage_kind_for_title(54, None, Some(title)).screen,
+                "chest.small_chest_screen"
+            );
+            assert_eq!(
+                storage_kind_for_title(27, Some("Barrel"), Some(title)).screen,
+                "chest.small_chest_screen"
+            );
+        }
+        assert_eq!(
+            storage_kind_for_title(54, None, Some("Casual Duels")).screen,
+            "chest.large_chest_screen"
+        );
+        assert_eq!(
+            storage_kind_for_title(54, None, None).screen,
+            "chest.large_chest_screen"
         );
     }
 
