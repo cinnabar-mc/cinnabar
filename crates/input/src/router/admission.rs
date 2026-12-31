@@ -1,9 +1,41 @@
 //! Final desktop held state, shared by gameplay gates and raw admission observations.
 
 use super::*;
-use crate::ModifierChord;
+use crate::{DesktopEvent, ModifierChord};
 
 impl SemanticInputRouter {
+    /// A click consumed by a menu can still deliver its release after cursor recapture.
+    /// Preserve desktop taps, scroll and motion, and keep touch's stricter idle check.
+    pub(super) fn desktop_idle(&self, frame: &DeviceFrame) -> bool {
+        let ignore_mouse_up = self.input_mode == InputMode::GamePad
+            && self
+                .previous_frame
+                .keyboard_mouse
+                .as_ref()
+                .is_none_or(|previous| previous.mouse_buttons.is_empty());
+        frame.keyboard_mouse.as_ref().is_none_or(|keyboard| {
+            keyboard.keys.is_empty()
+                && keyboard.mouse_buttons.is_empty()
+                && keyboard.mouse_motion == [0.0; 2]
+                && keyboard.key_edges == Default::default()
+                && keyboard.mouse_edges.pressed.is_empty()
+                && (ignore_mouse_up || keyboard.mouse_edges.released.is_empty())
+        }) && frame.desktop_events.as_ref().is_none_or(|events| {
+            !events.overflowed()
+                && events.events().iter().all(|event| {
+                    ignore_mouse_up
+                        && matches!(
+                            event,
+                            DesktopEvent::Button {
+                                control: PhysicalControl::MouseButton(_),
+                                pressed: false,
+                                ..
+                            }
+                        )
+                })
+        })
+    }
+
     /// Re-evaluates final holds after ordered releases can re-arm quarantined controls.
     /// Edge modifiers remain event-local; held modifiers come only from admitted held keys.
     pub(super) fn finalize_desktop_admission(

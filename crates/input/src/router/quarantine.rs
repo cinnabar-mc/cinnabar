@@ -2,6 +2,32 @@
 
 use super::*;
 
+impl SemanticInputRouter {
+    /// A raw stamp can advance just for releasing a menu button. Compare the two samples
+    /// under the same quarantine, then require a newer stamp to take control back.
+    pub(super) fn fresh_controller_input(&self, frame: &DeviceFrame, sequence: u64) -> bool {
+        if sequence <= self.activity_watermark {
+            return false;
+        }
+        if self.quarantined_controls.is_empty()
+            || frame
+                .controllers
+                .iter()
+                .any(|pad| pad.button_edges != Default::default())
+        {
+            return true;
+        }
+        let previous = without_quarantined_controls(
+            &self.previous_frame,
+            &self.quarantined_controls,
+            &self.quarantined_controllers,
+            &self.controller_activity_baselines,
+            &self.settings,
+        );
+        self.controller_activity_changed(&previous.controllers, &frame.controllers)
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum QuarantinedControl {
     KeyboardUsage(u16),

@@ -148,6 +148,120 @@ fn idle_cursor_recapture_keeps_the_held_stick_until_keyboard_input() {
 }
 
 #[test]
+fn releasing_the_resume_click_keeps_stick_movement_until_a_new_click() {
+    use semantic_input::{DesktopEvent, DesktopEvents};
+
+    let click = |pressed| {
+        let mut events = DesktopEvents::default();
+        events.push(DesktopEvent::Button {
+            control: PhysicalControl::MouseButton(1),
+            pressed,
+            modifiers: Default::default(),
+        });
+        Some(events)
+    };
+    let mut router = SemanticInputRouter::default();
+    let mut frame = stick_frame(0.0, -1.0);
+    router.set_context(InputContext::UiFocused);
+    // The menu sees the press while the desktop gameplay sample is absent.
+    frame.desktop_events = click(true);
+    router.route(frame.clone()).unwrap();
+    router.set_context(InputContext::Gameplay);
+    assert_eq!(router.finalize().unwrap().movement, [0.0; 2]);
+
+    frame.keyboard_mouse = Some(KeyboardMouseFrame {
+        activity_sequence: 2,
+        ..Default::default()
+    });
+    frame.desktop_events = Some(Default::default());
+    router.route(frame.clone()).unwrap();
+    assert_eq!(router.finalize().unwrap().movement, [0.0, -1.0]);
+
+    frame.desktop_events = click(false);
+    let keyboard = frame.keyboard_mouse.as_mut().unwrap();
+    keyboard.activity_sequence = 3;
+    keyboard.mouse_edges.released.push(1);
+    router.route(frame.clone()).unwrap();
+    let released = router.finalize().unwrap();
+    assert_eq!(released.movement, [0.0, -1.0]);
+    assert_eq!(released.phases[Action::Attack as usize], Default::default());
+
+    frame.desktop_events = click(true);
+    frame.keyboard_mouse = Some(KeyboardMouseFrame {
+        activity_sequence: 4,
+        mouse_buttons: vec![1],
+        ..Default::default()
+    });
+    router.route(frame).unwrap();
+    assert!(router.finalize().unwrap().phases[Action::Attack as usize].pressed);
+}
+
+#[test]
+fn releasing_quarantined_cancel_does_not_outrank_a_new_movement_key() {
+    for key_first in [false, true] {
+        let mut router = SemanticInputRouter::default();
+        let mut frame = stick_frame(0.0, -1.0);
+        router.set_context(InputContext::UiFocused);
+        frame.controllers[0].buttons.push(1);
+        router.route(frame.clone()).unwrap();
+        assert!(router.preview_ui_phase(Action::UiCancel).unwrap().pressed);
+        router.set_context(InputContext::Gameplay);
+        assert_eq!(router.finalize().unwrap().movement, [0.0; 2]);
+
+        // A key pressed alongside the controller release gets the earlier stamp.
+        let mut keyboard = KeyboardMouseFrame {
+            activity_sequence: 2,
+            keys: vec![0x1a],
+            ..Default::default()
+        };
+        keyboard.key_edges.pressed.push(0x1a);
+        frame.keyboard_mouse = Some(keyboard);
+        if key_first {
+            router.route(frame.clone()).unwrap();
+            assert_eq!(router.finalize().unwrap().movement, [0.0, 1.0]);
+            frame.keyboard_mouse.as_mut().unwrap().key_edges = Default::default();
+        }
+        frame.controllers[0].activity_sequence = 3;
+        frame.controllers[0].buttons.clear();
+        frame.controllers[0].button_edges.released.push(1);
+        for _ in 0..2 {
+            router.route(frame.clone()).unwrap();
+            let walking = router.finalize().unwrap();
+            assert_eq!(walking.movement, [0.0, 1.0]);
+            assert_eq!(walking.input_mode, InputMode::KeyboardMouse);
+            assert_eq!(walking.phases[Action::Sneak as usize], Default::default());
+            frame.keyboard_mouse.as_mut().unwrap().key_edges = Default::default();
+            frame.controllers[0].button_edges = Default::default();
+        }
+        frame.controllers[0].axes[1] = -0.5;
+        frame.controllers[0].activity_sequence = 4;
+        router.route(frame).unwrap();
+        assert_eq!(router.finalize().unwrap().input_mode, InputMode::GamePad);
+    }
+}
+
+#[test]
+fn desktop_return_releases_controller_use_with_the_stick_at_rest() {
+    for drift in [0.0, 0.05] {
+        let mut router = SemanticInputRouter::default();
+        let mut frame = stick_frame(drift, 0.0);
+        frame.controllers[0].axes[4] = 1.0;
+        router.route(frame.clone()).unwrap();
+        assert!(router.finalize().unwrap().phases[Action::Use as usize].held);
+
+        frame.keyboard_mouse = Some(KeyboardMouseFrame {
+            activity_sequence: 2,
+            ..Default::default()
+        });
+        router.route(frame).unwrap();
+        let returned = router.finalize().unwrap();
+        assert_eq!(returned.input_mode, InputMode::KeyboardMouse);
+        assert!(returned.phases[Action::Use as usize].released);
+        assert!(!returned.phases[Action::Use as usize].held);
+    }
+}
+
+#[test]
 fn stick_held_in_a_menu_resumes_after_the_transition_unless_the_session_changed() {
     for session_changed in [false, true] {
         let mut router = SemanticInputRouter::default();

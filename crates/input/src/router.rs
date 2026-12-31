@@ -436,20 +436,6 @@ impl SemanticInputRouter {
         }
     }
 
-    /// Checks physical keyboard and mouse input, including taps and ordered events.
-    fn desktop_idle(frame: &DeviceFrame) -> bool {
-        frame.keyboard_mouse.as_ref().is_none_or(|keyboard| {
-            keyboard.keys.is_empty()
-                && keyboard.mouse_buttons.is_empty()
-                && keyboard.mouse_motion == [0.0; 2]
-                && keyboard.key_edges == Default::default()
-                && keyboard.mouse_edges == Default::default()
-        }) && frame
-            .desktop_events
-            .as_ref()
-            .is_none_or(|events| events.events().is_empty() && !events.overflowed())
-    }
-
     fn selected_input_mode(&self, frame: &DeviceFrame) -> (InputMode, u64) {
         // Held controls on another device still participate in release and reconnect tracking.
         if let Some(mode) = frame.detected_mode {
@@ -463,24 +449,36 @@ impl SemanticInputRouter {
         if self.input_mode == InputMode::Touch
             && self.preferred_input_mode != Some(InputMode::KeyboardMouse)
             && frame.touches.is_empty()
-            && Self::desktop_idle(frame)
+            && self.desktop_idle(frame)
             && evaluate_controller_state(frame.controllers.iter(), &self.settings).is_neutral()
         {
             return (InputMode::Touch, self.input_activity_sequence);
         }
-        // Cursor recapture gives an idle desktop sample a newer stamp than a held stick.
-        let pad_active = self.input_mode == InputMode::GamePad && !frame.controllers.is_empty();
-        let keyboard = frame
+        let mut keyboard = frame
             .keyboard_mouse
             .as_ref()
-            .filter(|_| !pad_active || !Self::desktop_idle(frame))
             .map(|sample| (InputMode::KeyboardMouse, sample.activity_sequence));
-        let gamepad = frame
+        let mut gamepad = frame
             .controllers
             .iter()
             .map(|sample| sample.activity_sequence)
             .max()
             .map(|sequence| (InputMode::GamePad, sequence));
+        if let (Some((_, desktop)), Some((_, pad))) = (keyboard, gamepad)
+            && evaluate_controller_state(frame.controllers.iter(), &self.settings)
+                .axis_family_is_active(0)
+        {
+            // Cursor recapture and menu releases advance raw stamps without new gameplay input.
+            if self.input_mode == InputMode::GamePad && self.desktop_idle(frame) {
+                keyboard = None;
+            } else if pad > desktop
+                && (self.input_mode == InputMode::KeyboardMouse
+                    || desktop > self.activity_watermark)
+                && !self.fresh_controller_input(frame, pad)
+            {
+                gamepad = None;
+            }
+        }
         let touch = frame
             .touches
             .iter()
