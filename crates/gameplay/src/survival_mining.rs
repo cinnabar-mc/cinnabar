@@ -71,7 +71,7 @@ pub struct DestroyTarget {
     pub wire_runtime_id: u32,
     pub relative_hit: [f32; 3],
     pub block: Option<BlockDestroyInfo>,
-    /// Everything except `on_ground`, which is taken from each stepped tick.
+    /// Live conditions for prediction. Completed ticks supply their own ground and effects.
     pub conditions: DestroyConditions,
     pub selection: FrozenMiningSelection,
     /// The held tool's wear from a non-instant destroy, when it is predictable.
@@ -100,11 +100,14 @@ pub struct CreativeDestroyBlock {
 
 impl DestroyTarget {
     /// Computes the current per-tick progress in the client's float precision.
-    fn rate(&self, on_ground: bool) -> f32 {
-        let conditions = DestroyConditions {
-            on_ground,
-            ..self.conditions
-        };
+    fn rate(&self, motion: TickMotion) -> f32 {
+        let mut conditions = self.conditions;
+        conditions.on_ground = motion.on_ground;
+        if let Some(effects) = motion.effects {
+            conditions.haste_amplifier = effects.haste;
+            conditions.conduit_power_amplifier = effects.conduit_power;
+            conditions.mining_fatigue_amplifier = effects.mining_fatigue;
+        }
         self.block
             .as_ref()
             .and_then(|block| sim::destroy_progress_per_tick(block, &conditions))
@@ -256,6 +259,8 @@ impl MiningAdmission {
 pub struct TickMotion {
     /// Ground contact before this tick's movement, which the destroy step precedes.
     pub on_ground: bool,
+    /// Before expiry on a completed tick. Predictions ahead of movement use the live target.
+    pub effects: Option<crate::movement::MiningEffects>,
     /// Distance the previous tick moved, in blocks.
     pub moved: f32,
 }
@@ -472,7 +477,7 @@ impl DestroyMachine {
         motion: TickMotion,
         authority: BlockBreakingAuthority,
     ) {
-        let rate = target.rate(motion.on_ground);
+        let rate = target.rate(motion);
         let progress = destroying.progress + rate;
         if progress >= COMPLETION_THRESHOLD {
             self.complete(payload, target, authority, true);
@@ -745,7 +750,11 @@ impl SurvivalMiningRuntime {
         }
         let tick = ticker.next_break_tick()?;
         let mut machine = self.machine.clone();
-        let payload = machine.step(input, ticker.motion_before_tick(tick, on_ground), authority);
+        let payload = machine.step(
+            input,
+            ticker.motion_before_tick(tick, on_ground, None),
+            authority,
+        );
         let position = payload.broken?;
         self.machine = machine;
         self.break_cues.push(BlockBreakCue::Break {
@@ -774,7 +783,7 @@ impl SurvivalMiningRuntime {
         {
             return None;
         }
-        let motion = ticker.motion_before_tick(tick, on_ground);
+        let motion = ticker.motion_before_tick(tick, on_ground, None);
         let (machine, payload) =
             self.preview_press(DestroyInput::Held(Some(target)), motion, authority);
         payload.broken?;
@@ -804,6 +813,7 @@ impl SurvivalMiningRuntime {
             DestroyInput::Pressed(target),
             TickMotion {
                 on_ground: true,
+                effects: None,
                 moved: 0.0,
             },
             authority,

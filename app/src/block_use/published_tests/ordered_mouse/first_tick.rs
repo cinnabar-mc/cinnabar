@@ -2,8 +2,8 @@
 use super::*;
 use protocol::BlockActionKind::{AbortDestroy, PredictDestroy, StartDestroy};
 
-/// Replaces the fixture's row with a session block that any tool mines in one tick.
-fn place_one_tick_row(world: &mut World) {
+/// Sets the destroy time of the row under the crosshair.
+fn place_row(world: &mut World, seconds_to_destroy: f32) {
     let mut custom =
         protocol::CustomBlocks::from_definitions([("fixture:soft", [10, 0, 0].as_slice())]);
     custom.vanilla_blocks = assets::server_defined_blocks()
@@ -12,7 +12,7 @@ fn place_one_tick_row(world: &mut World) {
         .collect();
     std::sync::Arc::make_mut(&mut custom.blocks)[0].mining =
         std::sync::Arc::new(protocol::CustomBlockMining {
-            seconds_to_destroy: 0.01,
+            seconds_to_destroy,
             ..Default::default()
         });
     let (ids, _) = world
@@ -42,7 +42,7 @@ fn place_one_tick_row(world: &mut World) {
 /// Every start, break and abort sent while `frames` run, each given its length and Attack edges.
 fn sent(walking: bool, frames: &[(u64, &[ButtonState])]) -> Vec<i32> {
     let (mut world, mut captured) = click_aim::turning_fixture(false);
-    place_one_tick_row(&mut world);
+    place_row(&mut world, 0.01);
     if walking {
         world
             .resource_mut::<ButtonInput<KeyCode>>()
@@ -100,7 +100,7 @@ fn a_click_on_an_unsent_tick_mines_it_only_while_held() {
     let released = [ButtonState::Pressed, ButtonState::Released];
     for (states, breaks) in [(&released[..1], true), (&released[..], false)] {
         let (mut world, mut captured) = click_aim::turning_fixture(false);
-        place_one_tick_row(&mut world);
+        place_row(&mut world, 0.01);
         world
             .resource_mut::<ButtonInput<KeyCode>>()
             .press(KeyCode::KeyW);
@@ -120,5 +120,88 @@ fn a_click_on_an_unsent_tick_mines_it_only_while_held() {
             .filter(|action| kinds.contains(action))
             .collect();
         assert_eq!(sent, kinds[..1 + usize::from(breaks)], "{states:?}");
+    }
+}
+
+/// Returns the ticks carrying a predicted break relative to the last tick before the press.
+fn break_ticks(
+    seconds: f32,
+    effect: protocol_ids::Effect,
+    duration: i32,
+    catch_up: bool,
+) -> Vec<u64> {
+    let (mut world, mut captured) = click_aim::turning_fixture(false);
+    place_row(&mut world, seconds);
+    let aim = [180.0, 5.0];
+    for _ in 0..4 {
+        click_aim::frame(&mut world, 50, aim, MouseButton::Left, &[]);
+    }
+    captured.drain();
+    let before = world.resource::<MovementTicker>().completed_tick();
+    let mut effects = world.resource_mut::<LocalMovementEffectTimeline>();
+    effects.begin_session(7);
+    effects.apply(
+        7,
+        1,
+        protocol::ActorEffectEvent {
+            dimension: 0,
+            actor_runtime_id: 1,
+            action: protocol::ActorEffectAction::Add,
+            effect_id: effect.wire_value(),
+            amplifier: 0,
+            particles: false,
+            ambient: false,
+            duration_ticks: duration,
+            tick: before,
+        },
+    );
+    click_aim::frame(
+        &mut world,
+        10,
+        aim,
+        MouseButton::Left,
+        &[ButtonState::Pressed],
+    );
+    let frames: &[u64] = if catch_up { &[100, 50] } else { &[50, 50, 50] };
+    for &millis in frames {
+        click_aim::frame(&mut world, millis, aim, MouseButton::Left, &[]);
+    }
+    captured
+        .drain()
+        .iter()
+        .filter_map(|packet| {
+            let sample = protocol::player_auth_input_trace_sample(packet)?;
+            (!protocol::test_support::packets::predicted_block_breaks(packet).is_empty())
+                .then_some(sample.tick - before)
+        })
+        .collect()
+}
+
+/// Fatigue still slows the last tick of its duration, even if two ticks run in one frame.
+#[test]
+fn mining_fatigue_expires_after_the_destroy_step() {
+    for catch_up in [false, true] {
+        assert_eq!(
+            break_ticks(0.01, protocol_ids::Effect::MiningFatigue, 1, catch_up),
+            [2]
+        );
+        assert_eq!(
+            break_ticks(0.037, protocol_ids::Effect::MiningFatigue, 2, catch_up),
+            [3]
+        );
+    }
+}
+
+/// A boost counts through its final tick, including a tick that only adds partial progress.
+#[test]
+fn mining_boosts_expire_after_the_destroy_step() {
+    for effect in [
+        protocol_ids::Effect::Haste,
+        protocol_ids::Effect::ConduitPower,
+    ] {
+        for catch_up in [false, true] {
+            assert_eq!(break_ticks(0.04, effect, 1, catch_up), [1]);
+            assert_eq!(break_ticks(0.08, effect, 1, catch_up), [2]);
+        }
     }
 }

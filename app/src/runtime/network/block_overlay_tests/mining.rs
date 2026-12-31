@@ -187,6 +187,7 @@ fn custom_lucky_block_with_odd_entries_and_absent_states_breaks_at_its_value() {
                 local_runtime_id: 1,
             };
             let motion = TickMotion {
+                effects: None,
                 on_ground: true,
                 moved: 0.0,
             };
@@ -241,6 +242,7 @@ fn custom_mining_wire_seconds_complete_after_the_expected_ticks() {
     };
     let mut machine = DestroyMachine::default();
     let motion = TickMotion {
+        effects: None,
         on_ground: true,
         moved: 0.0,
     };

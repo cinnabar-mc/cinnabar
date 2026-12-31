@@ -213,6 +213,7 @@ impl MiningAdmission {
 }
 
 const STILL: TickMotion = TickMotion {
+    effects: None,
     on_ground: true,
     moved: 0.0,
 };
@@ -226,7 +227,7 @@ fn native_destroy_accumulates_single_precision_ticks() {
         assert!(
             held(&mut machine, &target, Server).broken.is_none(),
             "broke at tick {tick}, rate {:?}, block {:?}",
-            target.rate(true),
+            target.rate(STILL),
             target.block,
         );
     }
@@ -673,6 +674,7 @@ fn a_held_instant_destroy_repeats_after_the_delay_or_per_block_travelled() {
     let flying = TickMotion {
         on_ground: false,
         moved: 0.3,
+        ..STILL
     };
     let ahead = instant([0, -2, 0]);
     let steps = (0..4)

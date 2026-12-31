@@ -103,7 +103,7 @@ fn a_click_between_ticks_names_the_next_tick_aim() {
             let mut sample = completed_sample(ticker.next_tick(), [0.0, 2.620_01, 0.0]);
             [sample.pitch, sample.yaw] = body;
             ticker
-                .enqueue_completed_physics_at(sample, None, drawn([4.0, 15.0]))
+                .enqueue_completed_physics_at(sample, None, drawn([4.0, 15.0]), None)
                 .unwrap();
             let input = *ticker.pending_snapshots().last().unwrap();
             assert_eq!([input.pitch, input.yaw], body);
