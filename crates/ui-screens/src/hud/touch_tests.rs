@@ -113,6 +113,11 @@ impl Hud {
 
     /// One step of `finger` at the centre of the control named `name`. Whether the HUD changed.
     fn touch(&mut self, name: &str, finger: u64, phase: HudTouchPhase) -> bool {
+        self.interact(name, finger, phase).changed
+    }
+
+    /// Delivers a touch at a control's centre and returns its dispatched events.
+    fn interact(&mut self, name: &str, finger: u64, phase: HudTouchPhase) -> HudTouched {
         let rect = self.hit(name).rect;
         self.touch_at(
             [rect.x + rect.w / 2.0, rect.y + rect.h / 2.0],
@@ -121,14 +126,14 @@ impl Hud {
         )
     }
 
-    fn touch_at(&mut self, point: [f64; 2], finger: u64, phase: HudTouchPhase) -> bool {
+    fn touch_at(&mut self, point: [f64; 2], finger: u64, phase: HudTouchPhase) -> HudTouched {
         let contact = HudContact {
             finger,
             phase,
             point,
             now: 0.0,
         };
-        self.screens.touch(&self.hits, contact).changed
+        self.screens.touch(&self.hits, contact)
     }
 }
 
@@ -140,10 +145,10 @@ fn a_pack_button_shows_its_pressed_control_only_while_pressed() {
     ]));
     let [off, away] = [[1.0, 1.0], [500.0, 300.0]];
     assert_eq!(hud.paint(), ["up", "up"]);
-    assert!(!hud.touch_at(off, 1, HudTouchPhase::Down));
+    assert!(!hud.touch_at(off, 1, HudTouchPhase::Down).changed);
     assert!(hud.touch("seven", 1, HudTouchPhase::Down));
     assert_eq!(hud.paint(), ["down", "up"]);
-    // The newest press takes the HUD's one pointer, and the older finger's lift changes nothing.
+    // The newest press keeps the highlight when the older finger lifts.
     assert!(hud.touch("eight", 2, HudTouchPhase::Down));
     assert_eq!(hud.paint(), ["up", "down"]);
     assert!(!hud.touch("seven", 1, HudTouchPhase::Up));
@@ -151,13 +156,54 @@ fn a_pack_button_shows_its_pressed_control_only_while_pressed() {
     assert_eq!(hud.paint(), ["up", "up"]);
 
     hud.touch("seven", 1, HudTouchPhase::Down);
-    assert!(hud.touch_at(away, 1, HudTouchPhase::Move));
+    assert!(hud.touch_at(away, 1, HudTouchPhase::Move).changed);
     assert_eq!(hud.paint(), ["up", "up"]);
 
     hud.touch("seven", 1, HudTouchPhase::Down);
     assert!(hud.screens.cancel_touch());
     assert!(!hud.screens.cancel_touch());
     assert_eq!(hud.paint(), ["up", "up"]);
+}
+
+#[test]
+fn tapping_a_toggle_with_another_finger_preserves_the_held_slot_release() {
+    let mut hud = Hud::new(&json!([
+        {"seven@hud.pack_button":{"$hotbar_select":"button.slot_7"}},
+        {"switch":{"type":"toggle", "size":[20,20], "offset":[40,0], "toggle_name":"switch",
+            "button_mappings":[{"from_button_id":"button.menu_select",
+                "to_button_id":"button.menu_select", "mapping_type":"pressed"}]}}
+    ]));
+    hud.touch("seven", 1, HudTouchPhase::Down);
+    hud.touch("switch", 2, HudTouchPhase::Down);
+    let toggle = hud.interact("switch", 2, HudTouchPhase::Up);
+    assert!(
+        toggle
+            .events
+            .iter()
+            .any(|event| matches!(event, json_ui::ScreenEvent::Toggle { .. }))
+    );
+    hud.paint();
+    let release = hud.interact("seven", 1, HudTouchPhase::Up);
+    assert!(release.events.iter().any(|event| matches!(event,
+        json_ui::ScreenEvent::Button(button) if button.interacted && button.id == "button.slot_7"
+    )));
+
+    // Cancelling the displaced finger or losing gameplay focus discards its press.
+    for lose_focus in [false, true] {
+        hud.touch("seven", 1, HudTouchPhase::Down);
+        hud.touch("switch", 2, HudTouchPhase::Down);
+        if lose_focus {
+            hud.screens.cancel_touch();
+        } else {
+            hud.touch("seven", 1, HudTouchPhase::Cancel);
+            hud.touch("switch", 2, HudTouchPhase::Up);
+        }
+        assert!(
+            hud.interact("seven", 1, HudTouchPhase::Up)
+                .events
+                .is_empty()
+        );
+    }
 }
 
 #[test]

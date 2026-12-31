@@ -331,21 +331,36 @@ pub(crate) fn drive_gameplay_touch_targets(
         if mod_buttons_covered {
             return presentation.cancel_hud_touch();
         }
+        let mut tap = |hit_id, position| {
+            if targets.pressed(hit_id) {
+                return;
+            }
+            targets.press(hit_id);
+            targets.pulse(TouchContact {
+                contact_id: HUD_TAP_CONTACT_BIT | u64::from(hit_id),
+                activity_sequence: 0,
+                position,
+                delta: [0.; 2],
+                hit_id: Some(hit_id),
+            });
+        };
         let mut changed = false;
+        let mut last_slot = None;
         for (id, phase, position) in events {
             let (redraw, hotbar) =
                 presentation.touch_hud(id, hud_phase(phase), position, size, now.as_secs_f64());
             changed |= redraw;
-            if let Some(hit_id) = hotbar.filter(|id| frame.is_ok() && !targets.pressed(*id)) {
-                targets.press(hit_id);
-                targets.pulse(TouchContact {
-                    contact_id: HUD_TAP_CONTACT_BIT | u64::from(hit_id),
-                    activity_sequence: 0,
-                    position,
-                    delta: [0.; 2],
-                    hit_id: Some(hit_id),
-                });
+            match hotbar.filter(|_| frame.is_ok()) {
+                Some(slot @ touch::HOTBAR_1..=touch::HOTBAR_9) => {
+                    last_slot = Some((slot, position))
+                }
+                Some(cycle) => tap(cycle, position),
+                None => {}
             }
+        }
+        // The gameplay snapshot loses release order, so resolve competing slot taps here.
+        if let Some((slot, position)) = last_slot {
+            tap(slot, position);
         }
         changed
     });

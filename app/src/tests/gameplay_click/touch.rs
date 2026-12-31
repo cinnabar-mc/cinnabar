@@ -56,11 +56,8 @@ fn touch_app(mut presentation: UiPresentationRuntime) -> (App, Entity) {
     (app, window)
 }
 
-/// A pack's HUD button selects its slot on release and turns the camera when dragged only without
-/// `prevent_touch_input`, and a finger that starts in an area the pack keeps off the world neither
-/// looks, attacks nor picks.
-#[test]
-fn pack_hud_buttons_select_slots_and_areas_stay_off_the_world() {
+/// Gameplay with two custom hotbar buttons and the selection queue active.
+fn pack_hud_app() -> (App, Entity) {
     let mut presentation = client_ui::test_support::mini_engine_presentation();
     presentation.set_server_ui_pack(&client_ui::ui_runtime::presentation::ServerUiPack {
         ui_layers: vec![vec![
@@ -96,13 +93,46 @@ fn pack_hud_buttons_select_slots_and_areas_stay_off_the_world() {
         .resource_mut::<PlayerRuntime>()
         .inventory
         .set_local_selected_slot(0);
-    let selection = |app: &App| {
-        let player = app.world().resource::<PlayerRuntime>();
-        (
-            player.selected_hotbar_slot(),
-            player.inventory.pending_hotbar_selection(),
-        )
-    };
+    (app, window)
+}
+
+/// The slot shown locally and the selection awaiting transport.
+fn selection(app: &App) -> (Option<u8>, Option<u8>) {
+    let player = app.world().resource::<PlayerRuntime>();
+    (
+        player.selected_hotbar_slot(),
+        player.inventory.pending_hotbar_selection(),
+    )
+}
+
+#[test]
+fn pack_hud_last_slot_released_in_a_frame_wins() {
+    let (mut app, window) = pack_hud_app();
+    let seven = Vec2::new(640., 360.);
+    let eight = Vec2::new(640., 715.);
+    for (first, last, index) in [(eight, seven, 6), (seven, eight, 7)] {
+        for position in [first, last] {
+            for phase in [TouchPhase::Started, TouchPhase::Ended] {
+                app.world_mut().write_message(TouchInput {
+                    window,
+                    id: 1,
+                    phase,
+                    position,
+                    force: None,
+                });
+            }
+        }
+        app.update();
+        assert_eq!(selection(&app), (Some(index), Some(index)));
+    }
+}
+
+/// A pack's HUD button selects its slot on release and turns the camera when dragged only without
+/// `prevent_touch_input`, and a finger that starts in an area the pack keeps off the world neither
+/// looks, attacks nor picks.
+#[test]
+fn pack_hud_buttons_select_slots_and_areas_stay_off_the_world() {
+    let (mut app, window) = pack_hud_app();
     let pressed = |app: &App, action| {
         app.world()
             .resource::<SemanticInputSnapshot>()

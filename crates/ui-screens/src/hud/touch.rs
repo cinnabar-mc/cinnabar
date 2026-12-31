@@ -2,10 +2,11 @@
 //! each press goes through its control's button mappings, as on any other screen.
 
 use json_ui::{
-    ButtonInput, Dispatcher, HitKind, HitRegion, InputMode, PointerInput, ScreenEvent, ViewState,
-    vanilla::Button,
+    ButtonEvent, ButtonInput, Dispatcher, HitKind, HitRegion, InputMode, MappingType, PointerInput,
+    ScreenEvent, ViewState, vanilla::Button,
 };
 use protocol::HOTBAR_SLOT_COUNT;
+use std::collections::HashMap;
 
 /// The buttons that select a fixed hotbar slot, in slot order.
 const SLOT_BUTTONS: [Button; HOTBAR_SLOT_COUNT as usize] = [
@@ -30,10 +31,30 @@ pub enum HudAction {
 }
 
 impl HudAction {
-    /// The action `region`'s press maps to; `None` for a button the game does not answer.
+    /// The first press mapping that accepts touch may follow a gamepad-only mapping.
     pub fn of(region: &HitRegion) -> Option<Self> {
-        let pressed = region.pressed.as_deref()?;
-        let is = |button: Button| pressed == button.as_str();
+        Self::mapped(region, None)
+    }
+
+    /// Only a completed press on a HUD control can select a slot. Global mappings also
+    /// receive touch events, even when the finger is over a different control.
+    pub fn on_release(hits: &[HitRegion], button: &ButtonEvent) -> Option<Self> {
+        if !button.interacted {
+            return None;
+        }
+        let hit = hits.iter().rev().find(|hit| hit.key == button.key)?;
+        Self::mapped(hit, Some(&button.id))
+    }
+
+    /// On release, use the target the dispatcher chose for this touch.
+    fn mapped(region: &HitRegion, target: Option<&str>) -> Option<Self> {
+        let mapping = region.input.mappings.iter().find(|mapping| {
+            mapping.from == Button::MenuSelect.as_str()
+                && mapping.kind == MappingType::Pressed
+                && mapping.input_mode_condition.admits(InputMode::Touch)
+                && target.is_none_or(|id| mapping.to == id)
+        })?;
+        let is = |button: Button| mapping.to == button.as_str();
         if is(Button::HotbarInventoryButton) {
             return Some(Self::OpenInventory);
         }
@@ -99,36 +120,79 @@ pub struct HudTouched {
 pub(super) struct HudTouch {
     pub(super) view: ViewState,
     dispatcher: Dispatcher,
-    /// The finger pressing a control. The HUD has one pointer, so the newest press takes it.
-    finger: Option<u64>,
+    /// Only the newest finger drives the HUD's visible pointer.
+    pointer: Option<HudPress>,
+    /// Displaced hotbar presses still need their original mapping state at release.
+    held_hotbar: HashMap<u64, Dispatcher>,
+}
+
+struct HudPress {
+    finger: u64,
+    hotbar: bool,
 }
 
 impl HudTouch {
     /// Passes `contact` to the controls laid out as `hits`. Fingers that did not press one are
     /// ignored.
     pub(super) fn apply(&mut self, hits: &[HitRegion], contact: HudContact) -> HudTouched {
-        let HudContact {
-            finger,
-            phase,
-            point,
-            now,
-        } = contact;
-        let ours = if phase == HudTouchPhase::Down {
-            press_target(hits, point).is_some()
-        } else {
-            self.finger == Some(finger)
-        };
-        if !ours {
+        let HudContact { finger, phase, .. } = contact;
+        if matches!(phase, HudTouchPhase::Down | HudTouchPhase::Cancel) {
+            self.held_hotbar.remove(&finger);
+        }
+        if phase == HudTouchPhase::Down {
+            let Some(hit) = press_target(hits, contact.point) else {
+                return HudTouched::default();
+            };
+            let press = HudPress {
+                finger,
+                hotbar: HudAction::of(hit).is_some(),
+            };
+            if let Some(old) = self.pointer.replace(press)
+                && old.hotbar
+                && old.finger != finger
+            {
+                self.held_hotbar
+                    .insert(old.finger, std::mem::take(&mut self.dispatcher));
+            }
+        } else if self
+            .pointer
+            .as_ref()
+            .is_none_or(|press| press.finger != finger)
+        {
+            if phase == HudTouchPhase::Up
+                && let Some(dispatcher) = self.held_hotbar.remove(&finger)
+            {
+                // Finish this mapping without taking the visible pointer back.
+                let mut held = Self {
+                    dispatcher,
+                    ..Self::default()
+                };
+                return HudTouched {
+                    events: held.dispatch(hits, contact),
+                    changed: false,
+                };
+            }
             return HudTouched::default();
         }
         if phase == HudTouchPhase::Cancel {
             return HudTouched {
-                changed: self.cancel(),
+                changed: self.cancel_pointer(),
                 ..HudTouched::default()
             };
         }
         let before = self.view.clone();
-        self.finger = Some(finger);
+        let events = self.dispatch(hits, contact);
+        HudTouched {
+            events,
+            changed: !self.view.same_drawing(&before),
+        }
+    }
+
+    /// Sends a captured touch through the same mapping on both edges.
+    fn dispatch(&mut self, hits: &[HitRegion], contact: HudContact) -> Vec<ScreenEvent> {
+        let HudContact {
+            phase, point, now, ..
+        } = contact;
         let mut events = self.point_at(hits, Some(point), now);
         if phase != HudTouchPhase::Move {
             let edge = ButtonInput {
@@ -141,18 +205,21 @@ impl HudTouch {
             events.extend(self.dispatcher.button(hits, &mut self.view, edge).events);
         }
         if phase == HudTouchPhase::Up {
-            self.finger = None;
+            self.pointer = None;
             events.extend(self.point_at(hits, None, now));
         }
-        HudTouched {
-            events,
-            changed: !self.view.same_drawing(&before),
-        }
+        events
     }
 
-    /// Lets go of a held press without completing it. Whether the HUD now draws differently.
+    /// Cancels the HUD's held presses when gameplay loses its touches.
     pub(super) fn cancel(&mut self) -> bool {
-        if self.finger.take().is_none() {
+        self.held_hotbar.clear();
+        self.cancel_pointer()
+    }
+
+    /// Releases the visible pointer without affecting other fingers.
+    fn cancel_pointer(&mut self) -> bool {
+        if self.pointer.take().is_none() {
             return false;
         }
         // The dispatcher also holds the press, which a later release would complete.

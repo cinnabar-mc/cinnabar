@@ -284,14 +284,7 @@ impl UiPresentationRuntime {
             let ScreenEvent::Button(button) = event else {
                 return None;
             };
-            if !button.interacted {
-                return None;
-            }
-            let hit =
-                frame.hits.iter().rev().find(|hit| {
-                    hit.key == button.key && hit.pressed.as_ref() == Some(&button.id)
-                })?;
-            let action = HudAction::of(hit)?;
+            let action = HudAction::on_release(&frame.hits, button)?;
             (action != HudAction::OpenInventory).then(|| hud_action_id(action))
         });
         (touched.changed, hotbar)

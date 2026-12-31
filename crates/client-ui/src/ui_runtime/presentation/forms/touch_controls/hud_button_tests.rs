@@ -122,6 +122,39 @@ fn pack_buttons_reach_the_hotbar_controls() {
     }
 }
 
+/// A gamepad-only mapping can precede a touch mapping on the same button.
+#[test]
+fn gamepad_first_buttons_release_the_touch_action() {
+    for (gamepad, touch_action, expected) in [
+        ("button.slot_8", "button.slot_7", touch::HOTBAR_7),
+        (
+            "button.hotbar_inventory_button",
+            "button.hotbar_inventory_right",
+            touch::HOTBAR_NEXT,
+        ),
+    ] {
+        let mut presentation = presentation(&serde_json::json!([
+            {"mixed":{"type":"button", "size":[20,20], "button_mappings":[
+                {"from_button_id":"button.menu_select", "to_button_id":gamepad,
+                    "input_mode_condition":"gamepad", "mapping_type":"pressed"},
+                {"from_button_id":"button.menu_select", "to_button_id":touch_action,
+                    "input_mode_condition":"not_gamepad", "mapping_type":"pressed"}
+            ]}}
+        ]));
+        let at = hud_center(&presentation, "mixed", WINDOW);
+        let region = presentation.gameplay_touch_region(at, WINDOW).unwrap();
+        assert_eq!(
+            presentation.touch_hud(1, HudTouchPhase::Down, at, WINDOW, 0.),
+            (true, None)
+        );
+        assert_eq!(
+            presentation.touch_hud(1, HudTouchPhase::Up, at, WINDOW, 0.),
+            (true, Some(expected))
+        );
+        assert_eq!(region.hit_id, expected);
+    }
+}
+
 /// An on-screen button takes the finger from a pack button or toggle under it, which still
 /// answers everywhere else.
 #[test]
