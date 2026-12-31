@@ -351,6 +351,8 @@ fn resolved_state_collision_and_selection_reach_both_identity_spaces() {
             collision_boxes: Some([lower].into()),
             selection: protocol::CustomSelection::Default,
             friction: None,
+            climbable: None,
+            liquid_masks: None,
         },
         protocol::CustomBlockPhysics {
             random_offset: None,
@@ -359,6 +361,8 @@ fn resolved_state_collision_and_selection_reach_both_identity_spaces() {
             collision_boxes: Some([upper].into()),
             selection: protocol::CustomSelection::Box(upper),
             friction: None,
+            climbable: None,
+            liquid_masks: None,
         },
         protocol::CustomBlockPhysics {
             random_offset: None,
@@ -367,6 +371,8 @@ fn resolved_state_collision_and_selection_reach_both_identity_spaces() {
             collision_boxes: None,
             selection: protocol::CustomSelection::Disabled,
             friction: None,
+            climbable: None,
+            liquid_masks: None,
         },
     ]
     .into();
@@ -568,14 +574,15 @@ fn face_facing() -> protocol::CustomBlocks {
         } else {
             Some(CustomTransformation {
                 rotation,
-                scale: [1.0; 3],
-                translation: [0.0; 3],
+                ..Default::default()
             })
         },
         collides: true,
         collision_boxes: Some([base].into()),
         selection: CustomSelection::Box(base),
         friction: None,
+        climbable: None,
+        liquid_masks: None,
     });
     protocol::CustomBlocks {
         blocks: Arc::from([protocol::CustomBlock {
@@ -667,7 +674,7 @@ fn face_attached_block_boxes_follow_the_authored_turn_in_both_id_spaces() {
 /// Custom surfaces take friction from their own component in both identity spaces;
 /// a block without one keeps the default and no surface or fluid response.
 #[test]
-fn custom_friction_components_set_surface_friction_in_both_identity_spaces() {
+fn custom_friction_and_climbable_components_set_facts_in_both_identity_spaces() {
     let version = active_content_registry_protocol();
     let records = assets::read_registry_for_protocol(BREG_V2259, version).unwrap();
     let mut registries = bind(
@@ -679,12 +686,18 @@ fn custom_friction_components_set_surface_friction_in_both_identity_spaces() {
     let mut custom = definitions(&[[0.0, 0.0, 0.0, 16.0, 16.0, 16.0]]);
     let mut icy = custom.blocks[0].clone();
     icy.friction = Some(0.02);
+    Arc::make_mut(&mut icy.visual).base.climbable = Some(protocol::CustomClimbable {
+        can_climb: true,
+        can_hold_position_while_sneaking: false,
+    });
+    let slide =
+        sim::BlockPhysicsFlags::CLIMBABLE.bits() | sim::BlockPhysicsFlags::NO_CLIMB_HOLD.bits();
     let mut plain = custom.blocks[0].clone();
     plain.name = "test:plain_block".into();
     custom.blocks = Arc::from([icy, plain]);
     let (range, _) = registries.begin_session_custom_blocks(&custom).unwrap();
     assert_eq!(registries.begin_session_hashed_custom_blocks(&custom), 2);
-    for (index, expected) in [(0, f64::from(1.0_f32 - 0.02)), (1, 0.6)] {
+    for (index, expected, flags) in [(0, f64::from(1.0_f32 - 0.02), slide), (1, 0.6, 0)] {
         let block = &custom.blocks[index];
         let sequential = range.start
             + custom.blocks[..index]
@@ -700,7 +713,7 @@ fn custom_friction_components_set_surface_friction_in_both_identity_spaces() {
             assert_eq!(facts.horizontal_speed_factor, 1.0);
             assert_eq!(facts.vertical_speed_factor, 1.0);
             assert_eq!(facts.fluid_height_blocks, 0.0);
-            assert_eq!(facts.flags, sim::BlockPhysicsFlags::default());
+            assert_eq!(facts.flags.bits(), flags);
             assert_eq!(facts.surface_response, sim::SurfaceResponse::None);
         }
     }

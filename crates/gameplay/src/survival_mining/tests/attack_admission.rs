@@ -1,5 +1,154 @@
 use super::*;
 
+/// A full frame may delay an admitted mining swing, but must not lose or duplicate it.
+#[test]
+fn mining_swing_retries_with_its_input_after_a_full_frame() {
+    let stone = target([1, 2, 3], "minecraft:stone", None);
+    for authority in [Server, Client] {
+        for full in [false, true] {
+            let mut harness = MiningAdmission::new(ticker_with_ticks(1));
+            let input = DestroyInput::Held(Some(&stone));
+            harness.frame_with_attack(input, authority, None, full);
+            assert_eq!(harness.packets.len(), usize::from(!full));
+            // Refuse the carrier once too. Retrying it must keep exactly the missing swing.
+            crate::movement::flush_player_auth_inputs_guarded(
+                &mut harness.ticker,
+                1,
+                Some(evidence()),
+                |_, _, _, _| Err(()),
+            )
+            .unwrap_err();
+            harness.frame_with_attack(input, authority, None, false);
+            harness.flush();
+            assert_eq!(harness.packets.len(), 2, "{authority:?} full={full}");
+            assert_eq!(
+                protocol::encode(&harness.packets[0]).unwrap(),
+                protocol::encode(&protocol::swing_arm_packet(
+                    stone.local_runtime_id,
+                    protocol::SwingSource::Mine,
+                ))
+                .unwrap()
+            );
+            let sample = protocol::player_auth_input_trace_sample(&harness.packets[1]).unwrap();
+            assert_eq!(sample.tick, 101);
+            assert_eq!(
+                protocol::test_support::packets::input_block_actions(&harness.packets[1])[0].1,
+                stone.position
+            );
+        }
+    }
+}
+
+#[test]
+fn a_deferred_completion_swing_precedes_the_predicted_creative_break() {
+    let block = DestroyTarget {
+        instant: true,
+        ..target([3, 4, 5], "minecraft:obsidian", None)
+    };
+    for authority in [Server, Client] {
+        let mut ticker = ticker_with_ticks(1);
+        flush_player_auth_inputs(&mut ticker, 8, Some(evidence()), |_, _| Ok::<_, ()>(())).unwrap();
+        let next = ticker.completed_tick() + 1;
+        let mut harness = MiningAdmission::new(ticker);
+        harness.accept_block(&block);
+        harness.frame_with_attack(DestroyInput::Held(Some(&block)), authority, None, true);
+        assert_eq!(harness.predictions, [block.position]);
+        assert!(harness.packets.is_empty());
+        harness
+            .ticker
+            .enqueue_completed_physics(completed(next))
+            .unwrap();
+        harness.frame(DestroyInput::Released, authority);
+        harness.flush();
+        assert_eq!(harness.packets.len(), 3);
+        let expected = [
+            protocol::swing_arm_packet(block.local_runtime_id, protocol::SwingSource::Mine),
+            protocol::creative_destroy_block_packet(
+                block.local_runtime_id,
+                block.position,
+                block.face,
+            ),
+        ];
+        for (packet, expected) in harness.packets.iter().zip(expected) {
+            assert_eq!(
+                protocol::encode(packet).unwrap(),
+                protocol::encode(&expected).unwrap()
+            );
+        }
+        assert_eq!(
+            protocol::player_auth_input_trace_sample(&harness.packets[2])
+                .unwrap()
+                .tick,
+            next
+        );
+    }
+}
+
+#[test]
+fn resetting_authority_revokes_a_deferred_swing_with_its_mining_input() {
+    let stone = target([1, 2, 3], "minecraft:stone", None);
+    let mut harness = MiningAdmission::new(ticker_with_ticks(1));
+    harness.frame_with_attack(DestroyInput::Held(Some(&stone)), Server, None, true);
+    let mut pending = None;
+    crate::movement::flush_player_auth_inputs_guarded(
+        &mut harness.ticker,
+        1,
+        Some(evidence()),
+        |_, packet, guard, _| {
+            pending = Some((guard.unwrap(), packet));
+            Ok::<_, ()>(())
+        },
+    )
+    .unwrap();
+    let (guard, packet) = pending.unwrap();
+    harness.ticker.reset(8, 200, [0.5, 2.620_01, 0.5]);
+    let (preceding, movement) = guard.sanitize(packet);
+    assert!(preceding.is_empty());
+    assert!(protocol::test_support::packets::input_block_actions(&movement).is_empty());
+}
+
+#[test]
+fn rejected_maintenance_never_sends_or_attaches_a_swing_to_another_break() {
+    let first = target([1, 2, 3], "minecraft:stone", None);
+    let other = target([2, 2, 3], "minecraft:stone", None);
+    for full in [false, true] {
+        let mut harness = MiningAdmission::new(ticker_with_ticks(1));
+        let existing = held(&mut DestroyMachine::default(), &first, Server);
+        assert!(harness.ticker.attach_survival_mining(101, existing));
+        harness.frame_with_attack(DestroyInput::Held(Some(&other)), Server, None, full);
+        harness.flush();
+        assert_eq!(harness.packets.len(), 1, "full={full}");
+        assert_eq!(
+            protocol::test_support::packets::input_block_actions(&harness.packets[0])[0].1,
+            first.position
+        );
+    }
+}
+
+#[test]
+fn a_predicted_swing_expires_if_authority_changes_before_its_tick() {
+    let block = DestroyTarget {
+        instant: true,
+        ..target([3, 4, 5], "minecraft:obsidian", None)
+    };
+    let mut ticker = ticker_with_ticks(1);
+    flush_player_auth_inputs(&mut ticker, 8, Some(evidence()), |_, _| Ok::<_, ()>(())).unwrap();
+    let mut harness = MiningAdmission::new(ticker);
+    harness.accept_block(&block);
+    harness.frame_with_attack(DestroyInput::Held(Some(&block)), Server, None, true);
+    assert_eq!(harness.predictions, [block.position]);
+    harness.ticker.reset(8, 101, [0.5, 2.620_01, 0.5]);
+    harness.ticker.set_source(MovementSource::Physics);
+    harness
+        .ticker
+        .enqueue_completed_physics(completed(102))
+        .unwrap();
+    harness.frame(DestroyInput::Released, Server);
+    harness.flush();
+    assert_eq!(harness.packets.len(), 1);
+    assert!(protocol::test_support::packets::input_block_actions(&harness.packets[0]).is_empty());
+}
+
 #[test]
 fn pending_attack_keeps_existing_destroy_progress_and_cancellation_advancing() {
     for authority in [Server, Client] {

@@ -1,5 +1,7 @@
 //! Client-facing facts a server item's registry components declare.
 
+mod extra;
+pub use extra::ExtraItemComponents;
 use std::sync::Arc;
 
 use crate::nbt_tree::{Nbt, read_root};
@@ -103,6 +105,8 @@ pub struct ItemComponents {
     pub wearable_declared: bool,
     /// Exact non-negative integer protection; absent or invalid values stay unresolved.
     pub wearable_protection: Option<u32>,
+    /// Optional registry facts for component-defined equipment, projectiles and use events.
+    pub extra: Option<Arc<ExtraItemComponents>>,
     /// Whole non-negative damage a melee hit adds, from `minecraft:damage` or else the
     /// `item_properties` value; other values stay unresolved.
     pub damage: Option<u32>,
@@ -154,6 +158,9 @@ impl ItemComponents {
         .flatten()
         {
             bytes = bytes.saturating_add(text.len()).saturating_add(32);
+        }
+        if let Some(extra) = &self.extra {
+            bytes = bytes.saturating_add(extra.retained_bytes());
         }
         if let Some(shooter) = &self.shooter {
             bytes = bytes.saturating_add(shooter.retained_bytes());
@@ -405,7 +412,11 @@ pub(super) fn parse_components(bytes: &[u8]) -> Option<ItemComponents> {
         ),
         wearable_declared: component("minecraft:wearable").is_some(),
         wearable_protection: component("minecraft:wearable")
-            .and_then(|wearable| wearable.field("protection"))
+            .and_then(|wearable| {
+                wearable
+                    .field("protection")
+                    .or_else(|| component("minecraft:armor")?.field("protection"))
+            })
             .and_then(|value| match value {
                 Nbt::Short(value) | Nbt::Int(value) | Nbt::Long(value)
                     if (0..=i64::from(i32::MAX)).contains(&value) =>
@@ -414,6 +425,7 @@ pub(super) fn parse_components(bytes: &[u8]) -> Option<ItemComponents> {
                 }
                 _ => None,
             }),
+        extra: ExtraItemComponents::parse(components),
         damage: component("minecraft:damage")
             .or(property("damage"))
             .and_then(value_of)

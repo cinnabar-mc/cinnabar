@@ -210,12 +210,16 @@ fn a_press_mines_its_first_tick_only_while_held_on_the_block() {
 }
 
 /// A press between ticks that breaks its block on the coming tick removes it before that tick
-/// moves the player, and the tick carries the break once.
+/// moves the player, and the tick carries the break once. The tick swings only if the press
+/// could not, and a full send queue only delays that swing.
 #[test]
 fn a_press_that_breaks_on_its_first_tick_precedes_that_ticks_movement() {
-    for (block, breaks) in [
-        (one_tick_leaves(), true),
-        (target([0, 0, 0], "minecraft:stone", None), false),
+    let stone = target([0, 0, 0], "minecraft:stone", None);
+    for (block, breaks, press_swung, full) in [
+        (one_tick_leaves(), true, true, false),
+        (one_tick_leaves(), true, false, false),
+        (one_tick_leaves(), true, false, true),
+        (stone, false, true, false),
     ] {
         let mut admission =
             MiningAdmission::new(crate::test_support::survival_mining::ticker_with_ticks(1));
@@ -224,6 +228,10 @@ fn a_press_that_breaks_on_its_first_tick_precedes_that_ticks_movement() {
         admission.flush();
         admission.accept_block(&block);
         admission.frame_with_attack(input, Server, None, false);
+        if !press_swung {
+            // An earlier swing blocked the press's own and ends before the tick.
+            admission.swings = Default::default();
+        }
         let broken = crate::melee::predict_held_break(
             &mut admission.melee,
             &mut admission.mining,
@@ -241,14 +249,29 @@ fn a_press_that_breaks_on_its_first_tick_precedes_that_ticks_movement() {
             .ticker
             .enqueue_completed_physics(crate::test_support::survival_mining::completed(102))
             .unwrap();
-        admission.frame_with_attack(input, Server, None, false);
+        admission.packets.clear();
+        admission.frame_with_attack(input, Server, None, full);
+        assert_eq!(admission.packets.len(), usize::from(!press_swung && !full));
         assert!(admission.predictions.is_empty(), "nothing breaks twice");
         assert_eq!(
             admission.mining.take_break_cues().len(),
             usize::from(breaks)
         );
-        admission.packets.clear();
         admission.flush();
+        let swing = protocol::swing_arm_packet(block.local_runtime_id, protocol::SwingSource::Mine);
+        let swing = protocol::encode(&swing).unwrap();
+        let (input, swings) = admission.packets.split_last().unwrap();
+        assert_eq!(
+            protocol::player_auth_input_trace_sample(input)
+                .unwrap()
+                .tick,
+            102
+        );
+        let swings: Vec<_> = swings
+            .iter()
+            .map(|packet| protocol::encode(packet).unwrap())
+            .collect();
+        assert_eq!(swings, vec![swing; usize::from(!press_swung)]);
         let carried: Vec<_> = admission
             .packets
             .iter()

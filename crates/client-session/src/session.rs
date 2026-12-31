@@ -97,6 +97,8 @@ pub enum NetworkControlEvent<P = ()> {
         session_generation: SessionGeneration,
         /// The login identity for this connection, independent of actor display names.
         identity: protocol::session_wire::SessionIdentity,
+        /// What a joined friend was playing; `None` for any other target.
+        friend_destination: Option<bridge::FriendDestination>,
         world: WorldBootstrap,
         /// Initial local-player pitch and yaw in degrees.
         player_rotation: [f32; 2],

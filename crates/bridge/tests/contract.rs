@@ -30,6 +30,7 @@ fn wire_enums_accept_every_manifest_spelling() {
                 "PackApplication" => round_trip::<bridge::PackApplication>(&value),
                 "RefusalCode" => round_trip::<contract::RefusalCode>(&value),
                 "ConnectTarget" => round_trip::<bridge::ConnectTarget>(&value),
+                "FriendDestination" => round_trip::<bridge::FriendDestination>(&value),
                 "AuthState" => round_trip::<bridge::AuthState>(&value),
                 "ConnectStage" => round_trip::<bridge::ConnectStage>(&value),
                 name => panic!("add wire coverage for the new contract enum {name}"),

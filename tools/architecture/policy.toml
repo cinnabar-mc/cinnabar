@@ -1451,6 +1451,16 @@ literal = "rotation"
 reason = "Field of the minecraft:render_offsets item component, independent of block state identifiers."
 
 [[identifier_literal_exceptions]]
+path = "crates/protocol/src/world/custom_blocks/physical.rs"
+literal = "water"
+reason = "Wire value of the liquidType field in a server block's liquid detection rule."
+
+[[identifier_literal_exceptions]]
+path = "crates/protocol/src/world/custom_blocks/physical.rs"
+literal = "lava"
+reason = "Wire value of the liquidType field in a server block's liquid detection rule."
+
+[[identifier_literal_exceptions]]
 path = "crates/launcher-host/src/local_worlds/local_terrain/companion.rs"
 literal = "the_end"
 reason = "Script API name of the End dimension, not a biome or block identifier."

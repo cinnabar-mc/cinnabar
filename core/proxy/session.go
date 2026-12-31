@@ -277,6 +277,8 @@ func (server *sessionServer) prepare(
 		PackMetadata:  prepared.packStack.sessionMetadata(),
 		Packs:         selected,
 		TraceConn:     session.traceConn,
+
+		FriendDestination: prepared.friendDestination,
 	}
 	prepared.releasePacks = referenceSessionPacks(server.prepared.resourcePackCache, selected, packs)
 	plan.packs = packs

@@ -82,6 +82,8 @@ pub mod touch {
     /// A HUD area whose pack keeps fingers from steering or reaching the world. Its finger never
     /// enters the gameplay router's layout.
     pub const HUD_AREA: u16 = 42;
+    /// A finger on a button that follows another finger; only its drag counts, as button look.
+    pub const BUTTON_LOOK: u16 = 43;
     /// Mod-registered buttons, one per presented slot. They complete as taps in the app and
     /// never enter the gameplay router's layout.
     pub const MOD_BUTTONS: std::ops::Range<u16> = 64..80;
@@ -108,7 +110,8 @@ pub mod touch {
     pub const fn is_drag_look_button(hit_id: u16) -> bool {
         matches!(
             hit_id,
-            JUMP | SNEAK | SPRINT | ATTACK | USE | PERSPECTIVE | HOTBAR_1..=HOTBAR_NEXT
+            JUMP | SNEAK | SPRINT | ATTACK | USE | PERSPECTIVE | HOTBAR_1
+                ..=HOTBAR_NEXT | BUTTON_LOOK
         )
     }
 

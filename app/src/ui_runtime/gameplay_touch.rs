@@ -35,7 +35,7 @@ const LOOK_GAIN: [f32; 2] = [4.0, 2.0];
 struct TouchFrame {
     /// Lifted contacts' last samples, one per id.
     lifted: Vec<TouchContact>,
-    /// Controls a finger newly captured, even if it lifted again in the same frame.
+    /// Controls a finger newly pressed, even if it lifted again in the same frame.
     pressed: Vec<u16>,
     /// Mod buttons whose finger lifted inside them, in completion order.
     mod_taps: Vec<u16>,
@@ -67,19 +67,10 @@ fn hud_phase(phase: TouchPhase) -> HudTouchPhase {
     }
 }
 
-/// Cancels fingers held on the controls `retired` names, so neither holding nor lifting them acts.
-fn cancel_contacts(state: &mut TouchControlState, retired: impl Fn(u16) -> bool) {
-    for contact in state.sample() {
-        if contact.hit_id.is_some_and(&retired) {
-            state.release(contact.contact_id);
-        }
-    }
-}
-
 /// Cancels fingers held on mod buttons, so a lift after the buttons change cannot complete a
 /// tap on a different button.
 fn cancel_mod_button_contacts(state: &mut TouchControlState) {
-    cancel_contacts(state, |id| touch::mod_button_slot(id).is_some());
+    state.release_controls(|id| touch::mod_button_slot(id).is_some());
 }
 
 /// Applies touch events in arrival order, so an id Android reuses after a lift starts a fresh
@@ -109,6 +100,7 @@ fn apply_touch_events(
                 if state.begin(id, position, 0, region)
                     && let Some(region) = region
                     && !bypasses_router(region.hit_id)
+                    && !TouchControlState::follows_finger(region.hit_id)
                 {
                     frame.pressed.push(region.hit_id);
                 }
@@ -150,6 +142,7 @@ fn apply_touch_events(
             }
         }
     }
+    frame.pressed.extend(state.follow_fingers());
     Ok(frame)
 }
 
@@ -294,7 +287,7 @@ pub(crate) fn drive_gameplay_touch_targets(
         cancel_mod_button_contacts(&mut state);
     }
     if presentation.touch_controls_hidden() {
-        cancel_contacts(&mut state, |id| presentation.touch_control_hidden(id));
+        state.release_controls(|id| presentation.touch_control_hidden(id));
     }
     let size = [window.width().max(1.0), window.height().max(1.0)];
     let events: Vec<_> = events
@@ -448,6 +441,8 @@ pub(crate) fn drive_gameplay_touch_targets(
 }
 
 #[cfg(test)]
+mod button_tests;
+#[cfg(test)]
 mod tests {
     use super::*;
     use semantic_input::TouchBounds;
@@ -494,6 +489,7 @@ mod tests {
         ));
         let lifted = state.end(2).unwrap();
         assert!(state.move_to(1, [0.3, 0.8], 3));
+        assert_eq!(state.follow_fingers(), [touch::ATTACK]);
 
         let mut targets = SemanticTouchTargets::default();
         targets.pulse(scale_touch_look(lifted));

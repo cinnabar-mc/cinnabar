@@ -165,7 +165,8 @@ impl MenuRuntime {
             }
             MenuAction::PlayRealm(_)
             | MenuAction::PlayFriend(_)
-            | MenuAction::JoinSocialFriend(_) => {
+            | MenuAction::JoinSocialFriend(_)
+            | MenuAction::JoinWorldInvite(_) => {
                 self.show_notice(SERVICE_JOINS_UNAVAILABLE);
             }
             _ => return false,

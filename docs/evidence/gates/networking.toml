@@ -133,6 +133,13 @@ summary = "Friend cards, friends-only filtering, Realm joins and Featured Experi
 closes_when = "Matched accounts see the same cards and join the same worlds with matching errors, packet bodies, order and timing."
 
 [[gap]]
+id = "networking-world-invites"
+kind = "unverified"
+paths = ["core/catalog/world_invites.go", "core/proxy/targets.go", "crates/launcher-host/src/launcher_account/world_invites.rs"]
+summary = "What Xbox's notification inbox returns to the Android title Cinnabar signs in with, and an invite's arrival, expiry, dismissal and join packets, lack a live retail comparison; requesting and listing at most 50 invites is provisional."
+closes_when = "Invites from each platform reach Cinnabar and retail alike, up to retail's own limit, and both join the same world with matching packet bodies, order and timing."
+
+[[gap]]
 id = "networking-loopback-trust"
 kind = "unverified"
 paths = ["core/proxy/targets.go", "core/proxy/session_conn.go", "crates/client-session/src/connection.rs", "crates/client-shell/src/menu/reconnect.rs", "crates/client-shell/src/discord_presence.rs"]
@@ -229,6 +236,20 @@ kind = "defect"
 paths = ["core/launcher/realm_membership.go"]
 summary = "The Realm leave endpoint follows community references; live leave, pending invitations, subscriptions, multiplayer permission, service errors and popup labels are incomplete."
 closes_when = "Each passes against the live service."
+
+[[gap]]
+id = "networking-realm-stories-opt-in"
+kind = "defect"
+paths = ["core/proxy/disconnect_relay.go"]
+summary = "A Realm that requires the Stories opt-in only names it in the disconnect text; there is no in-client opt-in."
+closes_when = "A member can opt in from the client as retail offers."
+
+[[gap]]
+id = "networking-realm-stories-prompt"
+kind = "unverified"
+paths = ["crates/launcher/src/menu/disconnect.rs"]
+summary = "The text shown when a Realm requires the Stories opt-in has not been compared with retail's prompt."
+closes_when = "A matched retail capture settles the prompt."
 
 [[gap]]
 id = "networking-friend-visible-presence"

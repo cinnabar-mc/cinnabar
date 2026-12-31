@@ -412,6 +412,12 @@ pub(super) const STATES: &[State] = &[
         fixture: out_of_game::disconnect_login_unanswered,
     },
     State {
+        name: "disconnect-realm-stories-opt-in",
+        size: SIZE,
+        gui_scale: GUI_SCALE,
+        fixture: out_of_game::disconnect_realm_stories_opt_in,
+    },
+    State {
         name: "connect-failed",
         size: SIZE,
         gui_scale: GUI_SCALE,

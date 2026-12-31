@@ -88,7 +88,9 @@ impl MenuRuntime {
                 .iter()
                 .find(|friend| &friend.xuid == xuid)
                 .map(|friend| friend.max_members),
-            ConnectTarget::Gathering(_) | ConnectTarget::Lan(_) => None,
+            ConnectTarget::Gathering(_) | ConnectTarget::Lan(_) | ConnectTarget::WorldInvite(_) => {
+                None
+            }
         };
         max.filter(|max| *max > 0)
     }
@@ -194,6 +196,54 @@ mod tests {
             }
             assert!(payload.get("secrets").is_none(), "{address}: {text}");
             assert!(payload["party"].get("id").is_none(), "{address}: {text}");
+        }
+    }
+
+    /// The core alone knows whether a friend turned out to be on a Realm, so until it answers, and
+    /// whatever their card said, nothing lets Discord friends follow.
+    #[test]
+    fn only_a_confirmed_friends_world_or_experience_publishes_a_join_secret() {
+        use bridge::FriendDestination;
+        let mut menu = MenuRuntime::new(true, 2, "Steve".to_owned());
+        let friend = format!("{}2535", launcher::menu::FRIEND_ADDRESS_PREFIX);
+        let invite = launcher::menu::social::WorldInvite::address(7);
+        let payload = |menu: &MenuRuntime, address: &str, found: Option<FriendDestination>| {
+            let mut target = menu.session_presence(address, false);
+            if let Some(found) = found {
+                crate::presence_target::confirm_friend(&mut target, address, found);
+            }
+            let activity = rich_presence::State::Playing.activity(1, Some(&target), Some(3));
+            serde_json::to_value(activity).unwrap()
+        };
+        for listed in [false, true] {
+            if listed {
+                menu.catalog.friends.push(MenuFriendCard {
+                    gamertag: "Alex".into(),
+                    world_name: "Base".into(),
+                    members: String::new(),
+                    xuid: "2535".into(),
+                    max_members: 8,
+                });
+            }
+            for (address, found, text, joinable) in [
+                (&friend, None, "friend", false),
+                (&friend, Some(FriendDestination::World), "friend", true),
+                (
+                    &friend,
+                    Some(FriendDestination::Experience),
+                    "experience",
+                    true,
+                ),
+                (&friend, Some(FriendDestination::Realm), "Realm", false),
+                (&invite, None, "friend", false),
+                (&invite, Some(FriendDestination::World), "friend", false),
+            ] {
+                let payload = payload(&menu, address, found);
+                let state = payload["state"].as_str().unwrap();
+                assert!(state.contains(text), "{found:?}: {state}");
+                assert_eq!(payload.get("secrets").is_some(), joinable, "{payload}");
+                assert_eq!(payload["party"].get("id").is_some(), joinable, "{payload}");
+            }
         }
     }
 

@@ -59,6 +59,7 @@ mod touch_layout;
 pub mod video_settings;
 mod view;
 mod website_link;
+mod world_invites;
 mod worlds_tab;
 mod xbox_presence;
 
@@ -136,6 +137,7 @@ struct MenuCatalog {
     realms: MenuList<MenuRealmCard>,
     friends: MenuList<MenuFriendCard>,
     social: social::SocialLists,
+    invite_notices: world_invites::InviteNotices,
     lan_worlds: MenuList<MenuLanCard>,
     catalog_message: Option<String>,
     catalog_started: bool,
@@ -495,6 +497,7 @@ impl MenuRuntime {
                     | MenuAction::PlayRealm(_)
                     | MenuAction::PlayFriend(_)
                     | MenuAction::JoinSocialFriend(_)
+                    | MenuAction::JoinWorldInvite(_)
                     | MenuAction::PlayLocalWorld(_)
                     | MenuAction::LocalWorld(_)
             )
@@ -708,6 +711,8 @@ impl MenuRuntime {
                     self.request_connect(address);
                 }
             }
+            MenuAction::JoinWorldInvite(id) => self.join_world_invite(id),
+            MenuAction::DismissWorldInvite(id) => self.dismiss_world_invite(id),
             MenuAction::AddName
             | MenuAction::AddAddress
             | MenuAction::AddPort

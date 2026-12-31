@@ -63,6 +63,7 @@ pub(super) fn bootstrap(
     session::NetworkControlEvent::Bootstrap {
         player_rotation: SENT_ROTATION,
         identity: Default::default(),
+        friend_destination: None,
         session_generation: simulation_clock::identity::SessionGeneration::new(1),
         world: protocol::WorldBootstrap {
             dimension: 0,

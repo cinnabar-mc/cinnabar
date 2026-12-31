@@ -1,7 +1,7 @@
 //! The session lifecycle as one value, so its phases cannot disagree.
 
 use super::JoinAttempt;
-use client_shell::presence_target::presence_target;
+use client_shell::presence_target::{confirm_friend, presence_target};
 use client_state::{JoinIntent, SessionStatus};
 use launcher_host::{server_trust::SessionTrust, session_cleanup::SessionDirectoryGuard};
 
@@ -137,6 +137,21 @@ impl SessionSlot {
             Self::Idle => None,
             Self::Joining(joining) => Some(&joining.destination),
             Self::Live(live) => Some(&live.destination),
+        }
+    }
+
+    /// Completes a friend join's presence with what the core found that friend playing.
+    pub(super) fn confirm_friend(&mut self, found: bridge::FriendDestination) {
+        let destination = match self {
+            Self::Idle => return,
+            Self::Joining(joining) => &mut joining.destination,
+            Self::Live(live) => &mut live.destination,
+        };
+        let identity = destination.identity.as_deref();
+        if let Some(address) = identity.and_then(|identity| identity.strip_prefix(REMOTE_IDENTITY))
+            && let Some(presence) = &mut destination.presence
+        {
+            confirm_friend(presence, address, found);
         }
     }
 
@@ -365,6 +380,44 @@ mod tests {
             assert!(slot.end().is_none());
             assert!(matches!(slot, SessionSlot::Idle));
         }
+    }
+
+    /// A friend can be on a Realm, which Discord friends must never be offered, so only the answer
+    /// from this session's own core opens the join.
+    #[test]
+    fn a_friend_join_publishes_only_what_its_own_core_found() {
+        use bridge::FriendDestination;
+        let friend = format!("{}2535", launcher::menu::FRIEND_ADDRESS_PREFIX);
+        let invite = launcher::menu::social::WorldInvite::address(7);
+        for (address, found, joinable) in [
+            (&friend, FriendDestination::World, true),
+            (&friend, FriendDestination::Experience, true),
+            (&friend, FriendDestination::Realm, false),
+            (&invite, FriendDestination::World, false),
+        ] {
+            let mut session =
+                crate::session::SessionController::default().with_address(Some(address));
+            let join = |session: &crate::session::SessionController| {
+                session.presence_target().unwrap().join.clone()
+            };
+            assert_eq!(join(&session), None, "{address} before an answer");
+            session.confirm_friend(session.generation + 1, found);
+            assert_eq!(join(&session), None, "{address} from another session");
+            session.confirm_friend(session.generation, found);
+            let expected = joinable.then(|| address.clone());
+            assert_eq!(join(&session), expected, "{address} {found:?}");
+        }
+        let mut local = SessionSlot::Live(Box::new(LiveSession {
+            destination: Destination {
+                presence: Some(presence_target("friend_xuid/2535", true)),
+                identity: Some("local:friend_xuid/2535".into()),
+                local_world: true,
+            },
+            directory: None,
+        }));
+        local.confirm_friend(FriendDestination::World);
+        let presence = local.destination().unwrap().presence.as_ref().unwrap();
+        assert_eq!(presence.join, None);
     }
 
     #[test]

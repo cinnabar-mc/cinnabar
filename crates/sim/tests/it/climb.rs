@@ -95,6 +95,20 @@ fn ladder_ascend_descend_and_sneak_hold_use_climb_velocity_clamps() {
     assert_eq!(held.movement.y, 0.0);
 }
 
+/// A custom climbable block may decline the hold, so sneaking keeps the ladder's fall speed.
+#[test]
+fn a_climbable_block_without_the_hold_property_lets_a_sneaking_player_slide() {
+    let world = ClimbWorld {
+        flags: BlockPhysicsFlags::climbable(false),
+    };
+    let mut state = PlayerState::new(Vec3::new(0.5, 1.0, 0.5));
+    state.velocity.y = -1.0;
+    let slide = Simulator::default()
+        .tick(&mut state, sneaking(), &world)
+        .unwrap();
+    assert_eq!(slide.movement.y as f32, -0.2_f32);
+}
+
 fn flooded_ladder() -> ClimbWorld {
     ClimbWorld {
         flags: BlockPhysicsFlags::from_bits(

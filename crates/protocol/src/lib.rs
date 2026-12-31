@@ -172,8 +172,8 @@ pub use inventory::{
 pub use item::{
     ActorActionEvent, ActorActionKind, ActorHandedness, ArmorEquipmentEvent, ContainedItem,
     ContainedItems, CustomArmorTrim, DiggerBlock, DiggerSpeed, DiggerStates, EquipmentEvent,
-    FireworkExplosion, FoodProperties, HOTBAR_SLOT_COUNT, ItemActorEvent, ItemAnvilData,
-    ItemAttackCooldown, ItemAttackTiming, ItemBlockList, ItemBook, ItemComponents,
+    ExtraItemComponents, FireworkExplosion, FoodProperties, HOTBAR_SLOT_COUNT, ItemActorEvent,
+    ItemAnvilData, ItemAttackCooldown, ItemAttackTiming, ItemBlockList, ItemBook, ItemComponents,
     ItemCooldownEvent, ItemDigger, ItemDisplay, ItemFireworks, ItemLore, ItemNbtEdit,
     ItemPacketError, ItemRegistryEntry, ItemRegistryEvent, ItemRegistryVersion, ItemSeed,
     ItemShooter, ItemStackFacts, ItemStackFactsCache, ItemUseCooldown, KineticWeaponTiming,
@@ -251,12 +251,13 @@ pub use ui::{
     modal_form_submit_response, npc_request_packet, quote_chat_player_name,
     server_settings_request_packet, slider_grid_value,
 };
+pub use world::CustomUvLock;
 pub use world::{
     ActorBlockSyncMessage, ActorMotionEvent, ActorPropertySyncEvent, BiomeDefinitionEvent,
     BiomeDefinitionsEvent, BlockEntityUpdateEvent, BlockEventEvent, BlockUpdateEvent,
     CLASSIC_OVERWORLD_RANGE, ChangeDimensionEvent, ChunkResyncEvent, CustomBlock,
     CustomBlockMining, CustomBlockPhysics, CustomBlockVisuals, CustomBlocks, CustomBox,
-    CustomCollision, CustomHashedState, CustomMaterialInstance, CustomMiningItem,
+    CustomClimbable, CustomCollision, CustomHashedState, CustomMaterialInstance, CustomMiningItem,
     CustomMiningSpeed, CustomPermutation, CustomPhysicalComponents, CustomPlacement,
     CustomSelection, CustomStateAxis, CustomStateValue, CustomTransformation,
     CustomVisualComponents, DaylightCycleUpdateEvent, DimensionHeightDiagnostic, DimensionRange,
