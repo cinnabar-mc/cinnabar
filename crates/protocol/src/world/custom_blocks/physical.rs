@@ -317,7 +317,8 @@ fn origin_size_box(component: Nbt<'_>, max_y: f32) -> Option<CustomBox> {
 }
 
 /// Reads `minecraft:transformation`: quarter turns about each axis, a scale and a
-/// translation in block units, all applied about the block centre.
+/// translation in block units. Turns and scale keep their own pivots, which default to the
+/// block centre; the client applies no rotation for a negative turn count.
 pub(super) fn transformation_component(
     components: Option<Nbt<'_>>,
 ) -> Option<CustomTransformation> {
@@ -328,24 +329,21 @@ pub(super) fn transformation_component(
             .and_then(Nbt::number)
             .unwrap_or(default)
     };
-    let quarter = |key: &str| (number(key, 0.0).round() as i64).rem_euclid(4) as i32;
+    let turns = |key: &str| (number(key, 0.0).round().max(0.0) as i64 % 4) as i32;
+    let vector = |keys: [&str; 3], default| keys.map(|key| number(key, default) as f32);
     let transformation = CustomTransformation {
-        rotation: [quarter("RX"), quarter("RY"), quarter("RZ")],
-        scale: [
-            number("SX", 1.0) as f32,
-            number("SY", 1.0) as f32,
-            number("SZ", 1.0) as f32,
-        ],
-        translation: [
-            number("TX", 0.0) as f32,
-            number("TY", 0.0) as f32,
-            number("TZ", 0.0) as f32,
-        ],
+        rotation: ["RX", "RY", "RZ"].map(turns),
+        scale: vector(["SX", "SY", "SZ"], 1.0),
+        translation: vector(["TX", "TY", "TZ"], 0.0),
+        rotation_pivot: vector(["RXP", "RYP", "RZP"], 0.0),
+        scale_pivot: vector(["SXP", "SYP", "SZP"], 0.0),
     };
     transformation
         .scale
         .iter()
         .chain(&transformation.translation)
+        .chain(&transformation.rotation_pivot)
+        .chain(&transformation.scale_pivot)
         .all(|value| value.is_finite())
         .then_some(transformation)
 }

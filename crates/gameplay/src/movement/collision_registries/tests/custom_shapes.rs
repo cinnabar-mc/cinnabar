@@ -574,8 +574,7 @@ fn face_facing() -> protocol::CustomBlocks {
         } else {
             Some(CustomTransformation {
                 rotation,
-                scale: [1.0; 3],
-                translation: [0.0; 3],
+                ..Default::default()
             })
         },
         collides: true,
