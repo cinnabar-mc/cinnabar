@@ -54,6 +54,8 @@ pub struct Dispatcher {
     last: HashMap<(String, usize), bool>,
     /// Controls pressed by the current touch gesture, grouped by input button.
     touch_down: HashMap<String, HashSet<(String, usize)>>,
+    /// A touch control picked directly, independently of which panel consumes hover.
+    touch_target: Option<String>,
     /// Press count, time and position per (control key, button): `PressStats`.
     presses: HashMap<(String, String), (u32, f64, [f64; 2])>,
     /// Controls the pointer hovers, top first.
@@ -71,6 +73,17 @@ pub struct Dispatcher {
 }
 
 impl Dispatcher {
+    /// Routes a direct touch to its hit-tested control while keeping hover events separate.
+    pub fn set_touch_target(&mut self, target: Option<&HitRegion>) {
+        self.touch_target = target.map(|hit| hit.key.clone());
+    }
+
+    /// Exchanges two fingers' input state while keeping sound cooldowns on the screen.
+    pub fn swap_pointer(&mut self, other: &mut Self) {
+        std::mem::swap(self, other);
+        std::mem::swap(&mut self.sounds, &mut other.sounds);
+    }
+
     /// Deliver one button edge.
     pub fn button(
         &mut self,
@@ -97,7 +110,7 @@ impl Dispatcher {
             // `from_button_id: "any"` hands every button to the controller unmapped.
             if let Some(scope) = region.input.any {
                 out.events.push(ScreenEvent::Button(event(
-                    region, input.id, input.id, &input, false, scope,
+                    region, input.id, input.id, &input, false, scope, None,
                 )));
             }
             let double = self.double_press(region, &input);
@@ -141,6 +154,7 @@ impl Dispatcher {
                 &input,
                 interacted,
                 mapping.scope,
+                Some(mapping.kind),
             );
             let previous_down = previous == Some(true);
             // An edit box consumes only interactions allowed by its selection flags.
@@ -173,6 +187,7 @@ impl Dispatcher {
         cycler::hear_global(reachable(regions), &out.events, &mut view.components);
         if !input.down {
             self.finish_touch(input.id);
+            self.touch_target = None;
             if self.track_button.as_deref() == Some(input.id) {
                 self.track = None;
                 self.track_button = None;
@@ -228,12 +243,16 @@ impl Dispatcher {
         out.pointer_changed |=
             tooltip::follow_hover(regions, &hovered, focused, &mut view.components);
         view.hovered = top;
-        // A button losing its hover lets go of its press.
+        // A directly targeted button can stay pressed under a hover-consuming panel.
         if input.mode != InputMode::Gamepad
-            && view
-                .pressed
-                .as_ref()
-                .is_some_and(|key| !hovered.contains(key))
+            && let Some(key) = &view.pressed
+            && !hovered.contains(key)
+            && !(self.touch_target.as_ref() == Some(key)
+                && input.point.is_some_and(|point| {
+                    regions
+                        .iter()
+                        .any(|hit| hit.key == *key && hit.contains(point))
+                }))
         {
             view.pressed = None;
             out.pointer_changed = true;
@@ -352,10 +371,12 @@ impl Dispatcher {
     }
 
     fn double_press(&mut self, region: &HitRegion, input: &ButtonInput<'_>) -> bool {
-        let tracked =
-            region.input.mappings.iter().any(|mapping| {
-                mapping.from == input.id && mapping.kind == MappingType::DoublePressed
-            });
+        let tracked = region.input.mappings.iter().any(|mapping| {
+            mapping.from == input.id
+                && mapping.kind == MappingType::DoublePressed
+                && (self.touch_target.as_ref() != Some(&region.key)
+                    || mapping.input_mode_condition.admits(input.mode))
+        });
         if !tracked {
             return false;
         }
@@ -410,7 +431,7 @@ impl Dispatcher {
                 }
                 let over = if gamepad {
                     hot
-                } else if hot {
+                } else if hot || self.touch_target.as_ref() == Some(&region.key) {
                     inside
                 } else {
                     region.input.always_listen_to_input && inside
@@ -606,7 +627,7 @@ impl Dispatcher {
                     now: input.now,
                 };
                 out.events.push(ScreenEvent::Button(event(
-                    region, to, "", &probe, false, *scope,
+                    region, to, "", &probe, false, *scope, None,
                 )));
             }
         }
@@ -701,10 +722,12 @@ fn event(
     input: &ButtonInput<'_>,
     interacted: bool,
     scope: MappingScope,
+    mapping_type: Option<MappingType>,
 ) -> ButtonEvent {
     ButtonEvent {
         id: id.to_owned(),
         from: from.to_owned(),
+        mapping_type,
         key: region.key.clone(),
         collection_index: region.collection_index,
         collection: region.collection.clone(),

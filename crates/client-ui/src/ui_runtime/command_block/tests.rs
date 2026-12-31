@@ -60,6 +60,7 @@ fn pressed(id: &str) -> ScreenEvent {
     ScreenEvent::Button(ButtonEvent {
         id: id.to_owned(),
         from: "button.menu_cancel".to_owned(),
+        mapping_type: None,
         key: String::new(),
         collection_index: None,
         collection: None,

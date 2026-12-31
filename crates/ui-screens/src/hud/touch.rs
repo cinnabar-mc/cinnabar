@@ -33,28 +33,34 @@ pub enum HudAction {
 impl HudAction {
     /// The first press mapping that accepts touch may follow a gamepad-only mapping.
     pub fn of(region: &HitRegion) -> Option<Self> {
-        Self::mapped(region, None)
-    }
-
-    /// Only a completed press on a HUD control can select a slot. Global mappings also
-    /// receive touch events, even when the finger is over a different control.
-    pub fn on_release(hits: &[HitRegion], button: &ButtonEvent) -> Option<Self> {
-        if !button.interacted {
-            return None;
-        }
-        let hit = hits.iter().rev().find(|hit| hit.key == button.key)?;
-        Self::mapped(hit, Some(&button.id))
-    }
-
-    /// On release, use the target the dispatcher chose for this touch.
-    fn mapped(region: &HitRegion, target: Option<&str>) -> Option<Self> {
         let mapping = region.input.mappings.iter().find(|mapping| {
             mapping.from == Button::MenuSelect.as_str()
                 && mapping.kind == MappingType::Pressed
                 && mapping.input_mode_condition.admits(InputMode::Touch)
-                && target.is_none_or(|id| mapping.to == id)
         })?;
-        let is = |button: Button| mapping.to == button.as_str();
+        Self::mapped(
+            &mapping.to,
+            region.collection.as_ref().and(region.collection_index),
+        )
+    }
+
+    /// Global mappings can share a slot's target even when the finger is on another control.
+    pub fn on_release(button: &ButtonEvent) -> Option<Self> {
+        if !button.interacted
+            || button.mapping_type != Some(MappingType::Pressed)
+            || button.from != Button::MenuSelect.as_str()
+        {
+            return None;
+        }
+        Self::mapped(
+            &button.id,
+            button.collection.as_ref().and(button.collection_index),
+        )
+    }
+
+    /// Resolves a mapped target and its bound collection index.
+    fn mapped(target: &str, index: Option<usize>) -> Option<Self> {
+        let is = |button: Button| target == button.as_str();
         if is(Button::HotbarInventoryButton) {
             return Some(Self::OpenInventory);
         }
@@ -66,11 +72,7 @@ impl HudAction {
         }
         let slot = if is(Button::HotbarSelect) {
             // The slot is the button's `collection_details` index; without that binding it has none.
-            region
-                .collection
-                .as_ref()
-                .and(region.collection_index)
-                .filter(|slot| *slot < SLOT_BUTTONS.len())
+            index.filter(|slot| *slot < SLOT_BUTTONS.len())
         } else {
             SLOT_BUTTONS.iter().position(|button| is(*button))
         };
@@ -143,32 +145,34 @@ impl HudTouch {
             let Some(hit) = press_target(hits, contact.point) else {
                 return HudTouched::default();
             };
-            let press = HudPress {
-                finger,
-                hotbar: HudAction::of(hit).is_some(),
-            };
+            let hotbar = HudAction::of(hit).is_some();
+            let press = HudPress { finger, hotbar };
             if let Some(old) = self.pointer.replace(press)
                 && old.hotbar
                 && old.finger != finger
             {
-                self.held_hotbar
-                    .insert(old.finger, std::mem::take(&mut self.dispatcher));
+                self.dispatcher
+                    .swap_pointer(self.held_hotbar.entry(old.finger).or_default());
             }
+            self.dispatcher.set_touch_target(hotbar.then_some(hit));
         } else if self
             .pointer
             .as_ref()
             .is_none_or(|press| press.finger != finger)
         {
             if phase == HudTouchPhase::Up
-                && let Some(dispatcher) = self.held_hotbar.remove(&finger)
+                && let Some(mut dispatcher) = self.held_hotbar.remove(&finger)
             {
                 // Finish this mapping without taking the visible pointer back.
-                let mut held = Self {
-                    dispatcher,
-                    ..Self::default()
-                };
+                self.dispatcher.swap_pointer(&mut dispatcher);
+                let pointer = self.pointer.take();
+                let view = std::mem::take(&mut self.view);
+                let events = self.dispatch(hits, contact);
+                self.view = view;
+                self.pointer = pointer;
+                self.dispatcher.swap_pointer(&mut dispatcher);
                 return HudTouched {
-                    events: held.dispatch(hits, contact),
+                    events,
                     changed: false,
                 };
             }
@@ -223,7 +227,7 @@ impl HudTouch {
             return false;
         }
         // The dispatcher also holds the press, which a later release would complete.
-        self.dispatcher = Dispatcher::default();
+        self.dispatcher.swap_pointer(&mut Dispatcher::default());
         self.view.hovered.take().is_some() | self.view.pressed.take().is_some()
     }
 

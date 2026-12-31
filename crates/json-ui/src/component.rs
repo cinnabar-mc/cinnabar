@@ -221,6 +221,8 @@ pub enum ScreenEvent {
 pub struct ButtonEvent {
     pub id: String,
     pub from: String,
+    /// The mapping that fired, absent for synthetic events and unmapped input.
+    pub mapping_type: Option<crate::input::MappingType>,
     /// Layout key of the control whose mapping fired.
     pub key: String,
     pub collection_index: Option<usize>,

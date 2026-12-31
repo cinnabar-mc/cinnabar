@@ -426,6 +426,7 @@ fn append_animation_ends(
             events.push(ScreenEvent::Button(ButtonEvent {
                 id,
                 from: String::new(),
+                mapping_type: None,
                 key: String::new(),
                 collection_index: None,
                 collection: None,
@@ -551,6 +552,7 @@ fn keyboard<C: ChatClipboard>(
         events.push(ScreenEvent::Button(ButtonEvent {
             id: target.clone(),
             from: id.to_owned(),
+            mapping_type: None,
             key: String::new(),
             collection_index: None,
             collection: None,

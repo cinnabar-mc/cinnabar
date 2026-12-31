@@ -118,12 +118,37 @@ impl Hud {
 
     /// Delivers a touch at a control's centre and returns its dispatched events.
     fn interact(&mut self, name: &str, finger: u64, phase: HudTouchPhase) -> HudTouched {
+        self.interact_at(name, finger, phase, 0.)
+    }
+
+    /// Sends a timed touch for mappings and sounds that depend on earlier taps.
+    fn interact_at(
+        &mut self,
+        name: &str,
+        finger: u64,
+        phase: HudTouchPhase,
+        now: f64,
+    ) -> HudTouched {
         let rect = self.hit(name).rect;
-        self.touch_at(
-            [rect.x + rect.w / 2.0, rect.y + rect.h / 2.0],
+        let contact = HudContact {
+            point: [rect.x + rect.w / 2.0, rect.y + rect.h / 2.0],
             finger,
             phase,
-        )
+            now,
+        };
+        self.screens.touch(&self.hits, contact)
+    }
+
+    /// Hotbar actions the HUD reports for one release.
+    fn release(&mut self, name: &str, now: f64) -> Vec<HudAction> {
+        self.interact_at(name, 1, HudTouchPhase::Up, now)
+            .events
+            .iter()
+            .filter_map(|event| match event {
+                json_ui::ScreenEvent::Button(button) => HudAction::on_release(button),
+                _ => None,
+            })
+            .collect()
     }
 
     fn touch_at(&mut self, point: [f64; 2], finger: u64, phase: HudTouchPhase) -> HudTouched {
@@ -134,6 +159,85 @@ impl Hud {
             now: 0.0,
         };
         self.screens.touch(&self.hits, contact)
+    }
+}
+
+#[test]
+fn a_global_mapping_with_the_same_target_as_a_slot_is_not_a_slot_press() {
+    let mut hud = Hud::new(&json!([
+        {"switch":{"type":"toggle", "size":[20,20], "toggle_name":"switch",
+            "button_mappings":[{"from_button_id":"button.menu_select",
+                "to_button_id":"button.menu_select", "mapping_type":"pressed"}]}},
+        {"seven":{"type":"button", "size":[20,20], "offset":[40,0], "button_mappings":[
+            {"from_button_id":"button.menu_select", "to_button_id":"button.slot_7",
+                "mapping_type":"pressed"},
+            {"from_button_id":"button.menu_select", "to_button_id":"button.slot_7",
+                "mapping_type":"global", "consume_event":false}
+        ]}}
+    ]));
+    hud.touch("switch", 1, HudTouchPhase::Down);
+    assert_eq!(hud.release("switch", 0.1), []);
+    hud.touch("seven", 1, HudTouchPhase::Down);
+    assert_eq!(hud.release("seven", 0.1), [HudAction::SelectSlot(6)]);
+}
+
+#[test]
+fn a_hover_only_panel_leaves_the_slot_under_it_pressable() {
+    let mut hud = Hud::new(&json!([
+        {"seven@hud.pack_button":{"$hotbar_select":"button.slot_7"}},
+        {"cover":{"type":"input_panel", "size":[20,20], "layer":5, "consume_hover_events":true}}
+    ]));
+    hud.touch("seven", 1, HudTouchPhase::Down);
+    hud.touch("seven", 1, HudTouchPhase::Move);
+    let held = hud.paint();
+    assert_eq!(hud.release("seven", 0.1), [HudAction::SelectSlot(6)]);
+    assert_eq!(held, ["down"]);
+}
+
+#[test]
+fn a_held_slot_keeps_the_toggle_sound_cooldown() {
+    let mut hud = Hud::new(&json!([
+        {"seven@hud.pack_button":{"$hotbar_select":"button.slot_7"}},
+        {"switch":{"type":"toggle", "size":[20,20], "offset":[40,0], "toggle_name":"switch",
+            "sounds":[{"event_type":"button_event", "sound_name":"click",
+                "min_seconds_between_plays":1.0}],
+            "button_mappings":[{"from_button_id":"button.menu_select",
+                "to_button_id":"button.menu_select", "mapping_type":"pressed"}]}}
+    ]));
+    let tap = |hud: &mut Hud, now| {
+        hud.interact_at("switch", 2, HudTouchPhase::Down, now);
+        let result = hud.interact_at("switch", 2, HudTouchPhase::Up, now);
+        assert!(
+            result
+                .events
+                .iter()
+                .any(|event| matches!(event, json_ui::ScreenEvent::Toggle { .. }))
+        );
+        result.events.iter().any(|event| {
+            matches!(event,
+            json_ui::ScreenEvent::Sound { name, .. } if name == "click")
+        })
+    };
+    assert!(tap(&mut hud, 0.));
+    hud.interact_at("seven", 1, HudTouchPhase::Down, 0.1);
+    assert!(!tap(&mut hud, 0.2));
+    assert_eq!(hud.release("seven", 0.3), [HudAction::SelectSlot(6)]);
+    assert!(tap(&mut hud, 1.1));
+}
+
+#[test]
+fn a_gamepad_double_press_leaves_both_touch_cycle_taps_intact() {
+    let mut hud = Hud::new(&json!([
+        {"next":{"type":"button", "size":[20,20], "button_mappings":[
+            {"from_button_id":"button.menu_select", "to_button_id":"button.slot_1",
+                "mapping_type":"double_pressed", "input_mode_condition":"gamepad"},
+            {"from_button_id":"button.menu_select", "to_button_id":"button.hotbar_inventory_right",
+                "mapping_type":"pressed"}
+        ]}}
+    ]));
+    for now in [0., 0.2] {
+        hud.interact_at("next", 1, HudTouchPhase::Down, now);
+        assert_eq!(hud.release("next", now + 0.05), [HudAction::NextSlot]);
     }
 }
 
