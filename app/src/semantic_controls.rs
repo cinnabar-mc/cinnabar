@@ -82,6 +82,27 @@ struct SemanticInputAuthorityIdentity {
 }
 
 impl SemanticInputRuntime {
+    /// Re-samples held desktop controls without replaying the previous frame's edges.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn replay_motion(&mut self, motion: [f32; 2]) -> Option<ActionSnapshot> {
+        let previous = self.previous.keyboard_mouse.as_ref()?;
+        if !self.previous.controllers.is_empty() || !self.previous.touches.is_empty() {
+            return None;
+        }
+        let keyboard = KeyboardMouseFrame {
+            keys: previous.keys.clone(),
+            mouse_buttons: previous.mouse_buttons.clone(),
+            modifiers: previous.modifiers,
+            mouse_motion: motion,
+            ..Default::default()
+        };
+        self.route_and_finalize(DeviceFrame {
+            keyboard_mouse: Some(keyboard),
+            ..Default::default()
+        })
+        .ok()
+    }
+
     pub fn route_and_finalize(
         &mut self,
         frame: DeviceFrame,

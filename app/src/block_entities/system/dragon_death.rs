@@ -8,7 +8,7 @@ pub(super) fn update_without_atlas(
     camera: Option<Vec3>,
     entity_distance: render_api::EntityDistance,
     scene: &mut render_model::BlockEntityScene,
-    frame: &mut render_model::BlockEntityFrame,
+    frame: &mut bevy::prelude::ResMut<render_scene::BlockEntityFrameResource>,
 ) {
     let mut submissions = Vec::new();
     if let Some(stream) = stream {
@@ -21,9 +21,10 @@ pub(super) fn update_without_atlas(
             stream.solved_light_at(actor.brightness_sample_position(position))
         });
     }
-    *frame = scene
-        .update(render_model::SceneClock::default(), &[], &submissions)
-        .clone();
+    render_scene::BlockEntityFrameResource::publish(
+        frame,
+        scene.update(render_model::SceneClock::default(), &[], &submissions),
+    );
 }
 
 /// Admission follows the interpolated body before consuming the bounded scene capacity.

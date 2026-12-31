@@ -8,7 +8,9 @@ use bevy::prelude::{App, Mut, Resource, Update};
 use bevy::time::Real;
 use bevy::{
     ecs::system::SystemParam,
-    prelude::{Local, Projection, Query, Res, ResMut, Time, Transform, Vec3, With},
+    prelude::{
+        DetectChangesMut, Local, Projection, Query, Res, ResMut, Time, Transform, Vec3, With,
+    },
 };
 use client_presentation::actor_publication::ActorFramePartialTick;
 use client_presentation::actor_publication::{ActorFrameInput, ActorWorld, LocalSwingFrame};
@@ -67,6 +69,8 @@ pub(crate) struct ActorObservations<'w> {
     profiler: Option<Res<'w, render_scene::RuntimeStageProfiler>>,
     #[cfg(not(target_arch = "wasm32"))]
     account: Option<Res<'w, client_shell::menu::launcher_account::LauncherAccount>>,
+    #[cfg(not(target_arch = "wasm32"))]
+    gate: Option<Res<'w, crate::game_frame::non_tick::NonTickFrameGate>>,
 }
 
 /// Shares simulated ticks with remote actors while local prediction is running.
@@ -77,6 +81,7 @@ pub(crate) fn advance_actor_motion(
     view: Option<ResMut<client_presentation::local_player::LocalViewPose>>,
     effects: Option<Res<client_interaction::movement::LocalMovementEffectTimeline>>,
     time: Res<Time<Real>>,
+    gate: Option<ResMut<crate::game_frame::non_tick::NonTickFrameGate>>,
 ) {
     client_presentation::actor_publication::advance_actor_motion(
         &mut state,
@@ -87,11 +92,18 @@ pub(crate) fn advance_actor_motion(
             .as_deref()
             .and_then(|physics| physics.predicted_vehicle_feed()),
     );
+    if let Some(mut gate) = gate
+        && let Some(step) = state.motion_step()
+    {
+        gate.observe_motion(&world, step.ticks);
+    }
     // The mount's motion for this frame is staged, so the rider moves onto it before the camera
     // and picks resolve; its ticked seat would hold until the next tick and then step.
     if let Some(mut view) = view {
         let offset = streamed_ride_offset(&world, &state, physics.as_deref());
-        view.set_ride_offset(offset.unwrap_or(Vec3::ZERO));
+        let mut next = *view;
+        next.set_ride_offset(offset.unwrap_or(Vec3::ZERO));
+        view.set_if_neq(next);
     }
 }
 
@@ -209,6 +221,8 @@ pub(crate) fn advance_actor_frame(
         profiler,
         #[cfg(not(target_arch = "wasm32"))]
         account,
+        #[cfg(not(target_arch = "wasm32"))]
+        gate,
     } = observations;
     // Resolving the screen policy is UI work, timed as such before actor publication starts.
     let renders_game = {
@@ -295,6 +309,7 @@ pub(crate) fn advance_actor_frame(
         account.as_deref().map(|account| &account.0),
         &time,
         &mut shared_state,
+        gate.is_some_and(|gate| gate.reuse()),
     );
     let hide_hand = {
         #[cfg(not(target_arch = "wasm32"))]

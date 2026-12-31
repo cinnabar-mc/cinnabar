@@ -22,13 +22,7 @@ pub(crate) fn synchronize_scope(world: &mut World) {
 
 /// Applies server events before the ordered batch can select a slot or use an item.
 pub(crate) fn synchronize_server_events(world: &mut World) {
-    if world
-        .resource::<ItemUseRuntime>()
-        .has_local_using_item_write()
-        || world
-            .get_resource::<client_interaction::movement::LocalPhysicsController>()
-            .is_some_and(|physics| physics.has_server_item_use_write())
-    {
+    if writes_pending(world.resource::<ItemUseRuntime>(), world.get_resource()) {
         crate::ordered_interactions::run_cached(world, apply_server_events, ())
             .expect("item-use server events");
     }

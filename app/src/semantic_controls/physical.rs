@@ -6,7 +6,8 @@ use bevy::{
         touch::Touches,
     },
     prelude::{
-        ButtonInput, KeyCode, MouseButton, Query, Res, ResMut, Resource, Single, Window, With,
+        ButtonInput, DetectChanges, KeyCode, MouseButton, Query, Res, ResMut, Resource, Single,
+        Window, With,
     },
     time::{Real, Time},
     window::{CursorOptions, PrimaryWindow},
@@ -62,7 +63,7 @@ pub(crate) struct SemanticPhysicalInputs<'w, 's> {
     keys: Res<'w, ButtonInput<KeyCode>>,
     mouse_buttons: Res<'w, ButtonInput<MouseButton>>,
     mouse_motion: Res<'w, AccumulatedMouseMotion>,
-    gamepads: Query<'w, 's, (Entity, &'static Gamepad)>,
+    gamepads: Query<'w, 's, (Entity, bevy::prelude::Ref<'static, Gamepad>)>,
     touches: Res<'w, Touches>,
     touch_targets: ResMut<'w, SemanticTouchTargets>,
     focus: Option<Res<'w, client_state::CursorFocus>>,
@@ -79,18 +80,67 @@ fn admits_keyboard_mouse_input(mode: Option<InputMode>) -> bool {
     mode.is_none_or(|mode| mode == InputMode::KeyboardMouse)
 }
 
+/// Sorted physical codes survive redraws. The router takes ownership of the sample,
+/// so only the outgoing vectors need their own storage.
+#[derive(Default)]
+pub(crate) struct PhysicalScratch {
+    keys: Vec<u16>,
+    buttons: Vec<u8>,
+    modifiers: ordered::Modifiers,
+    batch: Vec<ordered::Edge>,
+    controllers: Vec<(Entity, ControllerFrame)>,
+}
+
+impl PhysicalScratch {
+    /// Bevy clears edge sets separately. Only cache held state, and read edges every redraw.
+    fn sample(&mut self, inputs: &SemanticPhysicalInputs) {
+        if inputs.keys.is_changed() {
+            self.keys.clear();
+            self.modifiers = ordered::Modifiers::from_keys(inputs.keys.get_pressed());
+            self.keys.extend(
+                inputs
+                    .keys
+                    .get_pressed()
+                    .filter_map(|key| keyboard_usage(*key)),
+            );
+            self.keys.sort_unstable();
+            self.keys.dedup();
+        }
+        if inputs.mouse_buttons.is_changed() {
+            self.buttons.clear();
+            self.buttons.extend(
+                inputs
+                    .mouse_buttons
+                    .get_pressed()
+                    .filter_map(|b| mouse_button_code(*b)),
+            );
+            self.buttons.sort_unstable();
+            self.buttons.dedup();
+        }
+    }
+}
+
 pub(crate) fn collect_raw_input(
     inputs: SemanticPhysicalInputs,
     mut pending: ResMut<PendingDeviceFrame>,
+    mut scratch: bevy::prelude::Local<PhysicalScratch>,
     mut input_gated: bevy::prelude::Local<bool>,
     events: Option<Res<bevy::prelude::Messages<bevy::window::WindowEvent>>>,
     mut cursor: bevy::prelude::Local<bevy::ecs::message::MessageCursor<bevy::window::WindowEvent>>,
     mut wheel: bevy::prelude::Local<client_interaction::hotbar::WheelSteps>,
 ) {
     let mode = inputs.effective_mode.as_ref().map(|m| m.0);
-    let held = ordered::Modifiers::from_keys(inputs.keys.get_pressed());
-    let ordered = ordered::collect(&inputs, events.as_deref(), &mut cursor, &mut wheel, held);
-    let mut translated = translate_device_frame(inputs, held);
+    scratch.sample(&inputs);
+    let held = scratch.modifiers;
+    let ordered = ordered::collect(
+        &inputs,
+        events.as_deref(),
+        &mut cursor,
+        &mut wheel,
+        held,
+        &mut scratch.batch,
+    );
+    let mut translated = translate_device_frame(inputs, &mut scratch);
     if let Some((events, lost)) = ordered {
         translated.frame.window_focus_lost |= lost;
         if admits_keyboard_mouse_input(mode) {
@@ -270,8 +320,9 @@ fn mouse_codes<'a>(buttons: impl Iterator<Item = &'a MouseButton>) -> Vec<u8> {
 /// Samples every device present now, even when another device supplied the previous frame.
 fn translate_device_frame(
     inputs: SemanticPhysicalInputs,
-    mut modifiers: ordered::Modifiers,
+    scratch: &mut PhysicalScratch,
 ) -> TranslatedDeviceFrame {
+    let mut modifiers = scratch.modifiers;
     let SemanticPhysicalInputs {
         window,
         keys,
@@ -295,6 +346,7 @@ fn translate_device_frame(
     let captured = mouse_input_active(window, cursor, focus.as_deref(), driven.is_some());
     let gates = input_source_gates(focused, captured);
     if !gates.controllers_and_touch {
+        scratch.controllers.clear();
         touch_targets.release_all();
         return TranslatedDeviceFrame {
             frame: DeviceFrame {
@@ -308,16 +360,10 @@ fn translate_device_frame(
 
     let keyboard_mouse =
         (gates.keyboard_mouse && admits_keyboard_mouse_input(input_mode)).then(|| {
-            let mut keyboard_keys = keys
-                .get_pressed()
-                .filter_map(|key| keyboard_usage(*key))
-                .collect::<Vec<_>>();
-            keyboard_keys.sort_unstable();
-            keyboard_keys.dedup();
             KeyboardMouseFrame {
                 activity_sequence: 0,
-                keys: keyboard_keys,
-                mouse_buttons: mouse_codes(mouse_buttons.get_pressed()),
+                keys: scratch.keys.clone(),
+                mouse_buttons: scratch.buttons.clone(),
                 key_edges: ButtonEdges {
                     pressed: keys
                         .get_just_pressed()
@@ -338,7 +384,11 @@ fn translate_device_frame(
             }
         });
     // A lifted contact can still carry a routed pulse. Leave it to the full touch path.
-    if gamepads.is_empty() && touch_targets.is_empty() && touches.iter().next().is_none() {
+    let no_gamepads = gamepads.is_empty();
+    if no_gamepads {
+        scratch.controllers.clear();
+    }
+    if no_gamepads && touch_targets.is_empty() && touches.iter().next().is_none() {
         return TranslatedDeviceFrame {
             frame: DeviceFrame {
                 keyboard_mouse,
@@ -352,8 +402,20 @@ fn translate_device_frame(
         u64::from(entity.index().index())
     });
     let mut controllers = Vec::with_capacity(bounded_gamepads.samples.len());
-    for (entity, gamepad) in bounded_gamepads.samples {
-        controllers.push(ControllerFrame {
+    scratch.controllers.truncate(bounded_gamepads.samples.len());
+    for (index, (entity, gamepad)) in bounded_gamepads.samples.into_iter().enumerate() {
+        // Bevy clears edges without marking the component changed. Retain only axes
+        // and held buttons, and use the full entity generation across reconnects.
+        if !gamepad.is_changed()
+            && let Some((previous, held)) = scratch.controllers.get(index)
+            && *previous == entity
+            && gamepad.get_just_pressed().next().is_none()
+            && gamepad.get_just_released().next().is_none()
+        {
+            controllers.push(held.clone());
+            continue;
+        }
+        let mut sample = ControllerFrame {
             device_id: entity.index().index(),
             activity_sequence: 0,
             axes: [
@@ -366,18 +428,26 @@ fn translate_device_frame(
                 0.0,
                 0.0,
             ],
-            buttons: gamepad_button_codes(gamepad),
-            button_edges: ButtonEdges {
-                pressed: TRANSLATED_GAMEPAD_BUTTONS
-                    .iter()
-                    .filter_map(|(code, button)| gamepad.just_pressed(*button).then_some(*code))
-                    .collect(),
-                released: TRANSLATED_GAMEPAD_BUTTONS
-                    .iter()
-                    .filter_map(|(code, button)| gamepad.just_released(*button).then_some(*code))
-                    .collect(),
-            },
-        });
+            buttons: gamepad_button_codes(&gamepad),
+            button_edges: ButtonEdges::default(),
+        };
+        if let Some((id, held)) = scratch.controllers.get_mut(index) {
+            *id = entity;
+            held.clone_from(&sample);
+        } else {
+            scratch.controllers.push((entity, sample.clone()));
+        }
+        sample.button_edges = ButtonEdges {
+            pressed: TRANSLATED_GAMEPAD_BUTTONS
+                .iter()
+                .filter_map(|(code, button)| gamepad.just_pressed(*button).then_some(*code))
+                .collect(),
+            released: TRANSLATED_GAMEPAD_BUTTONS
+                .iter()
+                .filter_map(|(code, button)| gamepad.just_released(*button).then_some(*code))
+                .collect(),
+        };
+        controllers.push(sample);
     }
     let mut holding = Vec::new();
     let (touches, ignored_touches) = if input_mode.is_some_and(|mode| mode != InputMode::Touch) {

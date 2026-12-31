@@ -23,9 +23,19 @@ pub(crate) fn flush_hotbar_selection(
     block_use: Option<Res<client_interaction::block_use::BlockUseRuntime>>,
     melee: Option<Res<client_interaction::melee::MeleeRuntime>>,
 ) {
+    if player_runtime
+        .inventory
+        .pending_hotbar_selection()
+        .is_none()
+    {
+        return;
+    }
     let Some(input) = input.as_ref().and_then(|input| input.snapshot()) else {
         return;
     };
+    if input.ordered.is_some() {
+        return;
+    }
     // The screen can report a pick independently of the semantic action.
     // A press waiting for movement may also outlive its release frame.
     let hand_action = controls.is_some_and(|controls| controls.pick_block_pressed)
@@ -42,13 +52,7 @@ pub(crate) fn flush_hotbar_selection(
             phase.pressed || phase.held || phase.released
         });
     // Borrowing the player mutably with nothing to announce would mark it changed for the UI frame.
-    if input.ordered.is_some()
-        || !hand_action
-        || player_runtime
-            .inventory
-            .pending_hotbar_selection()
-            .is_none()
-    {
+    if !hand_action {
         return;
     }
     ordered::flush_existing_with(

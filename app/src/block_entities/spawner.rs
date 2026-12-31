@@ -425,7 +425,8 @@ pub(crate) fn prepare_spawner_actors(
     pool.actors
         .retain(|position| scratch.positions.binary_search(&position).is_ok());
     scratch.players.clear();
-    if !scratch.candidates.is_empty() {
+    // Activation only advances integer spin endpoints. Interpolation reads the saved pair.
+    if step.ticks != 0 && !scratch.candidates.is_empty() {
         let authority = stream.authority();
         let local = authority.actor(authority.local_player_runtime_id());
         scratch

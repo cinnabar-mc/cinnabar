@@ -177,6 +177,88 @@ pub(super) fn fixture(beacon_count: usize, eye: Vec3, fill_portals: bool) -> Wor
 }
 
 #[test]
+fn settled_frames_retain_both_scene_outputs_until_a_slot_tick_or_commit() {
+    use crate::game_frame::non_tick::tests::{gameplay, step};
+    use bevy::prelude::{DetectChanges, PerspectiveProjection};
+    use render_scene::{BlockEntityFrameResource, ParticleGpuFrame, ParticleSimulation};
+    let mut app = gameplay();
+    let mut source = fixture(1, Vec3::splat(8.5), false);
+    app.insert_resource(source.remove_resource::<ClientWorld>().unwrap())
+        .insert_resource(
+            source
+                .remove_resource::<PhysicsCollisionRegistries>()
+                .unwrap(),
+        )
+        .insert_resource(source.remove_resource::<LocalViewPose>().unwrap())
+        .insert_resource(source.remove_resource::<UiRuntimeResource>().unwrap())
+        .insert_resource(source.remove_resource::<BlockEntityFont>().unwrap())
+        .insert_resource(
+            source
+                .remove_resource::<render_scene::BlockEntitySceneResource>()
+                .unwrap(),
+        )
+        .insert_resource(BlockEntityRuntime::new())
+        .init_resource::<ActorFramePartialTick>()
+        .init_resource::<BlockEntityFrameResource>()
+        .init_resource::<render_scene::StaticItemPlacementsResource>()
+        .init_resource::<render_scene::CulledItemPlacementsResource>()
+        .init_resource::<CaveVisibilityCache>()
+        .init_resource::<Time>()
+        .init_resource::<ParticleSimulation>()
+        .init_resource::<ParticleGpuFrame>()
+        .add_message::<client_audio::audio::LocalBlockCue>()
+        .add_message::<client_audio::audio::predicted::LocalEatingCue>()
+        .add_systems(
+            Update,
+            update_block_entity_scene.in_set(client_state::ClientFrameSet::ActorFinalization),
+        );
+    crate::particles::configure_particles(&mut app);
+    app.world_mut().spawn((
+        client_presentation::camera::FlyCamera::default(),
+        Transform::from_translation(Vec3::splat(8.5)),
+        render_scene::CameraPositionRemainder::default(),
+        Projection::Perspective(PerspectiveProjection::default()),
+    ));
+    let stamps = |world: &World| {
+        (
+            world.resource_ref::<ParticleSimulation>().last_changed(),
+            world.resource_ref::<BlockEntityRuntime>().last_changed(),
+            world.resource_ref::<ParticleGpuFrame>().last_changed(),
+            world
+                .resource_ref::<BlockEntityFrameResource>()
+                .last_changed(),
+        )
+    };
+    step(&mut app, 1);
+    let first = stamps(app.world());
+    step(&mut app, 1);
+    assert_eq!(stamps(app.world()), first);
+    step(&mut app, 7);
+    let slot = stamps(app.world());
+    assert_ne!(slot.0, first.0);
+    assert_ne!(slot.1, first.1);
+    commit(
+        app.world_mut()
+            .resource_mut::<ClientWorld>()
+            .stream_mut()
+            .unwrap(),
+        WorldEvent::BlockEntityUpdate(protocol::BlockEntityUpdateEvent {
+            dimension: 0,
+            position: [0, BEACON_Y, 0],
+            nbt: beacon_nbt(1),
+        }),
+    );
+    step(&mut app, 1);
+    let edited = stamps(app.world());
+    assert_ne!(edited.0, slot.0);
+    assert_ne!(edited.1, slot.1);
+    step(&mut app, 50);
+    let tick = stamps(app.world());
+    assert_ne!(tick.0, edited.0);
+    assert_ne!(tick.1, edited.1);
+}
+
+#[test]
 fn beacon_cache_waits_for_distance_admission_even_after_column_edits() {
     let mut world = fixture(
         SUB_CHUNK_SIDE * SUB_CHUNK_SIDE,

@@ -26,6 +26,13 @@ pub(super) fn drive_rain_audio(
     mut state: Local<(Option<u64>, RainSoundScheduler)>,
     profiler: Option<Res<render_scene::RuntimeStageProfiler>>,
 ) {
+    let session = world
+        .stream()
+        .filter(|s| s.current_dimension() == 0)
+        .map(|_| clock.session_generation());
+    if state.0 == session && ticks.current_rain_levels().next().is_none() {
+        return;
+    }
     let _timer = profiler
         .as_deref()
         .map(|profiler| profiler.time(render_scene::RuntimeStage::Audio));

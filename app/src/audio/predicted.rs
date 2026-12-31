@@ -22,8 +22,22 @@ pub(crate) fn drive_block_cues(
     survival: Option<Res<SurvivalMiningRuntime>>,
     engine: ResMut<AudioEngine>,
     mining: Local<MiningAudio>,
+    mut mining_active: Local<bool>,
     profiler: Option<Res<render_scene::RuntimeStageProfiler>>,
 ) {
+    let active = survival
+        .as_deref()
+        .and_then(SurvivalMiningRuntime::destroying_target)
+        .is_some();
+    // Run once more to retire the previous target, including after a bank outage.
+    if !active && !*mining_active && cues.is_empty() {
+        return;
+    }
+    if world.stream().is_none() || collisions.is_none() {
+        *mining_active = false;
+    } else if engine.has_bank() {
+        *mining_active = active;
+    }
     let _timer = profiler
         .as_deref()
         .map(|profiler| profiler.time(render_scene::RuntimeStage::Audio));

@@ -12,6 +12,13 @@ use semantic_input::{Action, DesktopEvent, DesktopEvents, PhysicalControl};
 #[cfg(test)]
 mod tests;
 
+/// Only the values needed after rewinding modifiers survive the first pass.
+pub(super) enum Edge {
+    Key(KeyCode, bool),
+    Button(MouseButton, bool, Option<ModifierChord>),
+    Wheel(f32, bevy::input::mouse::MouseScrollUnit),
+}
+
 /// Drains the backend batch even while capture is unavailable; missing order fails closed.
 pub(super) fn collect(
     inputs: &SemanticPhysicalInputs,
@@ -19,22 +26,29 @@ pub(super) fn collect(
     cursor: &mut MessageCursor<WindowEvent>,
     wheel: &mut WheelSteps,
     mut keys: Modifiers,
+    batch: &mut Vec<Edge>,
 ) -> Option<(DesktopEvents, bool)> {
     let messages = messages?;
+    let mut output = DesktopEvents::default();
+    if cursor.is_empty(messages) {
+        output.set_initial_modifiers(keys.chord());
+        return Some((output, false));
+    }
     let window = inputs.window.0;
-    let wheel_enabled = inputs.settings.as_ref().is_none_or(|settings| {
-        settings
-            .user_settings_update()
-            .1
-            .gameplay
-            .mouse_wheel_hotbar_scrolling
-    });
+    let wheel_enabled = || {
+        inputs.settings.as_ref().is_none_or(|settings| {
+            settings
+                .user_settings_update()
+                .1
+                .gameplay
+                .mouse_wheel_hotbar_scrolling
+        })
+    };
     let now = inputs
         .time
         .as_ref()
         .map_or(Duration::ZERO, |time| time.elapsed());
-    let mut batch = Vec::new();
-    let mut output = DesktopEvents::default();
+    batch.clear();
     let mut lost = false;
     let mut wheel_stepped = false; // Bedrock's HUD cycles at most one slot per frame.
     let reserved = inputs
@@ -57,67 +71,69 @@ pub(super) fn collect(
                 .map(|(_, modifiers)| *modifiers),
             _ => None,
         };
-        let relevant = match event {
-            WindowEvent::KeyboardInput(event) => {
-                event.window == window
+        match event {
+            WindowEvent::KeyboardInput(event)
+                if event.window == window
                     && !event.repeat
                     && !reserved.is_some_and(|controls| {
                         controls.keys.contains(&format!("{:?}", event.key_code))
-                    })
+                    }) =>
+            {
+                batch.push(Edge::Key(
+                    event.key_code,
+                    event.state == ButtonState::Pressed,
+                ))
             }
-            WindowEvent::MouseButtonInput(event) => {
-                event.window == window
-                    && !reserved.is_some_and(|controls| controls.withholds(event.button))
+            WindowEvent::MouseButtonInput(event)
+                if event.window == window
+                    && !reserved.is_some_and(|controls| controls.withholds(event.button)) =>
+            {
+                batch.push(Edge::Button(
+                    event.button,
+                    event.state == ButtonState::Pressed,
+                    platform_modifiers,
+                ))
             }
-            WindowEvent::MouseWheel(event) => {
-                event.window == window
+            WindowEvent::MouseWheel(event)
+                if event.window == window
                     && !inputs
                         .reserved
                         .as_ref()
-                        .is_some_and(|reserved| reserved.scroll)
+                        .is_some_and(|reserved| reserved.scroll) =>
+            {
+                batch.push(Edge::Wheel(event.y, event.unit))
             }
-            WindowEvent::KeyboardFocusLost(_) => {
-                lost = true;
-                false
-            }
-            WindowEvent::WindowFocused(event) => {
-                lost |= event.window == window && !event.focused;
-                false
-            }
-            WindowEvent::WindowOccluded(event) => {
-                lost |= event.window == window && event.occluded;
-                false
-            }
-            _ => false,
-        };
-        if relevant {
-            batch.push((event, platform_modifiers));
+            WindowEvent::KeyboardFocusLost(_) => lost = true,
+            WindowEvent::WindowFocused(event) => lost |= event.window == window && !event.focused,
+            WindowEvent::WindowOccluded(event) => lost |= event.window == window && event.occluded,
+            _ => {}
         }
     }
-    for (event, _) in batch.iter().rev() {
-        if let WindowEvent::KeyboardInput(event) = event {
-            keys.set(event.key_code, event.state != ButtonState::Pressed);
+    if batch.is_empty() {
+        output.set_initial_modifiers(keys.chord());
+        return Some((output, lost));
+    }
+    for edge in batch.iter().rev() {
+        if let Edge::Key(key, pressed) = edge {
+            keys.set(*key, !*pressed);
         }
     }
     output.set_initial_modifiers(keys.chord());
-    for (event, platform_modifiers) in batch {
-        let button = match event {
-            WindowEvent::KeyboardInput(event) => {
-                let pressed = event.state == ButtonState::Pressed;
-                keys.set(event.key_code, pressed);
-                keyboard_usage(event.key_code)
-                    .map(|code| (PhysicalControl::KeyboardUsage(code), pressed))
+    for edge in batch.drain(..) {
+        let mut platform_modifiers = None;
+        let button = match edge {
+            Edge::Key(key, pressed) => {
+                keys.set(key, pressed);
+                keyboard_usage(key).map(|code| (PhysicalControl::KeyboardUsage(code), pressed))
             }
-            WindowEvent::MouseButtonInput(event) => mouse_button_code(event.button).map(|code| {
-                (
-                    PhysicalControl::MouseButton(code),
-                    event.state == ButtonState::Pressed,
-                )
-            }),
-            WindowEvent::MouseWheel(event) => {
-                if let Some(step) = wheel.step(event.y, event.unit, now)
-                    && wheel_enabled
+            Edge::Button(button, pressed, modifiers) => {
+                platform_modifiers = modifiers;
+                mouse_button_code(button).map(|code| (PhysicalControl::MouseButton(code), pressed))
+            }
+            Edge::Wheel(y, unit) => {
+                if let Some(step) = wheel.step(y, unit, now)
                     && !wheel_stepped
+                    && wheel_enabled()
                 {
                     wheel_stepped = true;
                     output.push(DesktopEvent::Scroll {
@@ -126,7 +142,6 @@ pub(super) fn collect(
                 }
                 None
             }
-            _ => None,
         };
         if let Some((control, pressed)) = button {
             output.push(DesktopEvent::Button {
