@@ -1,7 +1,7 @@
 use std::{
     collections::{HashMap, HashSet},
     str,
-    sync::OnceLock,
+    sync::LazyLock,
 };
 
 use crate::AssetError;
@@ -40,13 +40,11 @@ impl RegistryRecord {
         if self.name.as_ref() != facts::block::RESERVED_BLOCK_NAME {
             return Some(&self.name);
         }
-        static RUNS: OnceLock<HashMap<u32, &str>> = OnceLock::new();
-        RUNS.get_or_init(|| {
+        static RUNS: LazyLock<HashMap<u32, &str>> = LazyLock::new(|| {
             serde_json::from_str(include_str!("../data/reserved-block-runs-v2259.json"))
                 .expect("valid generated reserved block runs")
-        })
-        .get(&self.network_hash)
-        .copied()
+        });
+        RUNS.get(&self.network_hash).copied()
     }
 }
 
