@@ -213,6 +213,38 @@ fn prepared_templates_open_every_first_form_without_the_catalog() {
 }
 
 #[test]
+fn worker_bound_forms_restart_with_live_contents_and_reuse_static_controls() {
+    let context = Context::desktop();
+    let components = Components::default();
+    for routed in [true, false] {
+        let catalog = catalog(routed, "back");
+        for model in session() {
+            let mut templates = FormTemplates::prepare(&catalog, &context);
+            let mut state = json_ui::BindState::new();
+            let first = templates
+                .bind_incremental(&model, &catalog, &context, &components, &mut state, None)
+                .unwrap();
+            assert_eq!(first.control(), &cold(&model, &catalog, &components));
+            assert!(
+                state.rebuilt_total() > state.rebuilt(),
+                "worker bind was discarded"
+            );
+            let again = templates
+                .bind_incremental(
+                    &model,
+                    &catalog,
+                    &context,
+                    &components,
+                    &mut state,
+                    Some(first),
+                )
+                .unwrap();
+            assert_eq!(again.control(), &cold(&model, &catalog, &components));
+        }
+    }
+}
+
+#[test]
 fn component_writes_bind_over_kept_templates_without_staying_in_them() {
     let context = Context::desktop();
     let catalog = catalog(true, "hello");
