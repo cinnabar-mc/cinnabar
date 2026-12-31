@@ -282,7 +282,7 @@ pub fn drive_menu_input(
         menu.is_visible(),
         touch_messages.as_deref(),
         &mut touch_cursor,
-        |event| (event.window == window.0).then(|| event.clone()),
+        |event| (event.window == window.0).then_some(*event),
     );
     let pack_cover = runtime
         .as_ref()
