@@ -79,7 +79,9 @@ fn copy_report(world: &mut World, source: ReportRequest) {
     let touch_chat_hidden = source == ReportRequest::Touch
         && world.get_resource::<MenuRuntime>().is_some_and(|menu| {
             let settings = menu.settings_snapshot().0;
-            settings.value(SettingId::HideChat) != 0 || settings.value(SettingId::HideHud) != 0
+            settings.value(SettingId::HideChat) != 0
+                || settings.value(SettingId::HideHud) != 0
+                || settings.value(SettingId::InterfaceOpacity) == 0
         });
     if let Some(mut ui) = world.get_resource_mut::<UiRuntimeResource>() {
         ui.push_local_chat_line(Arc::from(format!("[Debug] {outcome}")), now);

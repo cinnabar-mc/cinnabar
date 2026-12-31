@@ -313,12 +313,16 @@ fn paint_report_frame(app: &mut App, now: u64) {
     );
 }
 
-/// Both settings suppress gameplay chat without hiding the gem or the toast screen.
+/// Gameplay chat can be hidden or transparent while the gem and toast remain visible.
 #[test]
 fn touch_performance_report_shows_a_toast_when_chat_is_hidden() {
     use launcher::menu::{MenuAction, settings_options::SettingId};
 
-    for hidden in [SettingId::HideChat, SettingId::HideHud] {
+    for (hidden, value) in [
+        (SettingId::HideChat, 1),
+        (SettingId::HideHud, 1),
+        (SettingId::InterfaceOpacity, 0),
+    ] {
         for copied in [true, false] {
             let mut presentation = client_ui::test_support::mini_hud_presentation();
             presentation.toggle_touch_utilities();
@@ -327,7 +331,7 @@ fn touch_performance_report_shows_a_toast_when_chat_is_hidden() {
             app.insert_resource(MenuClipboard::with_access(|_| None, move |_| copied));
             app.world_mut()
                 .resource_mut::<MenuRuntime>()
-                .activate(MenuAction::SettingsOption(hidden.index() as u16, 1));
+                .activate(MenuAction::SettingsOption(hidden.index() as u16, value));
             paint_report_frame(&mut app, 0);
             let (at, _) = painted_control(&app, semantic_input::touch::COPY_PERFORMANCE_REPORT);
             touch(&mut app, window, TouchPhase::Started, at);
@@ -340,6 +344,7 @@ fn touch_performance_report_shows_a_toast_when_chat_is_hidden() {
             let view = app.world().resource::<UiPresentationResource>();
             assert!(view.toast_draw_nodes().iter().any(|node| {
                 matches!(&node.draw, json_ui::Draw::Text { text, .. } if text == toasts[0].message.as_ref())
+                    && node.alpha > 0.0
                     && node.dest.y + node.dest.h > 0.0
             }), "{hidden:?}, copied={copied}");
         }
