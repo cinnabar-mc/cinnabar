@@ -157,6 +157,14 @@ open = ["open gap ui-loom-previews"]
 
 # Pack-driven UI
 [[gap]]
+id = "ui-server-form-toggle-defaults"
+kind = "unverified"
+gate = "P5.6-FORMS"
+paths = ["crates/json-ui/src/bind/apply.rs", "crates/json-ui/src/bind/radio.rs"]
+summary = "Server form tabs and popups that use template toggle defaults lack a matching retail comparison."
+closes_when = "Opening a form, switching tabs and dismissing a popup show the same controls and click targets as retail."
+
+[[gap]]
 id = "ui-custom-item-translations"
 kind = "unverified"
 gate = "P5.1-UI"

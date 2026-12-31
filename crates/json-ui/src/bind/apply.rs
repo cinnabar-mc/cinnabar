@@ -247,7 +247,7 @@ fn details(collection: &str, prefix: &str, scope: &Scope, own: &mut Bag) {
 }
 
 /// Bag values a widget component publishes when created, before any binding.
-pub(super) fn widget_defaults(control: &ResolvedControl, own: &mut Bag) {
+pub(super) fn widget_defaults(control: &ResolvedControl, scope: &Scope, own: &mut Bag) {
     if control.control_type.as_deref() == Some("selection_wheel") {
         // The native component's constructor publishes no hovered slice,
         // replacing the template's initial literal before controller writes.
@@ -263,15 +263,16 @@ pub(super) fn widget_defaults(control: &ResolvedControl, own: &mut Bag) {
         own.insert("#is_scroll_bar_box".to_owned(), Scalar::Bool(true));
     }
     if control.control_type.as_deref() == Some("toggle") {
-        // An authored `#toggle_state` is the toggle's starting state.
-        let checked = control
-            .properties
-            .get("#toggle_state")
-            .or_else(|| control.properties.get("toggle_default_state"))
-            .and_then(Value::as_bool)
-            .unwrap_or(false);
-        own.entry("#toggle_state".to_owned())
-            .or_insert(Scalar::Bool(checked));
+        // common.toggle seeds its property bag with true. The component replaces
+        // that placeholder before views read it, including on unchecked tabs.
+        let checked = if let Some(state) = crate::widgets::bound_bool(control, "#toggle_state") {
+            state
+        } else if control.properties.get("radio_toggle_group") == Some(&Value::Bool(true)) {
+            super::radio::initially_checked(control, scope, own)
+        } else {
+            crate::widgets::bound_bool(control, "toggle_default_state").unwrap_or(false)
+        };
+        own.insert("#toggle_state".to_owned(), Scalar::Bool(checked));
     }
 }
 

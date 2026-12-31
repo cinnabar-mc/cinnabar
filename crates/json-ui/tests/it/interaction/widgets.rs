@@ -161,6 +161,79 @@ fn radio_groups_stay_exclusive() {
     );
 }
 
+/// Closing a radio-driven popup selects the market and removes the popup's hit target.
+#[test]
+fn server_form_toggles_switch_the_button_at_the_same_point() {
+    let tab = |name, index, x| {
+        toggle(
+            name,
+            json!({
+                "radio_toggle_group": true, "toggle_group_forced_index": index,
+                "toggle_group_default_selected": 1, "offset": [x, 0],
+                "property_bag": { "#toggle_state": true }
+            }),
+        )
+    };
+    let button = |name, source: &str| {
+        ctrl(
+            name,
+            "button",
+            json!({
+                "size": [20, 20], "offset": [0, 50],
+                "bindings": [{ "binding_type": "view", "source_control_name": source,
+                    "source_property_name": "#toggle_state", "target_property_name": "#visible" }]
+            }),
+            vec![],
+        )
+    };
+    let mut screen = Screen::new(page(vec![
+        tab("close", 0, 0),
+        tab("open", 1, 50),
+        button("buy", "close"),
+        button("get_money", "open"),
+    ]));
+    let target = |screen: &Screen| {
+        json_ui::hit_test(&screen.regions(), [5.0, 55.0])
+            .unwrap()
+            .name
+            .clone()
+    };
+    assert_eq!(target(&screen), "get_money");
+    screen.click([5.0, 5.0]);
+    assert_eq!(target(&screen), "buy");
+    screen.click([55.0, 5.0]);
+    assert_eq!(target(&screen), "get_money");
+}
+
+/// Tabs without forced indices use their named grid row, or row zero outside the grid.
+#[test]
+fn radio_defaults_follow_the_named_collection() {
+    let tab = |name, column, collection| {
+        toggle(
+            name,
+            json!({
+                "grid_position": [column, 0], "radio_toggle_group": true, "toggle_name": collection,
+                "toggle_grid_collection_name": collection, "property_bag": { "#toggle_state": true }
+            }),
+        )
+    };
+    let screen = Screen::new(ctrl(
+        "tabs",
+        "grid",
+        json!({ "size": [60, 20], "grid_dimensions": [3, 1], "collection_name": "tabs" }),
+        vec![
+            tab("first", 0, "tabs"),
+            tab("second", 1, "tabs"),
+            tab("other", 2, "other"),
+        ],
+    ));
+    let hits = screen.regions();
+    let checked = |name: &str| hits.iter().find(|hit| hit.name == name).unwrap().checked;
+    assert_eq!(checked("first"), Some(true));
+    assert_eq!(checked("second"), Some(false));
+    assert_eq!(checked("other"), Some(true));
+}
+
 #[test]
 fn nested_radio_groups_keep_other_parents_checked() {
     for scoped in [false, true] {
@@ -667,6 +740,9 @@ fn default_managers_select_the_group_default() {
         vec![],
     );
     let mut screen = Screen::new(page(vec![a, b, manager]));
+    screen.click([5.0, 5.0]);
+    screen.hover([150.0, 150.0]);
+    assert!(screen.visible("a_on") && screen.visible("b_off"));
     screen.press("button.reset", true, [150.0, 150.0], 0.0);
     assert!(screen.visible("b_on") && screen.visible("a_off"));
 }

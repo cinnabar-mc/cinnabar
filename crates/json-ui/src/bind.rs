@@ -484,7 +484,7 @@ impl<'a> Binder<'a> {
             for (name, value) in scope.values.iter() {
                 own.entry(name.clone()).or_insert_with(|| value.clone());
             }
-            apply::widget_defaults(control, &mut own);
+            apply::widget_defaults(control, &scope, &mut own);
             own
         } else {
             let mut own = std::mem::take(&mut memory.bag);

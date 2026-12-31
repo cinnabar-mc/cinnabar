@@ -10,6 +10,12 @@ use crate::tree::ResolvedControl;
 /// The baked place of a radio toggle in its group.
 pub(crate) const RADIO_INDEX_KEY: &str = "#radio_index";
 
+/// At creation a missing collection resolves to its first row, as in collection bindings.
+pub(super) fn initially_checked(control: &ResolvedControl, scope: &Scope, own: &Bag) -> bool {
+    radio_index(control, scope, own, None).unwrap_or(0)
+        == crate::component::ToggleMeta::default_selected(control)
+}
+
 /// A radio-group toggle is checked when the screen selected its index, whichever bindings
 /// answered its state. Its index is baked for input, so a press selects what this compares.
 pub(super) fn apply(
@@ -19,7 +25,8 @@ pub(super) fn apply(
     own: &mut Bag,
     native: &mut Native,
 ) {
-    let Some(index) = radio_index(control, scope, own, native) else {
+    let forced = native.props.get("toggle_group_forced_index");
+    let Some(index) = radio_index(control, scope, own, forced) else {
         own.remove(RADIO_INDEX_KEY);
         return;
     };
@@ -59,12 +66,9 @@ fn radio_index(
     control: &ResolvedControl,
     scope: &Scope,
     own: &Bag,
-    native: &Native,
+    bound_index: Option<&Value>,
 ) -> Option<i64> {
-    let forced = native
-        .props
-        .get("toggle_group_forced_index")
-        .or_else(|| control.properties.get("toggle_group_forced_index"));
+    let forced = bound_index.or_else(|| control.properties.get("toggle_group_forced_index"));
     forced
         .and_then(Value::as_f64)
         .or_else(|| match own.get(forced?.as_str()?)? {
