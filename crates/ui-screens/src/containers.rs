@@ -767,6 +767,9 @@ impl Cells<'_> {
         }
         let count = stack.map_or(0, |stack| stack.count);
         let hover = stack.map_or_else(String::new, |stack| hover_text(self.names, stack));
+        let trim_material = stack
+            .and_then(|stack| protocol::item_trim(&stack.extra_data))
+            .map_or_else(String::new, |trim| trim.material.to_string());
         item.with(
             "#inventory_stack_count",
             Scalar::Text(if count > 1 {
@@ -776,6 +779,8 @@ impl Cells<'_> {
             }),
         )
         .with("#hover_text", Scalar::Text(hover))
+        // The text as the item carries it, a material nobody knows included.
+        .with("#armor_trim_material", Scalar::Text(trim_material))
         .with(
             "#item_id_aux",
             Scalar::Int(i64::from(
