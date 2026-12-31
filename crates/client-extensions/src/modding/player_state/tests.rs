@@ -269,3 +269,133 @@ fn current_authoritative_empty_replaces_old_gear_and_session_zero_is_absent() {
     assert!(actual.armor[0].known && actual.armor[0].item.is_none());
     assert!(snapshot(&authority, 0, &player, &ui, 0).is_none());
 }
+
+/// Gives a stack a custom name and enchantments the way an anvil edit writes them.
+fn detailed(identifier: &str, name: Option<&str>, enchantments: &[(i16, i16)]) -> NetworkItemStack {
+    let mut stack = stack(identifier, 1);
+    stack.extra_data = protocol::edit_item_extra(
+        // A root compound with a Damage tag, then no placeable or breakable block lists.
+        &[
+            0xff, 0xff, 1, 10, 0, 0, 3, 6, 0, b'D', b'a', b'm', b'a', b'g', b'e', 0, 0, 0, 0, 0, 0,
+            0, 0, 0, 0, 0, 0, 0,
+        ],
+        &protocol::ItemNbtEdit {
+            custom_name: name.map(|name| Some(name.to_owned())),
+            enchantments: Some(enchantments.to_vec()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    stack.nbt_digest = Sha256::digest(&stack.extra_data).into();
+    stack
+}
+
+#[test]
+fn equipment_details_follow_snapshot_cells_and_are_shared_until_they_change() {
+    let authority = authority();
+    let mut player = player_state::PlayerState::new(SESSION);
+    let ui = UiRuntime::new(SESSION);
+    let mut slots = vec![NetworkItemStack::empty(); PLAYER_INVENTORY_SLOT_COUNT];
+    slots[0] = stack("minecraft:arrow", 16);
+    slots[1] = detailed("minecraft:diamond_sword", Some("§6Excalibur"), &[(9, 5)]);
+    slots[35] = detailed("minecraft:diamond_sword", None, &[(17, 3), (12, 300)]);
+    let mut corrupt = detailed("minecraft:diamond_sword", Some("Unknown"), &[]);
+    corrupt.nbt_digest = [0; 32];
+    slots[2] = corrupt;
+    // An empty `ench` list, which some servers send only for its glint.
+    let mut extra = vec![0xff, 0xff, 1, 10, 0, 0, 9, 4, 0];
+    extra.extend_from_slice(b"ench");
+    extra.extend_from_slice(&[10, 0, 0, 0, 0, 0]);
+    slots[3] = stack("minecraft:arrow", 1);
+    slots[3].nbt_digest = Sha256::digest(&extra).into();
+    slots[3].extra_data = extra.into();
+    player.inventory.ledger_mut().apply(&content(0, slots));
+    player.inventory.ledger_mut().apply(&content(
+        protocol::ARMOR_WINDOW_ID,
+        vec![detailed("minecraft:diamond_helmet", Some("Crown"), &[])],
+    ));
+    let read = |player: &player_state::PlayerState, previous: Option<&Arc<EquipmentDetails>>| {
+        let snapshot = snapshot(&authority, SESSION, player, &ui, 0).unwrap();
+        equipment_details(&snapshot, player, &ui, previous)
+    };
+    let details = read(&player, None);
+    assert_eq!((details.session, details.dimension), (SESSION, 0));
+    assert_eq!(details.inventory.len(), PLAYER_INVENTORY_SLOT_COUNT);
+    assert_eq!(details.armor.len(), ARMOR_SLOT_COUNT);
+    assert_eq!(details.inventory[0], None);
+    assert_eq!(
+        details.inventory[1],
+        Some(ItemDetails {
+            custom_name: Some("§6Excalibur".into()),
+            enchantments: Some(vec![Enchantment { id: 9, level: 5 }]),
+        })
+    );
+    assert_eq!(details.inventory[2], None, "the snapshot cell is unknown");
+    assert_eq!(
+        details.inventory[3],
+        Some(ItemDetails {
+            custom_name: None,
+            enchantments: Some(Vec::new()),
+        })
+    );
+    assert_eq!(
+        details.inventory[35].as_ref().unwrap().enchantments,
+        Some(vec![
+            Enchantment { id: 17, level: 3 },
+            Enchantment { id: 12, level: 255 },
+        ])
+    );
+    assert_eq!(
+        details.armor[0],
+        Some(ItemDetails {
+            custom_name: Some("Crown".into()),
+            enchantments: None,
+        })
+    );
+    assert_eq!(details.offhand, None);
+    assert!(Arc::ptr_eq(&details, &read(&player, Some(&details))));
+    // Same item, count and damage: only the name differs.
+    player.inventory.ledger_mut().apply(&content(
+        protocol::ARMOR_WINDOW_ID,
+        vec![detailed("minecraft:diamond_helmet", Some("Crest"), &[])],
+    ));
+    let renamed = read(&player, Some(&details));
+    assert_eq!(
+        renamed.armor[0].as_ref().unwrap().custom_name.as_deref(),
+        Some("Crest")
+    );
+    assert_eq!(renamed.inventory, details.inventory);
+}
+
+#[test]
+fn stack_details_prefer_corrected_names_and_bound_both_fields() {
+    let ui = UiRuntime::new(SESSION);
+    let plain = stack("minecraft:arrow", 1);
+    assert!(StackDetails::read(&ui, &plain, None).is_none());
+    let named = detailed("minecraft:diamond_sword", Some("Old"), &[]);
+    let correction = StackResponseOverlay {
+        custom_name: Some("New".into()),
+        ..Default::default()
+    };
+    let name = |stack, overlay| {
+        let record = StackDetails::read(&ui, stack, overlay).unwrap().to_record();
+        record.custom_name.unwrap()
+    };
+    assert_eq!(name(&named, None), "Old");
+    assert_eq!(name(&named, Some(&correction)), "New");
+    assert_eq!(name(&plain, Some(&correction)), "New");
+    // The limit falls inside the last two-byte character.
+    let long = format!("a{}", "é".repeat(mod_api::MAX_ITEM_CUSTOM_NAME_BYTES));
+    let many = vec![(1, 1); mod_api::MAX_ITEM_ENCHANTMENTS + 1];
+    let stack = detailed("minecraft:diamond_sword", Some(&long), &many);
+    let details = StackDetails::read(&ui, &stack, None).unwrap();
+    let record = details.to_record();
+    let name = record.custom_name.as_deref().unwrap();
+    assert_eq!(name.len(), mod_api::MAX_ITEM_CUSTOM_NAME_BYTES - 1);
+    assert!(long.starts_with(name));
+    assert_eq!(
+        record.enchantments.as_ref().unwrap().len(),
+        mod_api::MAX_ITEM_ENCHANTMENTS
+    );
+    assert!(details.matches(&record));
+}

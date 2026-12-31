@@ -172,6 +172,8 @@ pub(super) fn render() -> String {
         mod_api::MAX_OPEN_FORM_BYTES => "Bytes of original server form content.",
         mod_api::MAX_PLAYER_STATE_EFFECTS => "Effects per player snapshot.",
         mod_api::MAX_ITEM_IDENTIFIER_BYTES => "Item identifier bytes.",
+        mod_api::MAX_ITEM_CUSTOM_NAME_BYTES => "Bytes per stack custom name.",
+        mod_api::MAX_ITEM_ENCHANTMENTS => "Enchantments per stack.",
         mod_api::MAX_TERRAIN_CALLS => "Terrain call attempts per callback.",
         mod_api::MAX_TERRAIN_CHANGE_EXTENT => "Block-change box extent per axis in blocks.",
         mod_api::MAX_TERRAIN_CHANGES => "Block positions per change subscription between successful reads.",

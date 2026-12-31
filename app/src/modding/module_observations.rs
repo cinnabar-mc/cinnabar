@@ -19,6 +19,7 @@ mod local_player_facts;
 #[derive(Default)]
 pub(super) struct ModuleObserver {
     local: local_player_facts::Cache,
+    equipment_details: Option<Arc<mod_host::EquipmentDetails>>,
     scope: Option<(u64, i32)>,
     server_revision: u64,
     attack_revision: u64,
@@ -496,6 +497,24 @@ impl ModuleObserver {
             _ => self.local = Default::default(),
         }
         (modules, block_pick)
+    }
+
+    /// Names and enchantments of the stacks in this frame's snapshot, shared while unchanged.
+    pub(super) fn equipment_details(
+        &mut self,
+        snapshot: Option<&mod_host::PlayerStateSnapshot>,
+        player: &player_state::PlayerState,
+        ui: &UiRuntime,
+    ) -> Option<Arc<mod_host::EquipmentDetails>> {
+        self.equipment_details = snapshot.map(|snapshot| {
+            client_extensions::modding::player_state::equipment_details(
+                snapshot,
+                player,
+                ui,
+                self.equipment_details.as_ref(),
+            )
+        });
+        self.equipment_details.clone()
     }
 
     /// Observes one identified world. Actor lives are published only when a mod may read them.

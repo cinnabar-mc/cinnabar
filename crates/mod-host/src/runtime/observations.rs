@@ -357,6 +357,13 @@ mod tests {
                         dimension,
                         names: Vec::new(),
                     })),
+                    equipment_details: Some(Arc::new(crate::EquipmentDetails {
+                        session,
+                        dimension,
+                        inventory: vec![None; mod_api::PLAYER_STATE_INVENTORY_SLOTS],
+                        armor: vec![None; mod_api::PLAYER_STATE_ARMOR_SLOTS],
+                        offhand: None,
+                    })),
                     ..Default::default()
                 };
                 let frame = FrameObservations::new(world.clone(), None, None, &[], facts).unwrap();
@@ -373,6 +380,10 @@ mod tests {
                 assert_eq!(state.read_abilities().unwrap().unwrap().is_some(), present);
                 assert_eq!(
                     state.read_movement_states().unwrap().unwrap().is_some(),
+                    present
+                );
+                assert_eq!(
+                    state.read_equipment_details().unwrap().unwrap().is_some(),
                     present
                 );
             }

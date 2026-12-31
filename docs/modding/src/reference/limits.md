@@ -191,6 +191,8 @@ The guest's `budget.remaining-fuel` reports its cumulative invocation allowance 
 | `mod_api::MAX_OPEN_FORM_BYTES` | 65536 | Bytes of original server form content. |
 | `mod_api::MAX_PLAYER_STATE_EFFECTS` | 32 | Effects per player snapshot. |
 | `mod_api::MAX_ITEM_IDENTIFIER_BYTES` | 128 | Item identifier bytes. |
+| `mod_api::MAX_ITEM_CUSTOM_NAME_BYTES` | 256 | Bytes per stack custom name. |
+| `mod_api::MAX_ITEM_ENCHANTMENTS` | 64 | Enchantments per stack. |
 | `mod_api::MAX_TERRAIN_CALLS` | 8 | Terrain call attempts per callback. |
 | `mod_api::MAX_TERRAIN_CHANGE_EXTENT` | 128 | Block-change box extent per axis in blocks. |
 | `mod_api::MAX_TERRAIN_CHANGES` | 256 | Block positions per change subscription between successful reads. |

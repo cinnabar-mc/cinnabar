@@ -478,6 +478,32 @@ interface player-state {
     read-equipment: func() -> result<option<equipment>, string>;
     /// Reads only effects under the snapshot grant and shared read allowance.
     read-effects: func() -> result<option<effects>, string>;
+    /// One enchantment by its numeric Bedrock ID.
+    record enchantment {
+        id: s16,
+        /// A stored level outside 0 through 255 reads as 255.
+        level: u8,
+    }
+    /// What one stack carries beyond its item type. Raw values, never localized or styled.
+    record item-details {
+        /// The name an anvil, a command or the server gave this stack, with its formatting codes.
+        /// Accepted response corrections take precedence over the stack's own tag. Names over
+        /// `MAX_ITEM_CUSTOM_NAME_BYTES` are cut to a UTF-8 prefix.
+        custom-name: option<string>,
+        /// None without an enchantment list. A present list can be empty, which still makes the
+        /// item glint, and holds at most the first `MAX_ITEM_ENCHANTMENTS` entries.
+        enchantments: option<list<enchantment>>,
+    }
+    /// Stack details for the current snapshot's cells, in the same order and number.
+    record equipment-details {
+        session: u64, dimension: s32,
+        /// None for an unknown or empty cell, or a stack with neither detail.
+        inventory: list<option<item-details>>, armor: list<option<item-details>>,
+        offhand: option<item-details>,
+    }
+    /// Custom names and enchantments under the snapshot grant and shared read allowance.
+    /// The revision tokens above do not cover these details.
+    read-equipment-details: func() -> result<option<equipment-details>, string>;
 }
 
 /// An opt-in retained settings panel, rendered and hit-tested by the host.

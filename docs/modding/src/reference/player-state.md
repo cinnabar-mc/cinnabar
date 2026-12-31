@@ -778,6 +778,70 @@ record selected-slot {
 | `dimension` | `s32` |  |
 | `slot` | `u8` |  |
 
+<a id="type-enchantment"></a>
+
+### `enchantment`
+
+One enchantment by its numeric Bedrock ID.
+
+```wit
+record enchantment {
+    id: s16,
+    level: u8,
+}
+```
+
+| Member | Type | Description |
+| --- | --- | --- |
+| `id` | `s16` |  |
+| `level` | `u8` | A stored level outside 0 through 255 reads as 255. |
+
+<a id="type-item-details"></a>
+
+### `item-details`
+
+What one stack carries beyond its item type. Raw values, never localized or styled.
+
+```wit
+record item-details {
+    custom-name: option<string>,
+    enchantments: option<list<enchantment>>,
+}
+```
+
+| Member | Type | Description |
+| --- | --- | --- |
+| `custom-name` | `option<string>` | The name an anvil, a command or the server gave this stack, with its formatting codes.<br>Accepted response corrections take precedence over the stack's own tag. Names over<br>`MAX_ITEM_CUSTOM_NAME_BYTES` are cut to a UTF-8 prefix. |
+| `enchantments` | `option<list<enchantment>>` | None without an enchantment list. A present list can be empty, which still makes the<br>item glint, and holds at most the first `MAX_ITEM_ENCHANTMENTS` entries. |
+
+Types: [`enchantment`](player-state.md#type-enchantment).
+
+<a id="type-equipment-details"></a>
+
+### `equipment-details`
+
+Stack details for the current snapshot's cells, in the same order and number.
+
+```wit
+record equipment-details {
+    session: u64,
+    dimension: s32,
+    inventory: list<option<item-details>>,
+    armor: list<option<item-details>>,
+    offhand: option<item-details>,
+}
+```
+
+| Member | Type | Description |
+| --- | --- | --- |
+| `session` | `u64` |  |
+| `dimension` | `s32` |  |
+| `inventory` | `list<option<item-details>>` | None for an unknown or empty cell, or a stack with neither detail. |
+| `armor` | `list<option<item-details>>` |  |
+| `offhand` | `option<item-details>` |  |
+
+Types: [`item-details`](player-state.md#type-item-details).
+
 ## Functions
 
 <a id="read-motion"></a>
@@ -1162,3 +1226,16 @@ read-effects: func() -> result<option<effects>, string>;
 Reads only effects under the snapshot grant and shared read allowance.
 
 Types: [`effects`](player-state.md#type-effects).
+
+<a id="read-equipment-details"></a>
+
+### `read-equipment-details`
+
+```wit
+read-equipment-details: func() -> result<option<equipment-details>, string>;
+```
+
+Custom names and enchantments under the snapshot grant and shared read allowance.
+The revision tokens above do not cover these details.
+
+Types: [`equipment-details`](player-state.md#type-equipment-details).

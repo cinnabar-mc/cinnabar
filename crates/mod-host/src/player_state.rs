@@ -363,6 +363,13 @@ impl cinnabar::extension::player_state::Host for State {
             .local_movement_states()?
             .map(|record| record.as_deref().cloned()))
     }
+    fn read_equipment_details(
+        &mut self,
+    ) -> Result<Result<Option<crate::EquipmentDetails>, String>> {
+        Ok(self
+            .local_equipment_details()?
+            .map(|record| record.as_deref().cloned()))
+    }
     fn read_ping(&mut self) -> Result<Result<Option<u32>, String>> {
         self.player_state.read_budget()?;
         if !self.grants.player_state {

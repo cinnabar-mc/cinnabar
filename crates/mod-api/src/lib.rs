@@ -102,6 +102,9 @@ pub const MAX_PLAYER_ATTRIBUTE_NAME_BYTES: usize = 256;
 pub const MAX_PLAYER_STATE_NAMES: usize = 32;
 pub const MAX_PLAYER_STATE_NAME_BYTES: usize = 32;
 pub const MAX_ITEM_IDENTIFIER_BYTES: usize = 128;
+/// Bounds for one stack's custom name and enchantment list.
+pub const MAX_ITEM_CUSTOM_NAME_BYTES: usize = 256;
+pub const MAX_ITEM_ENCHANTMENTS: usize = 64;
 /// Personal attack overrides never extend actor selection beyond this local bound.
 pub const MAX_ENTITY_REACH_BLOCKS: f32 = 6.0;
 /// Bounded serialized personal settings.
