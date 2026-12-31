@@ -432,10 +432,12 @@ fn drive(
         frame_nanos: elapsed.as_nanos() as u64,
     };
     profiler.record(RuntimeStage::MainFrame, started, started.elapsed());
+    render::drain_rendered_frame_time(world);
     let submitted = {
         let _handoff = profiler.time(RuntimeStage::RenderHandoff);
         submit(world, patch, &profiler)
     };
+    render::drain_rendered_frame_time(world);
     if !submitted {
         return miss(world, FastReplayMiss::HandoffFailed);
     }

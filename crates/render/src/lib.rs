@@ -57,7 +57,7 @@ pub use frame_boundary::{FrameEnd, FrameStart};
 #[cfg(not(target_arch = "wasm32"))]
 mod input_pacing;
 #[cfg(not(target_arch = "wasm32"))]
-pub use input_pacing::{FramePacing, InputPacingPlugin, ReflexPacing};
+pub use input_pacing::{FramePacing, InputPacingPlugin, ReflexPacing, drain_rendered_frame_time};
 
 mod lightning_render;
 mod media;

@@ -24,6 +24,13 @@ pub(super) fn install(app: &mut App) {
         .add_systems(First, sample_frame_time.before(TimeSystems));
 }
 
+/// Drains timestamps sent by the render thread when a fast-replay frame skips `First`.
+pub fn drain_rendered_frame_time(world: &World) {
+    if let Some(clock) = world.get_resource::<FrameTime>() {
+        while clock.rendered.0.try_recv().is_ok() {}
+    }
+}
+
 /// Publishes current monotonic time; Bevy still owns virtual time and manual recording clocks.
 fn sample_frame_time(pacer: Res<InputPacer>, clock: Res<FrameTime>, receiver: Res<TimeReceiver>) {
     while clock.rendered.0.try_recv().is_ok() {}
