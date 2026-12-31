@@ -35,6 +35,8 @@ pub struct ActorFrameState {
     pub(super) input: Option<ActorFrameInput>,
     pub(super) step: Option<crate::actor_clock::ActorFrameStep>,
     motion_step: Option<crate::actor_clock::ActorFrameStep>, // Taken by early remote motion.
+    pub(super) ready_local: Option<ActorRigPresentation>,
+    pub(super) ready_revision: Option<client_world::ActorPresentationRevision>,
     pub(super) hand_source: Option<HandSource>,
     pub(super) hand_key: Option<hand::SourceKey>,
     /// The readiness source's reuse key, and the published source kept for the next frame.
@@ -137,6 +139,7 @@ pub fn advance_actor_frame(
         time,
         world_clock,
         mut scene,
+        prepared: mut publication,
         mut state,
         presentation,
         artwork,
@@ -166,6 +169,8 @@ pub fn advance_actor_frame(
         java_hand,
         java_poses,
         body_scratch,
+        ready_local,
+        ready_revision,
         hand_source,
         hand_key,
         ready_keyed,
@@ -249,6 +254,7 @@ pub fn advance_actor_frame(
         let _setup = profiler
             .as_deref()
             .map(|profiler| profiler.time(render_scene::RuntimeStage::ActorSessionSetup));
+        publication.retained = None;
         hand_reuse.invalidate();
         *published_pack = pack.clone();
         *published_items = items.clone();
@@ -296,6 +302,9 @@ pub fn advance_actor_frame(
     let artwork = session_artwork.as_ref().unwrap_or(&artwork);
     let step = early.unwrap_or_else(|| actor_clock.advance(time.delta()));
     partial_tick.0 = step.partial_tick;
+    if step.ticks != 0 {
+        publication.retained = None;
+    }
     skin_rigs.begin_frame();
     poses.begin_frame();
     coverage_poses.begin_frame();
@@ -487,6 +496,17 @@ pub fn advance_actor_frame(
             })
         })
         .flatten();
+    *ready_revision = publication.retained.as_ref().and_then(|_| {
+        let stream = client_world.stream.as_ref()?;
+        stream
+            .authority()
+            .actor_presentation_revision(stream.local_player_runtime_id())
+    });
+    *ready_local = publication
+        .retained
+        .as_ref()
+        .and(canonical_local.as_ref())
+        .cloned();
     let motion = hand_motion
         .as_deref()
         .map_or(Mat4::IDENTITY, hand_motion_matrix);
@@ -581,7 +601,10 @@ pub fn advance_actor_frame(
     if let Some(equipment) = equipment.as_deref_mut() {
         geometries.extend(equipment.take_pending_geometries());
     }
-    register_geometries(&mut hand_builder.0, &mut scene, geometries, None);
+    if !geometries.is_empty() {
+        publication.retained = None;
+        register_geometries(&mut hand_builder.0, &mut scene, geometries, None);
+    }
     let fov = camera
         .single()
         .ok()

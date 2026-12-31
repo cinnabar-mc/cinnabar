@@ -192,6 +192,115 @@ impl Frames {
     }
 }
 
+/// A fully admitted, stationary crowd can hold its draw while the hand keeps presenting.
+#[test]
+fn held_remote_batch_expires_on_camera_turn_tick_or_despawn() {
+    use crate::actor_publication::publish_actor_render_frame;
+    use render_scene::ActorRenderFrame;
+
+    let mut frames = Frames::with_fixture(fixture_with_clock(None, true));
+    super::remote_body_tests::spawn_standing_remotes(&mut frames.stream);
+    frames.stream.advance_actor_interpolation_ticks(12);
+    frames.world.init_resource::<ActorRenderFrame>();
+    let camera = frames
+        .world
+        .query_filtered::<bevy::prelude::Entity, bevy::prelude::With<crate::camera::FlyCamera>>()
+        .single(&frames.world)
+        .unwrap();
+    frames
+        .world
+        .get_mut::<Transform>(camera)
+        .unwrap()
+        .translation = bevy::math::Vec3::new(2.5, 65.0, 6.0);
+    let draw = |frames: &mut Frames, millis| {
+        frames.frame(millis, None);
+        frames
+            .world
+            .run_system_cached(publish_actor_render_frame)
+            .unwrap();
+        frames.world.resource::<ActorRenderFrame>().clone()
+    };
+    // Settle the prior crowd count and the appearance catalog.
+    draw(&mut frames, 0);
+    let initial = draw(&mut frames, 1);
+    assert_eq!(initial.rig.instances.len(), 2);
+    let held = draw(&mut frames, 1);
+    assert!(held.retained_clock.is_some());
+    assert_ne!(
+        held.rig.instances[0].partial_tick,
+        initial.rig.instances[0].partial_tick
+    );
+    assert!(frames.drawn());
+    assert_eq!(held.rig.frame_generation, initial.rig.frame_generation);
+    assert!(Arc::ptr_eq(
+        &held.rig.current_bones,
+        &initial.rig.current_bones
+    ));
+    frames.ready(0, None);
+    frames
+        .world
+        .resource_mut::<super::super::ActorFrameState>()
+        .input
+        .as_mut()
+        .unwrap()
+        .cosmetics
+        .push(render_model::hats::fixture::rigid());
+    frames.finish(None);
+    frames
+        .world
+        .run_system_cached(publish_actor_render_frame)
+        .unwrap();
+    assert!(
+        frames
+            .world
+            .resource::<ActorRenderFrame>()
+            .retained_clock
+            .is_none()
+    );
+    draw(&mut frames, 0);
+    assert!(draw(&mut frames, 0).retained_clock.is_some());
+    let tick = draw(&mut frames, 50);
+    assert!(tick.retained_clock.is_none());
+    assert!(tick.rig.frame_generation > held.rig.frame_generation);
+    assert!(draw(&mut frames, 0).retained_clock.is_some());
+    let sequence = frames.stream.committed_sequence() + 1;
+    frames
+        .stream
+        .submit(
+            sequence,
+            protocol::WorldEvent::Actor(protocol::ActorEvent::Remove(protocol::ActorRemoveEvent {
+                dimension: 0,
+                unique_id: 3,
+            })),
+        )
+        .unwrap();
+    let removed = draw(&mut frames, 0);
+    assert!(removed.retained_clock.is_none());
+    assert_eq!(removed.rig.instances.len(), 1);
+    draw(&mut frames, 0);
+    assert!(draw(&mut frames, 0).retained_clock.is_some());
+    frames
+        .world
+        .get_mut::<Transform>(camera)
+        .unwrap()
+        .translation
+        .z += render_model::MAX_ACTOR_RENDER_DISTANCE_BLOCKS;
+    frames
+        .world
+        .get_mut::<Transform>(camera)
+        .unwrap()
+        .rotate_y(std::f32::consts::PI);
+    assert!(draw(&mut frames, 0).rig.instances.is_empty());
+    frames.world.get_mut::<Transform>(camera).unwrap().rotation = bevy::math::Quat::IDENTITY;
+    frames
+        .world
+        .get_mut::<Transform>(camera)
+        .unwrap()
+        .translation
+        .z = 6.0;
+    assert_eq!(draw(&mut frames, 0).rig.instances.len(), 1);
+}
+
 /// An idle empty hand keeps its source across frames whose frame fraction differs, and the
 /// debug rebuild inside readiness proves each reuse matches a fresh source.
 #[test]

@@ -58,8 +58,27 @@ impl AnimationTier {
     /// Absolute slots avoid drift from late frames. Each id keeps its phase across ticks.
     fn slot(self, id: u64, lod: &AnimationLod) -> u64 {
         // Centre each phase away from slot edges so rounding frame times to ns cannot skip a draw.
-        let phase = ((id.wrapping_mul(ID_SPREAD) >> 48) as f64 + 0.5) / 65_536.0;
+        let phase = Self::phase(id);
         (lod.now.as_secs_f64() * self.hertz(lod) + phase) as u64
+    }
+
+    /// Stable placement of this actor within each sampling period.
+    fn phase(id: u64) -> f64 {
+        ((id.wrapping_mul(ID_SPREAD) >> 48) as f64 + 0.5) / 65_536.0
+    }
+
+    /// Conservative end of this slot, including the high-tier jitter guard.
+    fn wakeup(self, id: u64, lod: &AnimationLod, slot: u64, live: bool) -> Duration {
+        let hz = self.hertz(lod);
+        let boundary = (slot as f64 + 1.0 - Self::phase(id)) / hz;
+        let end = if !live && self == Self::High {
+            boundary.min(lod.now.as_secs_f64() + 0.5 / hz)
+        } else {
+            boundary
+        };
+        Duration::try_from_secs_f64(end)
+            .unwrap_or(lod.now)
+            .saturating_sub(Duration::from_nanos(1))
     }
 }
 
@@ -151,6 +170,8 @@ pub(in super::super) struct Pacing {
     camera: [f32; 3],
     forward: [f32; 3],
     work: AnimationWork,
+    wakeup: Duration,
+    last_held_draw: Option<Duration>,
 }
 
 /// When a rig was last drawn, and the pose-changing state it was drawn with.
@@ -203,6 +224,8 @@ impl ActorRenderFrame<'_> {
                 yaw.cos() * pitch.cos(),
             ],
             work: AnimationWork::default(),
+            wakeup: Duration::MAX,
+            last_held_draw: None,
         });
     }
 
@@ -213,6 +236,20 @@ impl ActorRenderFrame<'_> {
             .as_ref()
             .map(|pacing| pacing.work)
             .unwrap_or_default()
+    }
+
+    /// A retained scene drew the previous sample again without visiting individual rigs.
+    /// The high tier measures refresh jitter from that draw, not the last CPU sample.
+    pub fn note_held_draw(&mut self, now: Duration) {
+        if let Some(pacing) = &mut self.pacing {
+            pacing.last_held_draw = Some(now);
+        }
+    }
+
+    /// First time a paced actor may need a fresh sample with unchanged inputs.
+    #[must_use]
+    pub fn next_animation_wakeup(&self) -> Option<Duration> {
+        self.pacing.as_ref().map(|pacing| pacing.wakeup)
     }
 
     /// Decides once per actor and frame whether `request` samples now or reuses a pose.
@@ -322,6 +359,7 @@ impl Pacing {
             source,
             recheck: false,
         };
+        self.wakeup = self.wakeup.min(tier.wakeup(id, &lod, drawn.slot, live));
         debug_assert_eq!(drawn.state, digest(), "a reused pose digest went stale");
         #[cfg(test)]
         tests::REUSED_DIGESTS.set(tests::REUSED_DIGESTS.get() + usize::from(known.is_some()));
@@ -334,7 +372,13 @@ impl Pacing {
                 && last.state == drawn.state
                 && last.tier == drawn.tier
                 && last.slot == drawn.slot
-                && (live || tier.may_hold(drawn.now.saturating_sub(last.now), &lod))
+                && (live
+                    || tier.may_hold(
+                        drawn
+                            .now
+                            .saturating_sub(self.last_held_draw.unwrap_or(last.now)),
+                        &lod,
+                    ))
         }) {
             self.work.held += 1;
             return if drawn.java {

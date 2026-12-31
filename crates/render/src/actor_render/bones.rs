@@ -161,6 +161,29 @@ impl BoneResidency {
         }
     }
 
+    /// A retained clock is valid only for the source endpoints and receipt that own
+    /// the resident slots, including a receipt remapped during compaction.
+    pub fn holds(
+        &self,
+        frame: &ActorRigRenderFrame,
+        manifest: &Arc<[ActorDrawManifestEntry]>,
+    ) -> bool {
+        let source = self
+            .resident
+            .as_ref()
+            .map_or(manifest, |resident| &resident.source);
+        Arc::ptr_eq(source, &frame.manifest)
+            && self
+                .sources
+                .iter()
+                .zip([&frame.previous_bones, &frame.current_bones])
+                .all(|(prior, next)| {
+                    prior
+                        .as_ref()
+                        .is_some_and(|prior| std::ptr::addr_eq(prior.as_ptr(), Arc::as_ptr(next)))
+                })
+    }
+
     /// Forgets all uploaded ownership while keeping only bounded allocation capacity.
     pub fn clear(&mut self) {
         self.slots.clear();

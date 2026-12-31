@@ -219,6 +219,17 @@ pub(crate) struct RemoteEquipment {
 }
 
 impl RemoteEquipment {
+    /// A held body without items stays eligible only while the same stack sources and
+    /// replication events still describe its empty equipment.
+    pub(crate) fn still_empty(&self, stream: &WorldStream, id: u64) -> bool {
+        self.sources
+            .as_ref()
+            .is_some_and(|sources| sources.are_current(stream))
+            && self.entries.get(&id).is_some_and(|entry| {
+                entry.input.is_empty() && entry.key == RemoteInputKey::of(stream, id)
+            })
+    }
+
     /// Starts a frame, dropping equipment `stream` would resolve differently or no recent frame
     /// used. Call it before the frame's first [`Self::resolve`].
     pub(crate) fn begin_frame(&mut self, stream: Option<&WorldStream>) {

@@ -229,6 +229,8 @@ pub(crate) struct ActorGpu {
     /// Shared fractions can be stale in storage. Native exceptions use the current base
     /// for both endpoint buffers and keep their exact fraction.
     shared_tick: Option<f32>,
+    /// Actual uniform after a retained draw. Keep shared_tick aligned with the CPU diff baseline.
+    retained_clock: Option<f32>,
     previous_bone_buffer: Buffer,
     current_bone_buffer: Buffer,
     current_bone_offset: u64,
@@ -334,6 +336,7 @@ fn create_actor_gpu(render_device: &RenderDevice, render_queue: &RenderQueue) ->
         artwork_identity: [0; 32],
         artwork_current: false,
         shared_tick: None,
+        retained_clock: None,
         clock_buffer: gpu_allocation::buffer(
             render_device,
             &BufferDescriptor {
@@ -414,7 +417,9 @@ fn upload_actor_frame(
                 })
     });
     let clock = tick.map_or([0.0; 2], |fraction| [fraction, 1.0]);
-    let write_clock = reset || gpu.shared_tick.map(f32::to_bits) != tick.map(f32::to_bits);
+    let write_clock = gpu.retained_clock.take().is_some()
+        || reset
+        || gpu.shared_tick.map(f32::to_bits) != tick.map(f32::to_bits);
     plan::instance_writes(
         &mut gpu.instance_writes,
         &gpu.instances,
@@ -521,6 +526,33 @@ fn prepare_actor_resources(
         return;
     }
     let rig = &frame.rig;
+    if let Some(tick) = frame.retained_clock
+        && !raw_views.0
+        && gpu.instance_count != 0
+        && gpu.instances.len() == rig.instances.len()
+        && gpu.bones.holds(rig, &gpu.manifest)
+        && gpu.frame_generation == rig.frame_generation
+        && gpu.geometry_revision == rig.geometry_revision
+        && gpu.skin_revision == frame.skin_revision
+        && gpu.skins.is_synced(&frame.skins)
+        && gpu.artwork_current
+        && gpu.artwork_identity == frame.artwork.identity()
+    {
+        if gpu.retained_clock.map(f32::to_bits) != Some(tick.to_bits()) {
+            uploads.queue.profiled_write_buffer(
+                &gpu.clock_buffer,
+                0,
+                bytemuck::bytes_of(&[tick, 1.0]),
+            );
+            gpu.retained_clock = Some(tick);
+        }
+        gpu.instance_writes.clear();
+        return;
+    }
+    // A skipped extraction, pack transition or incomplete upload needs exact instance words.
+    if frame.retained_clock.is_some() || (gpu.retained_clock.is_some() && raw_views.0) {
+        gpu.frame_generation = u64::MAX;
+    }
     let artwork_valid = gpu.artwork.prepare_demanded(
         &frame.artwork,
         &frame.instance_pages,

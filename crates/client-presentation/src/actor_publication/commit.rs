@@ -1,6 +1,7 @@
 //! Publishes the captured actor batch after authoritative input has been sent.
 use super::*;
 use crate::presentation::actors::{ActorPresentationBatch, update_actor_rig_scene};
+use bevy::prelude::DetectChanges;
 use render_model::ActorRigRejects;
 use render_scene::ActorRenderFrame;
 
@@ -8,7 +9,10 @@ use render_scene::ActorRenderFrame;
 const MAX_MISSING_ACTOR_LOGS: u32 = 64;
 
 #[derive(Resource, Default)]
-pub struct PreparedActorPublication(pub(super) Option<PendingActorPublication>);
+pub struct PreparedActorPublication {
+    pub(super) pending: Option<PendingActorPublication>,
+    pub(super) retained: Option<PendingActorPublication>,
+}
 
 impl session_scope::SessionScoped for PreparedActorPublication {
     /// Pending actor submissions belong to one session.
@@ -20,9 +24,12 @@ impl session_scope::SessionScoped for PreparedActorPublication {
 impl PreparedActorPublication {
     /// Appends client-owned entities after their normal controller and artwork resolution.
     pub fn extend_entities(&mut self, batch: ActorPresentationBatch) {
-        if let Some(pending) = &mut self.0 {
+        if let Some(pending) = &mut self.pending {
             if !batch.skin_layers.is_empty() {
                 return;
+            }
+            if !batch.submissions.is_empty() || !batch.artwork.is_empty() {
+                pending.retention = None;
             }
             pending.batch.submissions.extend(batch.submissions);
             pending
@@ -34,13 +41,14 @@ impl PreparedActorPublication {
 
     #[cfg(any(test, feature = "test-support"))]
     pub fn submissions(&self) -> Option<&[render_model::ActorRigSubmission]> {
-        self.0
+        self.pending
             .as_ref()
             .map(|pending| pending.batch.submissions.as_slice())
     }
 }
 
 pub(super) struct PendingActorPublication {
+    pub(super) retention: Option<retention::Retained>,
     pub(super) batch: ActorPresentationBatch,
     pub(super) mask_only_runtime_ids: Vec<u64>,
     pub(super) closing_mask_riders: Vec<u64>,
@@ -57,6 +65,7 @@ impl PendingActorPublication {
         unrigged_actors: usize,
     ) -> Self {
         Self {
+            retention: None,
             mask_only_runtime_ids: Vec::new(),
             closing_mask_riders: Vec::new(),
             independent_layers: Vec::new(),
@@ -98,28 +107,67 @@ pub fn publish_actor_render_frame(
     mut missing: Local<MissingActorLog>,
     profiler: Option<Res<render_scene::RuntimeStageProfiler>>,
 ) {
-    let Some(prepared) = prepared.0.take() else {
+    let publication = &mut *prepared;
+    let Some(mut prepared) = publication.pending.take() else {
         return;
     };
     let _publication = profiler
         .as_deref()
         .map(|profiler| profiler.time(render_scene::RuntimeStage::ActorPublication));
+    publication.retained = None;
+    if let Some(retained) = &mut prepared.retention
+        && retained.generation == Some((scene.frame().rig.frame_generation, scene.last_changed()))
+        && Arc::ptr_eq(&scene.frame().rig.instances, &frame.rig.instances)
+    {
+        scene.advance_clock(prepared.partial_tick, &mut frame);
+        retained.generation = Some((frame.rig.frame_generation, scene.last_changed()));
+        publication.retained = Some(prepared);
+        return;
+    }
     let _timer = profiler
         .as_deref()
         .map(|profiler| profiler.time(render_scene::RuntimeStage::ActorRigBuild));
-    update_actor_rig_scene(&mut scene, prepared.partial_tick, prepared.batch);
-    scene.set_mask_only_except(prepared.mask_only_runtime_ids, &prepared.independent_layers);
-    let published = scene.set_closing_mask_riders(prepared.closing_mask_riders);
+    if prepared.retention.is_some() {
+        let batch = &prepared.batch;
+        scene.update_rigs_with_artwork(
+            prepared.partial_tick,
+            None,
+            batch.submissions.iter().cloned(),
+            &batch.skin_layers,
+            &batch.artwork,
+        );
+    } else {
+        update_actor_rig_scene(
+            &mut scene,
+            prepared.partial_tick,
+            std::mem::take(&mut prepared.batch),
+        );
+    }
+    scene.set_mask_only_except(
+        std::mem::take(&mut prepared.mask_only_runtime_ids),
+        &prepared.independent_layers,
+    );
+    let published =
+        scene.set_closing_mask_riders(std::mem::take(&mut prepared.closing_mask_riders));
     // Assigning marks the frame changed for extraction and every render-side consumer, so an
     // equal frame that draws nothing stays as it was.
     if !frame.same_empty_frame(published) {
         *frame = published.clone();
     }
     let rejects = frame.rig.rejects;
-    if missing.admit(rejects, prepared.unrigged_actors) {
+    let unrigged = prepared.unrigged_actors;
+    if let Some(retained) = &mut prepared.retention
+        && rejects == Default::default()
+        && !frame.rig.instances.is_empty()
+        && frame.instance_pages.iter().all(|page| *page == 0)
+    {
+        retained.generation = Some((frame.rig.frame_generation, scene.last_changed()));
+        publication.retained = Some(prepared);
+    }
+    if missing.admit(rejects, unrigged) {
         bevy::log::warn!(
             ?rejects,
-            unrigged_actors = prepared.unrigged_actors,
+            unrigged_actors = unrigged,
             "actors were not drawn"
         );
     }
@@ -132,8 +180,8 @@ mod tests {
 
     /// Publishes one empty batch at `partial_tick` and reports whether the frame was assigned.
     fn publish_empty(world: &mut World, partial_tick: f32) -> bool {
-        world.insert_resource(PreparedActorPublication(Some(
-            PendingActorPublication::new(
+        world.insert_resource(PreparedActorPublication {
+            pending: Some(PendingActorPublication::new(
                 ActorPresentationBatch {
                     submissions: Vec::new(),
                     skin_layers: Vec::new(),
@@ -141,8 +189,9 @@ mod tests {
                 },
                 partial_tick,
                 0,
-            ),
-        )));
+            )),
+            retained: None,
+        });
         let before = world.resource_ref::<ActorRenderFrame>().last_changed();
         world.increment_change_tick();
         world.run_system_cached(publish_actor_render_frame).unwrap();
@@ -195,11 +244,14 @@ mod tests {
     #[test]
     fn next_session_clears_pending_actor_publication() {
         use session_scope::SessionScoped;
-        let mut prepared = PreparedActorPublication(Some(PendingActorPublication::new(
-            ActorPresentationBatch::default(),
-            0.5,
-            2,
-        )));
-        assert!(prepared.next_session().0.is_none());
+        let mut prepared = PreparedActorPublication {
+            pending: Some(PendingActorPublication::new(
+                ActorPresentationBatch::default(),
+                0.5,
+                2,
+            )),
+            retained: None,
+        };
+        assert!(prepared.next_session().pending.is_none());
     }
 }

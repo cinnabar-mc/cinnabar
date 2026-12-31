@@ -300,6 +300,19 @@ fn tiers_follow_distance_view_urgency_and_budgets() {
     );
 }
 
+#[test]
+fn retained_window_ends_before_the_first_player_needs_a_pose() {
+    let lobby = Lobby::new(1, |_| 4.0);
+    let frame = lobby.frame(Some(fast_draw(10)), 0.2);
+    let deadline = frame.next_animation_wakeup().unwrap();
+    assert!(deadline > fast_draw(11).now);
+    assert!(deadline <= fast_draw(18).now);
+    assert_eq!(
+        lobby.frame(Some(fast_draw(11)), 0.21).animation_work().held,
+        1
+    );
+}
+
 /// Frame times at the refresh ceiling round alternately up and down to whole nanoseconds.
 #[test]
 fn high_tier_never_skips_a_refresh_at_the_phase_boundary() {

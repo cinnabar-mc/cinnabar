@@ -429,10 +429,8 @@ fn fast_frames_preserve_crowd_motion_and_combat() {
         }
     }
     for (id, count) in (1..=PLAYERS).zip(samples) {
-        if SWINGING.contains(&id) {
-            assert_eq!(count, 2 * STEPS, "player {id}");
-        } else if CLOSE.contains(&id) {
-            // Each new tick can wake a player before its next slot.
+        if SWINGING.contains(&id) || CLOSE.contains(&id) {
+            // Combat and close players pace at max(240 Hz, refresh), plus immediate tick wakeups.
             assert!((24..=26).contains(&count), "player {id}: {count}");
         } else if MID.contains(&id) {
             assert_eq!(count, 3, "player {id}");

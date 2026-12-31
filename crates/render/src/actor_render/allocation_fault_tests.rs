@@ -639,6 +639,39 @@ fn a_repacked_page_rebinds_only_itself_and_keeps_bone_slots() {
 }
 
 #[test]
+fn retained_clock_draws_the_same_spans_and_restores_direct_pack_fractions() {
+    let mut app = fixture();
+    let mut frame = publication(1, &[20, 30], 1);
+    let spans = draw_frame(&mut app, &frame);
+    assert_eq!(spans.len(), 2);
+    let gpu = app.sub_app(RenderApp).world().resource::<ActorGpu>();
+    let instances = gpu.instances.clone();
+    let manifest = gpu.manifest.clone();
+    for tick in [0.25, 0.625] {
+        frame.retained_clock = Some(tick);
+        for instance in Arc::make_mut(&mut frame.rig.instances) {
+            instance.partial_tick = tick;
+        }
+        assert_eq!(draw_frame(&mut app, &frame), spans);
+        let gpu = app.sub_app(RenderApp).world().resource::<ActorGpu>();
+        assert_eq!(gpu.retained_clock, Some(tick));
+        assert!(gpu.instance_writes.is_empty());
+        assert!(Arc::ptr_eq(&gpu.instances, &instances));
+        assert!(Arc::ptr_eq(&gpu.manifest, &manifest));
+    }
+    app.sub_app_mut(RenderApp)
+        .insert_resource(crate::actor::gpu::ArtworkRawViews(true));
+    assert_eq!(draw_frame(&mut app, &frame), spans);
+    let gpu = app.sub_app(RenderApp).world().resource::<ActorGpu>();
+    assert_eq!(gpu.retained_clock, None);
+    assert!(
+        gpu.instances
+            .iter()
+            .all(|instance| instance.partial_tick == 0.625)
+    );
+}
+
+#[test]
 fn clock_only_frames_retain_instance_storage_until_pack_skinning_needs_the_words() {
     let mut app = fixture();
     let mut frame = publication(1, &[20, 30], 1);

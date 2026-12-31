@@ -45,6 +45,11 @@ impl FromIterator<RemoteHat> for RemoteHats {
 }
 
 impl RemoteHats {
+    /// Whether attachment playback has no remote wearers.
+    pub(super) fn is_empty(&self) -> bool {
+        self.0.is_none()
+    }
+
     /// Ground effects retain the API's order across wearers.
     pub(super) fn ground(&self) -> &[GroundEffectWearer] {
         self.0.as_ref().map_or(&[], |items| &items.ground)

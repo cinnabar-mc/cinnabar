@@ -108,7 +108,7 @@ pub(super) enum MeshKey {
     SessionBlock(usize),
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct ActorEquipmentInput {
     /// The equipment belongs to the player in this game window.
     pub is_local_player: bool,

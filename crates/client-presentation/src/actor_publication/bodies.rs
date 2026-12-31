@@ -51,9 +51,10 @@ pub(super) type RemoteSkinLayers =
 /// frame does not reallocate it, and what stays valid until an actor's own state changes.
 #[derive(Default)]
 pub(super) struct BodyScratch {
+    pub(super) last_held_draw: Option<std::time::Duration>,
     java_posed: java::PosedPlayers,
     remote_skin_layers: RemoteSkinLayers,
-    remote_equipment: RemoteEquipment,
+    pub(super) remote_equipment: RemoteEquipment,
     envelopes: occlusion::BoneEnvelopes,
     sights: occlusion::ClearSights,
     /// The queued bodies' samples, paced nearest first.
@@ -204,6 +205,9 @@ pub(super) fn sample<'a>(
     let mut render_frame = stream.map(|stream| stream.authority().actor_render_frame(partial_tick));
     if let (Some(frame), Some(lod)) = (render_frame.as_mut(), animation_lod) {
         frame.set_animation_lod(lod);
+        if let Some(now) = scratch.last_held_draw.take() {
+            frame.note_held_draw(now);
+        }
     }
     let (local_runtime_id, actor_session_id, dimension, remotes, canonical_local, unrigged_actors) =
         stream

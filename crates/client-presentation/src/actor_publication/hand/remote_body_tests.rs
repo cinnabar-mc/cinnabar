@@ -8,6 +8,46 @@ mod spectator_view;
 /// Adds two remote players sharing skin data but using opposite head rotations, standing in a
 /// resident column so their moves interpolate instead of snapping as moves into unloaded terrain.
 fn spawn_remotes(stream: &mut WorldStream) {
+    let mut sequence = spawn_standing_remotes(stream);
+    for id in [2u64, 3] {
+        assert!(
+            stream
+                .authority()
+                .actor_rig(id)
+                .expect("committed remote rig")
+                .pose_evaluated
+        );
+        stream
+            .submit(
+                sequence,
+                protocol::WorldEvent::Actor(protocol::ActorEvent::Move(protocol::ActorMoveEvent {
+                    dimension: 0,
+                    runtime_id: id,
+                    position: [None; 3],
+                    position_origin: protocol::ActorPositionOrigin::NetworkOffset,
+                    pitch: None,
+                    yaw: None,
+                    head_yaw: Some(if id == 2 { 90.0 } else { -90.0 }),
+                    on_ground: Some(true),
+                    teleported: false,
+                    force_local_move: false,
+                    player_mode: None,
+                    source_tick: None,
+                    interpolation: protocol::ActorInterpolation {
+                        ticks: 1,
+                        force_completion: false,
+                    },
+                })),
+            )
+            .unwrap();
+        sequence += 1;
+    }
+    // Retain two evaluated samples after the appearance warmup.
+    stream.advance_actor_interpolation_ticks(2);
+}
+
+/// Adds both players without the head turn, so their completed body transforms stay fixed.
+pub(super) fn spawn_standing_remotes(stream: &mut WorldStream) -> u64 {
     let skin = stream
         .authority()
         .actor_player_profile(1)
@@ -101,41 +141,7 @@ fn spawn_remotes(stream: &mut WorldStream) {
         );
     }
     stream.advance_actor_interpolation_frame(1);
-    for id in [2u64, 3] {
-        assert!(
-            stream
-                .authority()
-                .actor_rig(id)
-                .expect("committed remote rig")
-                .pose_evaluated
-        );
-        stream
-            .submit(
-                sequence,
-                protocol::WorldEvent::Actor(protocol::ActorEvent::Move(protocol::ActorMoveEvent {
-                    dimension: 0,
-                    runtime_id: id,
-                    position: [None; 3],
-                    position_origin: protocol::ActorPositionOrigin::NetworkOffset,
-                    pitch: None,
-                    yaw: None,
-                    head_yaw: Some(if id == 2 { 90.0 } else { -90.0 }),
-                    on_ground: Some(true),
-                    teleported: false,
-                    force_local_move: false,
-                    player_mode: None,
-                    source_tick: None,
-                    interpolation: protocol::ActorInterpolation {
-                        ticks: 1,
-                        force_completion: false,
-                    },
-                })),
-            )
-            .unwrap();
-        sequence += 1;
-    }
-    // Retain two evaluated samples after the appearance warmup.
-    stream.advance_actor_interpolation_ticks(2);
+    sequence
 }
 
 #[test]

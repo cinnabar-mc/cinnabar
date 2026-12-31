@@ -277,7 +277,7 @@ fn assert_native_body_sample(equipment_parent: bool, case: BodyCase) {
                 if case == BodyCase::PackShadow {
                     let pending = world
                         .resource::<super::super::PreparedActorPublication>()
-                        .0
+                        .pending
                         .as_ref()
                         .unwrap();
                     assert!(
