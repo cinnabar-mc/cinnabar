@@ -165,6 +165,22 @@ fn press_with_effect(
     (world, captured, before)
 }
 
+/// Reads the aimed block from the local collision view after a frame.
+fn target_is_air(world: &World) -> bool {
+    let client = world.resource::<session_world::ClientWorld>();
+    let stream = client.stream().unwrap();
+    sim::PaletteWorld::new(
+        stream.collision_store(),
+        world
+            .resource::<PhysicsCollisionRegistries>()
+            .registry(stream.network_id_mode()),
+        stream.current_dimension(),
+        Default::default(),
+    )
+    .is_air(click_aim::ROW[2])
+    .unwrap()
+}
+
 /// Returns the ticks carrying a predicted break relative to the last tick before the press.
 fn break_ticks(
     seconds: f32,
@@ -174,18 +190,24 @@ fn break_ticks(
 ) -> Vec<u64> {
     let (mut world, mut captured, before) = press_with_effect(seconds, effect, duration);
     let frames: &[u64] = if catch_up { &[100, 50] } else { &[50, 50, 50] };
+    let mut ticks = Vec::new();
+    assert!(!target_is_air(&world));
     for &millis in frames {
         click_aim::frame(&mut world, millis, AIM, MouseButton::Left, &[]);
+        for packet in captured.drain() {
+            for position in protocol::test_support::packets::predicted_block_breaks(&packet) {
+                assert_eq!(position, click_aim::ROW[2]);
+                let sample = protocol::player_auth_input_trace_sample(&packet).unwrap();
+                ticks.push(sample.tick - before);
+            }
+        }
+        assert_eq!(
+            target_is_air(&world),
+            !ticks.is_empty(),
+            "{effect:?}, break ticks {ticks:?}"
+        );
     }
-    captured
-        .drain()
-        .iter()
-        .filter_map(|packet| {
-            let sample = protocol::player_auth_input_trace_sample(packet)?;
-            (!protocol::test_support::packets::predicted_block_breaks(packet).is_empty())
-                .then_some(sample.tick - before)
-        })
-        .collect()
+    ticks
 }
 
 /// Fatigue still slows the last tick of its duration, even if two ticks run in one frame.
@@ -247,6 +269,7 @@ fn queued_mining_keeps_fatigue_across_frames() {
         .map(|(kind, ..)| kind)
         .collect();
     assert_eq!(starts, [StartDestroy.wire_value()]);
+    assert!(!target_is_air(&world));
     click_aim::frame(&mut world, 50, AIM, MouseButton::Left, &[]);
     let breaks: Vec<_> = captured
         .drain()
@@ -254,4 +277,5 @@ fn queued_mining_keeps_fatigue_across_frames() {
         .flat_map(protocol::test_support::packets::predicted_block_breaks)
         .collect();
     assert_eq!(breaks, [click_aim::ROW[2]]);
+    assert!(target_is_air(&world));
 }
