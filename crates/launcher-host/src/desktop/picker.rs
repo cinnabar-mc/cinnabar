@@ -166,7 +166,8 @@ fn choose(
             selected(
                 filter,
                 paths.into_iter().map(PickedFile::temporary).collect(),
-                group_limit,
+                // Files can't gray out what we don't take, so a wrong pick is said and not skipped.
+                Some(group_limit.unwrap_or(usize::MAX)),
             )
         });
     #[cfg(target_os = "macos")]

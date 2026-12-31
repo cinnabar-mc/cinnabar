@@ -72,7 +72,7 @@ id = "platform-ios-imports"
 kind = "unverified"
 paths = ["crates/launcher-host/src/desktop/ios.rs", "app/src/app.rs", "app/src/modding.rs", "docs/ios.md"]
 summary = "The Files picker and startup with previously enabled personal mods lack device verification."
-closes_when = "An iPhone or iPad skips those mods and imports a world, a skin, a cape, a resource pack and a shader through Files, also after cancelling once."
+closes_when = "An iPhone or iPad skips those mods and imports a skin, a cape, a resource pack and a shader through Files, also after cancelling once."
 
 [[gap]]
 id = "platform-ios-first-run"

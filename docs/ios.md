@@ -77,9 +77,11 @@ The app's `Documents` folder appears in the Files app under **On My iPhone > Cin
 in `data/logs`, settings and `servers.json` in `config`. Include the newest log when reporting a
 problem.
 
-Import buttons for worlds, skins, capes, resource packs and shaders open the Files picker. It shows
-every file, because iOS doesn't know most of these formats, and Cinnabar refuses the wrong kind. The
-experimental Java shader-pack renderer takes a pack's zip through **Settings > Shaders**. Packs
+Import buttons for skins, capes, resource packs and shaders open the Files picker. It shows every
+file, because iOS doesn't know most of these formats, and Cinnabar refuses the wrong kind. Importing
+a world ends in an error for now, because iOS has no local worlds.
+
+The experimental Java shader-pack renderer takes a pack's zip through **Settings > Shaders**. Packs
 render at the screen's native 3× resolution, so a heavy pack is GPU-bound on a phone. Its lower
 quality profiles cost less.
 
