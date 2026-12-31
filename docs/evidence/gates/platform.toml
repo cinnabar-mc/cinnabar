@@ -64,15 +64,15 @@ closes_when = "A phone test confirms one view change per tap through first perso
 id = "platform-ios-support"
 kind = "defect"
 paths = ["docs/ios.md"]
-summary = "iOS lacks crash capture, text field clipboard access, an in-game file picker, local worlds, mods (no JIT), render scaling, recovery from shader faults and device evidence for 120 Hz, Game Mode, input and the device-code page."
+summary = "iOS lacks crash capture, text field clipboard access, local worlds, mods (no JIT), render scaling, recovery from shader faults and device evidence for 120 Hz, Game Mode, input and the device-code page."
 closes_when = "Each works on a device."
 
 [[gap]]
 id = "platform-ios-imports"
 kind = "unverified"
-paths = ["crates/launcher-host/src/desktop/picker.rs", "app/src/app.rs", "app/src/modding.rs", "docs/ios.md"]
-summary = "The iOS picker fallback, shader selection from Files and startup with previously enabled personal mods lack device verification."
-closes_when = "An iPhone or iPad skips those mods, offers no desktop picker and lists shader packs copied through Files."
+paths = ["crates/launcher-host/src/desktop/ios.rs", "app/src/app.rs", "app/src/modding.rs", "docs/ios.md"]
+summary = "The Files picker and startup with previously enabled personal mods lack device verification."
+closes_when = "An iPhone or iPad skips those mods and imports a world, a skin, a cape, a resource pack and a shader through Files, also after cancelling once."
 
 [[gap]]
 id = "platform-ios-first-run"

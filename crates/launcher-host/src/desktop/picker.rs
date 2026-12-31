@@ -1,10 +1,11 @@
 //! Import buttons open the platform file picker on their worker thread.
-#[cfg(not(any(windows, target_os = "android", target_os = "macos")))]
-use launcher::graphics_backend::Platform;
 use std::path::{Path, PathBuf};
 mod picked;
 pub use picked::PickedFile;
-#[cfg(any(not(any(windows, target_os = "android", target_os = "macos")), test))]
+#[cfg(any(
+    not(any(windows, target_os = "android", target_os = "ios", target_os = "macos")),
+    test
+))]
 use std::process::Command;
 
 /// What one import dialog asks for.
@@ -75,27 +76,28 @@ fn save_dialog(filter: &Filter, default_name: &str) -> Result<Option<PathBuf>, S
             },
         )
     }
-    // The document picker only opens files.
-    #[cfg(target_os = "android")]
+    // The document pickers only open files.
+    #[cfg(any(target_os = "android", target_os = "ios"))]
     {
         let _ = (filter, default_name);
-        Err("Saving files is not available on Android.".to_owned())
+        Err("Saving files is not available on this device.".to_owned())
     }
     #[cfg(target_os = "macos")]
     {
         Ok(super::macos::pick_save(filter.title, default_name))
     }
-    #[cfg(not(any(windows, target_os = "android", target_os = "macos")))]
+    #[cfg(not(any(windows, target_os = "android", target_os = "ios", target_os = "macos")))]
     {
-        run_tools(Platform::current(), filter, || {
-            save_tool_commands(filter, default_name)
-        })
-        .map(|output| output_path(&output))
+        run_tools(save_tool_commands(filter, default_name), filter)
+            .map(|output| output_path(&output))
     }
 }
 
 /// Shares filters and fallback tools while preserving each caller's selection mode.
-#[cfg_attr(target_os = "android", allow(clippy::needless_return))]
+#[cfg_attr(
+    any(target_os = "android", target_os = "ios"),
+    allow(clippy::needless_return)
+)]
 fn choose(
     filter: &Filter,
     multiple: bool,
@@ -157,13 +159,21 @@ fn choose(
             group_limit,
         )
     });
+    #[cfg(target_os = "ios")]
+    return super::ios::pick_files(multiple)
+        .ok_or_else(|| unavailable("Files could not open", filter))
+        .and_then(|paths| {
+            selected(
+                filter,
+                paths.into_iter().map(PickedFile::temporary).collect(),
+                group_limit,
+            )
+        });
     #[cfg(target_os = "macos")]
     let paths = super::macos::pick_files(filter.title, multiple);
-    #[cfg(not(any(windows, target_os = "android", target_os = "macos")))]
-    let paths = output_paths(&run_tools(Platform::current(), filter, || {
-        tool_commands(filter, multiple)
-    })?);
-    #[cfg(not(any(windows, target_os = "android")))]
+    #[cfg(not(any(windows, target_os = "android", target_os = "ios", target_os = "macos")))]
+    let paths = output_paths(&run_tools(tool_commands(filter, multiple), filter)?);
+    #[cfg(not(any(windows, target_os = "android", target_os = "ios")))]
     selected(filter, paths, group_limit)
         .map(|paths| paths.into_iter().map(PickedFile::from).collect())
 }
@@ -206,7 +216,10 @@ fn selected<T: AsRef<Path>>(
 }
 
 /// Derives the Windows and Linux filters from the selected import extensions.
-#[cfg(any(not(any(target_os = "android", target_os = "macos")), test))]
+#[cfg(any(
+    not(any(target_os = "android", target_os = "ios", target_os = "macos")),
+    test
+))]
 fn patterns(filter: &Filter) -> Vec<String> {
     filter
         .extensions
@@ -221,19 +234,12 @@ fn windows_filter(filter: &Filter) -> String {
     format!("{}\0{}\0\0", filter.name, patterns(filter).join(";"))
 }
 
-/// Only request desktop tools on platforms that can launch them. The first tool to launch
-/// supplies the selection, with empty output on cancellation.
-#[cfg(not(any(windows, target_os = "android", target_os = "macos")))]
-fn run_tools(
-    platform: Platform,
-    filter: &Filter,
-    commands: impl FnOnce() -> Vec<Command>,
-) -> Result<Vec<u8>, String> {
-    if !launcher::menu::settings_storage::has_file_picker(platform) {
-        return Err("The file picker is unavailable on iOS.".to_owned());
-    }
+/// The output of the first picker tool that launches; a launched tool's failure counts as
+/// cancellation, which outputs nothing.
+#[cfg(not(any(windows, target_os = "android", target_os = "ios", target_os = "macos")))]
+fn run_tools(commands: Vec<Command>, filter: &Filter) -> Result<Vec<u8>, String> {
     let mut launch_error = None;
-    for mut command in commands() {
+    for mut command in commands {
         match command.output() {
             Ok(output) if output.status.success() => return Ok(output.stdout),
             Ok(_) => return Ok(Vec::new()),
@@ -249,6 +255,8 @@ fn run_tools(
 fn unavailable(reason: &str, filter: &Filter) -> String {
     let hint = if cfg!(target_os = "android") {
         "Enable a document picker and try importing again."
+    } else if cfg!(target_os = "ios") {
+        "Return to the game and try importing again."
     } else {
         filter.unavailable_hint
     };
@@ -256,7 +264,10 @@ fn unavailable(reason: &str, filter: &Filter) -> String {
 }
 
 /// Reads one selected path per line, preserving spaces and ignoring empty output lines.
-#[cfg(any(not(any(windows, target_os = "android", target_os = "macos")), test))]
+#[cfg(any(
+    not(any(windows, target_os = "android", target_os = "ios", target_os = "macos")),
+    test
+))]
 fn output_paths(output: &[u8]) -> Vec<PathBuf> {
     String::from_utf8_lossy(output)
         .lines()
@@ -267,7 +278,10 @@ fn output_paths(output: &[u8]) -> Vec<PathBuf> {
 
 /// Reads a Save tool's one path. The tool adds only the final newline; any other is in the path.
 /// Unix keeps the path's exact bytes, which need not be UTF-8.
-#[cfg(any(not(any(windows, target_os = "android", target_os = "macos")), test))]
+#[cfg(any(
+    not(any(windows, target_os = "android", target_os = "ios", target_os = "macos")),
+    test
+))]
 fn output_path(output: &[u8]) -> Option<PathBuf> {
     let path = output.strip_suffix(b"\n").unwrap_or(output);
     if path.is_empty() {
@@ -281,7 +295,10 @@ fn output_path(output: &[u8]) -> Option<PathBuf> {
 }
 
 /// Save dialog tools in fallback order.
-#[cfg(any(not(any(windows, target_os = "android", target_os = "macos")), test))]
+#[cfg(any(
+    not(any(windows, target_os = "android", target_os = "ios", target_os = "macos")),
+    test
+))]
 fn save_tool_commands(filter: &Filter, default_name: &str) -> Vec<Command> {
     let (title, name) = (filter.title, filter.name);
     let patterns = patterns(filter).join(" ");
@@ -306,7 +323,10 @@ fn save_tool_commands(filter: &Filter, default_name: &str) -> Vec<Command> {
 }
 
 /// Picker tools in fallback order; Linux reaches these only when the portal is unavailable.
-#[cfg(any(not(any(windows, target_os = "android", target_os = "macos")), test))]
+#[cfg(any(
+    not(any(windows, target_os = "android", target_os = "ios", target_os = "macos")),
+    test
+))]
 fn tool_commands(filter: &Filter, multiple: bool) -> Vec<Command> {
     let (title, name) = (filter.title, filter.name);
     let patterns = patterns(filter).join(" ");
@@ -557,25 +577,9 @@ mod tests {
         );
     }
 
-    #[cfg(not(any(windows, target_os = "android", target_os = "macos")))]
-    #[test]
-    fn ios_rejects_the_picker_before_requesting_desktop_tools_or_drop_hints() {
-        let mut requested = false;
-        let error = run_tools(Platform::Ios, &PACKS, || {
-            requested = true;
-            vec![Command::new("cinnabar-no-such-picker")]
-        })
-        .unwrap_err();
-        assert!(!requested, "{error}");
-        assert!(
-            error.contains("iOS") && !error.contains(PACKS.unavailable_hint),
-            "{error}"
-        );
-    }
-
     #[cfg(all(
         unix,
-        not(any(target_os = "android", target_os = "macos", target_os = "ios"))
+        not(any(target_os = "android", target_os = "ios", target_os = "macos"))
     ))]
     #[test]
     fn a_missing_tool_falls_through_and_a_cancelled_one_stops() {
@@ -586,20 +590,20 @@ mod tests {
         };
         let missing = || Command::new("cinnabar-no-such-picker");
         assert_eq!(
-            run_tools(Platform::Linux, &PACKS, || vec![
-                missing(),
-                shell("printf '/packs/a.mcpack\\n/packs/b.mcpack\\n'")
-            ]),
+            run_tools(
+                vec![
+                    missing(),
+                    shell("printf '/packs/a.mcpack\\n/packs/b.mcpack\\n'")
+                ],
+                &PACKS
+            ),
             Ok(b"/packs/a.mcpack\n/packs/b.mcpack\n".to_vec())
         );
         assert_eq!(
-            run_tools(Platform::Linux, &PACKS, || vec![
-                shell("exit 1"),
-                shell("echo /packs/b.mcpack")
-            ]),
+            run_tools(vec![shell("exit 1"), shell("echo /packs/b.mcpack")], &PACKS),
             Ok(Vec::new())
         );
-        let error = run_tools(Platform::Linux, &PACKS, || vec![missing()]).unwrap_err();
+        let error = run_tools(vec![missing()], &PACKS).unwrap_err();
         assert!(error.contains(PACKS.unavailable_hint), "{error}");
     }
 }
