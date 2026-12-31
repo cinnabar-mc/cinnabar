@@ -215,7 +215,6 @@ fn social_badge_counts_only_the_drawers_invites_and_joinable_worlds() {
             members: String::new(),
             xuid: xuid.into(),
             max_members: 0,
-            destination: Default::default(),
         })
         .collect();
     let badge = |view: &MenuView| {

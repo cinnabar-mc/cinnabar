@@ -369,11 +369,11 @@ const (
 	TargetLAN = "lan"
 	// TargetWorldInvite: Where the next client connection goes. WorldInvite.
 	TargetWorldInvite = "world_invite"
-	// FriendDestinationWorld: What joining a friend's card leads to. World.
+	// FriendDestinationWorld: What a joined friend was playing. World.
 	FriendDestinationWorld = "world"
-	// FriendDestinationExperience: What joining a friend's card leads to. Experience.
+	// FriendDestinationExperience: What a joined friend was playing. Experience.
 	FriendDestinationExperience = "experience"
-	// FriendDestinationRealm: What joining a friend's card leads to. Realm.
+	// FriendDestinationRealm: What a joined friend was playing. Realm.
 	FriendDestinationRealm = "realm"
 	// AuthOffline: Sign-in state of the core. Offline.
 	AuthOffline = "offline"

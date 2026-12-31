@@ -63,11 +63,11 @@ fn resolve_server_badge(address: &str) -> Option<rich_presence::Badge> {
     None
 }
 
-/// Where a join to `address` plays and, for experiences and friends' worlds, the address a Discord
-/// invite joins; a friend's world still needs the joiner to see it through Xbox. A server's
-/// endpoint can be private, so only `crate::menu::MenuRuntime::session_presence` adds an invite,
-/// and only to a public one. Realms and worlds joined by a private invite carry none, and no
-/// identifier is ever shown on the card.
+/// Where a join to `address` plays and, for experiences, the address a Discord invite joins. A
+/// server's endpoint can be private, so only `crate::menu::MenuRuntime::session_presence` adds an
+/// invite, and only to a public one. A friend may be on a Realm, so only [`confirm_friend`] adds one
+/// to theirs. Realms and worlds joined by a private invite carry none, and no identifier is ever
+/// shown on the card.
 pub fn presence_target(address: &str, local_world: bool) -> rich_presence::Target {
     use bridge::ConnectTarget;
     use rich_presence::{Destination, Target};
@@ -86,7 +86,7 @@ pub fn presence_target(address: &str, local_world: bool) -> rich_presence::Targe
     let (destination, join) = match launcher_host::launcher_core::target_for(address) {
         ConnectTarget::Server(endpoint) => (Destination::Server(endpoint), None),
         ConnectTarget::Gathering(_) => (Destination::Experience, Some(address.to_owned())),
-        ConnectTarget::Friend(_) => (Destination::FriendWorld, Some(address.to_owned())),
+        ConnectTarget::Friend(_) => (Destination::FriendWorld, None),
         ConnectTarget::Realm(_) => (Destination::Realm, None),
         // A LAN world is only reachable on its own network, so it is never offered to follow.
         ConnectTarget::Lan(_) => (Destination::FriendWorld, None),
@@ -105,14 +105,38 @@ pub fn presence_target(address: &str, local_world: bool) -> rich_presence::Targe
     }
 }
 
+/// Completes a join to a friend at `address` with what the core found them playing. Discord friends
+/// may follow to a world or an experience, through the same friend, but never to a Realm.
+pub fn confirm_friend(
+    target: &mut rich_presence::Target,
+    address: &str,
+    found: bridge::FriendDestination,
+) {
+    use bridge::FriendDestination;
+    use rich_presence::Destination;
+    if !matches!(
+        launcher_host::launcher_core::target_for(address),
+        bridge::ConnectTarget::Friend(_)
+    ) {
+        return;
+    }
+    let join = Some(address.to_owned());
+    (target.destination, target.join) = match found {
+        FriendDestination::World => (Destination::FriendWorld, join),
+        FriendDestination::Experience => (Destination::Experience, join),
+        FriendDestination::Realm => (Destination::Realm, None),
+    };
+}
+
 /// Accepts only destinations Cinnabar can make joinable, spelled as it publishes them.
 pub(crate) fn invite_destination(address: &str) -> Option<rich_presence::Destination> {
-    let target = presence_target(address, false);
-    let published = match &target.destination {
-        rich_presence::Destination::Server(endpoint) => Some(endpoint),
-        _ => target.join.as_ref(),
+    use bridge::ConnectTarget;
+    let published = match launcher_host::launcher_core::target_for(address) {
+        ConnectTarget::Server(endpoint) => endpoint == address,
+        ConnectTarget::Gathering(_) | ConnectTarget::Friend(_) => address.trim() == address,
+        ConnectTarget::Realm(_) | ConnectTarget::Lan(_) | ConnectTarget::WorldInvite(_) => false,
     };
-    (published.map(String::as_str) == Some(address)).then_some(target.destination)
+    published.then(|| presence_target(address, false).destination)
 }
 
 #[cfg(test)]
@@ -158,11 +182,7 @@ mod tests {
         );
         assert_eq!(
             presence_target("friend_xuid/2535400000000000", false),
-            joinable(
-                Destination::FriendWorld,
-                "friend_xuid/2535400000000000",
-                None
-            )
+            private(Destination::FriendWorld, None)
         );
         let invite = launcher::menu::social::WorldInvite::address(7);
         assert_eq!(

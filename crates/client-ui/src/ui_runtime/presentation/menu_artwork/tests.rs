@@ -196,7 +196,6 @@ fn social_queues_gamerpics_in_drawer_order_only_while_signed_in() {
         members: String::new(),
         xuid: "3".into(),
         max_members: 0,
-        destination: Default::default(),
     }]
     .into();
     let social = Arc::make_mut(&mut view.social);

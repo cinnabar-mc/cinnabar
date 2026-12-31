@@ -117,6 +117,7 @@ fn retirement_closes_old_ingress_and_releases_payloads_off_the_transition_thread
             player_rotation: [0.0, 180.0],
             session_generation: simulation_clock::identity::SessionGeneration::new(1),
             identity: Default::default(),
+            friend_destination: None,
             world: protocol::WorldBootstrap {
                 local_player_unique_id: 1,
                 local_player_runtime_id: 1,

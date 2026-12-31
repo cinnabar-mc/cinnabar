@@ -3,12 +3,29 @@
 use std::{collections::HashSet, sync::Arc, time::SystemTime};
 
 use launcher::menu::{
-    MenuScreen,
+    MenuAction, MenuScreen,
     social::{WorldInvite, matching_world_invites},
 };
 use launcher_host::account_control::AccountControl;
 
 use super::MenuRuntime;
+
+/// Where focus goes as controls leave: its own control, else the next one of its kind, else the next
+/// one left, else the last one before it.
+fn retained_focus(before: &[MenuAction], focused: usize, after: &[MenuAction]) -> usize {
+    let place = |action: &MenuAction| after.iter().position(|left| left == action);
+    let Some(action) = before.get(focused) else {
+        return after.len(); // nothing had focus
+    };
+    let (earlier, later) = before.split_at(focused);
+    let alike =
+        |other: &&MenuAction| std::mem::discriminant(*other) == std::mem::discriminant(action);
+    place(action)
+        .or_else(|| later.iter().filter(alike).find_map(place))
+        .or_else(|| later.iter().find_map(place))
+        .or_else(|| earlier.iter().rev().find_map(place))
+        .unwrap_or(after.len())
+}
 
 /// The invites one account was already told about. It outlives the core, whose restart lists the
 /// same invites again.
@@ -20,7 +37,7 @@ pub(super) struct InviteNotices {
 
 impl MenuRuntime {
     /// Sends the player's dismissals, installs the core's newest list and marks the invites an open
-    /// drawer shows as seen.
+    /// drawer lists as seen, except those its search hides.
     pub(super) fn sync_world_invites(&mut self, control: &mut dyn AccountControl) {
         for invite in std::mem::take(&mut self.catalog.social.dismissals) {
             control.dismiss_world_invite(&invite);
@@ -37,7 +54,8 @@ impl MenuRuntime {
             self.set_world_invites(invites);
         }
         if self.nav.visible && self.nav.screen == MenuScreen::Friends {
-            let shown = self.shown_world_invites("").map(|invite| invite.id);
+            let query = self.text.friend_query.as_str();
+            let shown = self.shown_world_invites(query).map(|invite| invite.id);
             let shown: Vec<_> = shown.collect();
             self.catalog.invite_notices.seen.extend(shown);
         }
@@ -57,13 +75,22 @@ impl MenuRuntime {
         if self.catalog.social.state.invites == invites {
             return;
         }
-        let focused = self.focus_actions().get(self.nav.focused).copied();
+        let before = self.focus_actions();
+        let listed: HashSet<u64> = invites.iter().map(|invite| invite.id).collect();
         Arc::make_mut(&mut self.catalog.social.state).invites = invites;
-        let actions = self.focus_actions();
-        self.nav.focused = actions
-            .iter()
-            .position(|action| Some(*action) == focused)
-            .unwrap_or_else(|| self.nav.focused.min(actions.len().saturating_sub(1)));
+        // A drawn drawer takes its order from the last paint, which still holds the rows that left.
+        self.nav
+            .navigation_focus
+            .forget_painted(MenuScreen::Friends, |action| match action {
+                MenuAction::JoinWorldInvite(id) | MenuAction::DismissWorldInvite(id) => {
+                    !listed.contains(&id)
+                }
+                _ => false,
+            });
+        let after = self.focus_actions();
+        if before != after {
+            self.nav.focused = retained_focus(&before, self.nav.focused, &after);
+        }
     }
 
     /// The invites matching `query` that the drawer shows, so focus and joins agree.

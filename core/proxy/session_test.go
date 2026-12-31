@@ -517,7 +517,9 @@ func testSessionServerHandsOffAndRelaysARealJoin(t *testing.T) {
 	newTestSessionServer(t, dir, func(server *sessionServer) {
 		server.transfers = transfers
 		server.prepared.resolveTarget = func(context.Context) (*resolvedUpstreamTarget, error) {
-			return &resolvedUpstreamTarget{network: upstreamNetwork, offline: true}, nil
+			return &resolvedUpstreamTarget{
+				network: upstreamNetwork, offline: true, friendDestination: bridgecontract.FriendDestinationRealm,
+			}, nil
 		}
 	})
 	upstreamDone := make(chan *minecraft.Conn, 1)
@@ -547,7 +549,8 @@ func testSessionServerHandsOffAndRelaysARealJoin(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !handoff.PacksRequired || len(handoff.Packs) != 1 || handoff.Packs[0].UUID != pack.UUID().String() ||
-		handoff.Packs[0].Size != uint64(pack.Size()) || handoff.Identity.DisplayName != "Steve" {
+		handoff.Packs[0].Size != uint64(pack.Size()) || handoff.Identity.DisplayName != "Steve" ||
+		handoff.FriendDestination != bridgecontract.FriendDestinationRealm {
 		t.Fatalf("handoff = %+v", handoff)
 	}
 	if meta := handoff.PackMetadata; meta == nil || !meta.OfferRequired || handoff.StackRequired == nil || !*handoff.StackRequired || meta.Experiments == nil || len(meta.Experiments) != 0 {

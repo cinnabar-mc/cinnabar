@@ -15,7 +15,6 @@ fn social_search_only_offers_the_first_resolvable_world_per_host() {
         gamertag: "Host".into(),
         members: String::new(),
         max_members: 0,
-        destination: Default::default(),
     });
     let signed_in = AuthState::Authenticated;
     assert_eq!(
@@ -60,7 +59,6 @@ fn view() -> MenuView {
         world_name: "Arena".into(),
         members: String::new(),
         max_members: 0,
-        destination: Default::default(),
     }]
     .into();
     std::sync::Arc::make_mut(&mut view.social).set_people(Some(vec![

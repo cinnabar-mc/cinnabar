@@ -313,7 +313,6 @@ pub(super) fn friend_card(friend: &Friend) -> MenuFriendCard {
         members,
         xuid: friend.xuid.clone(),
         max_members: friend.max_members,
-        destination: friend.destination,
     }
 }
 

@@ -47,6 +47,9 @@ func TestWorldInviteJoinsAnInviteOnlyWorldAndLeavesBeforeClosingXbox(t *testing.
 	if data.ServerAddress != "" || strings.Contains(target.address, invite.Handle.String()) {
 		t.Errorf("login names the invite: %q, %q", data.ServerAddress, target.address)
 	}
+	if target.friendDestination != "" {
+		t.Errorf("a private invite reported %q, which friends may follow", target.friendDestination)
+	}
 	if err := target.close(); err != nil {
 		t.Fatal(err)
 	}

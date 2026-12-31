@@ -44,7 +44,6 @@ fn menu() -> MenuRuntime {
         members: "1/8".into(),
         xuid: "fixture-friend".into(),
         max_members: 8,
-        destination: Default::default(),
     }]
     .into();
     menu.set_local_worlds(vec![LocalWorldCard {

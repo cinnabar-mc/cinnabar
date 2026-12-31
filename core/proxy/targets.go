@@ -167,6 +167,10 @@ type resolvedUpstreamTarget struct {
 	hostOffline     bool // offline only because this host accepts no online login; transfers log in online
 	lanFallback     bool // a LAN host that also admits self-signed login when account services fail
 	realm           bool // vanilla words a failed Realm join as its own
+
+	// friendDestination is the contract's FriendDestination a joined friend was playing; empty for
+	// any other target.
+	friendDestination string
 }
 
 // realmJoinError marks a failure while joining a Realm.
@@ -302,8 +306,9 @@ func (s targetServices) lookupRealmTarget(ctx context.Context, address string, a
 	return newNetherNetTarget(id, account, logger), nil
 }
 
-// resolveFriendTarget refreshes activities at join time. Only a P2P session retains the Xbox client.
-func (s targetServices) resolveFriendTarget(ctx context.Context, address string, account *authcache.Account, logger *slog.Logger, trust minecraft.ServerTrust, relay *joinRelay) (*resolvedUpstreamTarget, error) {
+// resolveFriendTarget refreshes activities at join time and names the kind it found on the target.
+// Only a P2P session retains the Xbox client.
+func (s targetServices) resolveFriendTarget(ctx context.Context, address string, account *authcache.Account, logger *slog.Logger, trust minecraft.ServerTrust, relay *joinRelay) (found *resolvedUpstreamTarget, err error) {
 	xuid := strings.TrimSpace(address[len(friendTargetPrefix):])
 	if separator := strings.IndexByte(xuid, ':'); separator >= 0 {
 		xuid = xuid[:separator]
@@ -329,8 +334,13 @@ func (s targetServices) resolveFriendTarget(ctx context.Context, address string,
 	if index < 0 {
 		return nil, fmt.Errorf("friend world %q is no longer joinable", xuid)
 	}
-	world := worlds[index].World
-	switch worlds[index].Kind {
+	world, kind := worlds[index].World, worlds[index].Kind
+	defer func() {
+		if found != nil {
+			found.friendDestination = kind.Destination()
+		}
+	}()
+	switch kind {
 	case catalog.FriendRealm:
 		return s.resolveRealmTarget(ctx, realmTargetPrefix+strconv.FormatInt(world.RealmID, 10), account, logger)
 	case catalog.FriendExperience:

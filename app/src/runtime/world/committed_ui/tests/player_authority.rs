@@ -509,6 +509,7 @@ fn actual_stale_bootstrap_is_noop_but_current_failed_setup_retires_ability_evide
             .try_send(NetworkControlEvent::Bootstrap {
                 player_rotation: [0.0, 180.0],
                 identity: Default::default(),
+                friend_destination: Some(bridge::FriendDestination::World),
                 session_generation: simulation_clock::identity::SessionGeneration::new(generation),
                 world: WorldBootstrap {
                     dimension: 0,
@@ -555,9 +556,20 @@ fn actual_stale_bootstrap_is_noop_but_current_failed_setup_retires_ability_evide
             })
             .unwrap();
         app.insert_resource(handle);
+        let friend = format!("{}2535", launcher::menu::FRIEND_ADDRESS_PREFIX);
+        app.insert_resource(
+            crate::session::SessionController::default().with_address(Some(&friend)),
+        );
         let mut schedule = Schedule::default();
         schedule.add_systems((receive_network_events, drain_committed_ui_before_authority).chain());
         schedule.run(app.world_mut());
+        // Discord may offer the friend's world only once this session's own core confirmed it.
+        let presence = app
+            .world()
+            .resource::<crate::session::SessionController>()
+            .presence_target();
+        let join = presence.unwrap().join.as_ref();
+        assert_eq!(join, (generation == 1).then_some(&friend));
         if generation < 2 {
             assert_eq!(
                 app.world()

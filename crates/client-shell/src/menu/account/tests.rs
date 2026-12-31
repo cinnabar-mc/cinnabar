@@ -25,7 +25,6 @@ fn a_catalog_error_fails_and_keeps_only_the_worlds_of_its_own_service() {
         xuid: "1".into(),
         members: 1,
         max_members: 8,
-        destination: Default::default(),
     };
     let mut menu = MenuRuntime::new(true, 2, "Player".into());
     menu.apply_catalog(CatalogFile {

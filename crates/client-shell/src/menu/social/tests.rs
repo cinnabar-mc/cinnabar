@@ -36,7 +36,6 @@ impl AccountControl for Core {
                 world_name: "Arena".into(),
                 members: String::new(),
                 max_members: 0,
-                destination: Default::default(),
             }]
         })
     }

@@ -141,6 +141,13 @@ impl SessionController {
         self.slot.destination()?.presence.as_ref()
     }
 
+    /// Applies what the core of session `generation` found a joined friend playing.
+    pub(crate) fn confirm_friend(&mut self, generation: u64, found: bridge::FriendDestination) {
+        if generation == self.generation {
+            self.slot.confirm_friend(found);
+        }
+    }
+
     pub(crate) fn status(&self) -> SessionStatus {
         self.slot.status()
     }

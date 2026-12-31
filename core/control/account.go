@@ -90,8 +90,6 @@ type Friend struct {
 	MaxMembers int    `json:"max_members"`
 	HandleID   string `json:"handle_id,omitempty"`
 	Address    string `json:"address,omitempty"`
-	// Destination is one of the bridge contract's FriendDestination values.
-	Destination string `json:"destination,omitempty"`
 }
 
 // AuthV1 is the sign-in state; secrets and raw errors never appear in it.

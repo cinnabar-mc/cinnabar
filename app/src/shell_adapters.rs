@@ -100,8 +100,9 @@ fn hud_readable(world: &ClientWorld, menu: &MenuRuntime, runtime: &UiRuntimeReso
         && !menu.is_visible()
 }
 
-/// Toasts each world invite once, when the player can first read it. One already seen in the Social
-/// drawer, dismissed or expired by then never shows.
+/// Toasts each world invite once, when the player can first read it; those a full queue would push
+/// out wait for room. One already seen in the Social drawer, dismissed or expired by then never
+/// shows.
 fn announce_world_invites(
     world: &ClientWorld,
     menu: &mut MenuRuntime,
@@ -111,7 +112,9 @@ fn announce_world_invites(
     if !hud_readable(world, menu, runtime) {
         return;
     }
-    while let Some(sender) = menu.take_world_invite_notice() {
+    while runtime.hud().toasts().len() < ui::MAX_TOASTS
+        && let Some(sender) = menu.take_world_invite_notice()
+    {
         runtime.push_client_toast(
             "World invite".into(),
             format!("{sender} invited you to play. Open Cinnabar Social to join.").into(),
@@ -271,6 +274,33 @@ mod tests {
             assert_eq!(shown.len(), 1);
             assert!(shown[0].contains("Alex invited you"), "{shown:?}");
         }
+    }
+
+    /// The queue drops its oldest toast when full, which would lose invites marked as announced.
+    #[test]
+    fn more_invites_than_the_toast_queue_holds_wait_for_room() {
+        let world = loaded_world();
+        let mut menu = MenuRuntime::new(false, 2, "Player".to_owned());
+        let mut ui = UiRuntimeResource(client_ui::ui_runtime::UiRuntime::new(1));
+        let senders: Vec<_> = (0..ui::MAX_TOASTS + 3)
+            .map(|sender| format!("Player{sender}"))
+            .collect();
+        let names: Vec<_> = senders.iter().map(String::as_str).collect();
+        set_world_invites(&mut menu, &names);
+        let mut shown = std::collections::BTreeSet::new();
+        let mut now = 1;
+        for expected in [ui::MAX_TOASTS, 3, 0] {
+            announce_world_invites(&world, &mut menu, &mut &mut ui, now);
+            assert_eq!(ui.hud().toasts().len(), expected);
+            shown.extend(ui.hud().toasts().iter().map(|toast| toast.message.clone()));
+            now = ui
+                .hud()
+                .toasts()
+                .back()
+                .map_or(now, |last| last.expires_millis);
+            ui.expire_hud(now);
+        }
+        assert_eq!(shown.len(), senders.len());
     }
 
     /// A notice taken behind a cover would expire before the host could read it.

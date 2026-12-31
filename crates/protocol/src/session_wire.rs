@@ -143,6 +143,9 @@ pub struct SessionHandoff {
     /// when the core is not tracing.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub trace_conn: u64,
+    /// What a joined friend was playing; absent unless the target was a friend.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub friend_destination: Option<bridge::FriendDestination>,
     /// Every packet the core received through StartGame, in order; StartGame is last.
     #[serde(skip)]
     pub startup: Vec<Bytes>,

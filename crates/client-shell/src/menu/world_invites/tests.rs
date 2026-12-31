@@ -197,10 +197,10 @@ fn each_invite_is_announced_once_unless_the_player_already_saw_it() {
     menu.activate(MenuAction::DismissWorldInvite(5));
     assert!(notices(&mut menu).is_empty());
 
-    // A restarted core lists the same invites under a new generation.
+    // A restarted core lists the same invites under a new generation, with the drawer closed.
+    menu.activate(MenuAction::AddBack);
     core.generation = 0;
     deliver(&mut menu, &mut core, vec![invite(4, None), invite(3, None)]);
-    menu.activate(MenuAction::AddBack);
     assert!(notices(&mut menu).is_empty());
 }
 
@@ -239,4 +239,102 @@ fn an_expired_sign_in_hides_invites_everywhere() {
     menu.sync_account_control(&mut core);
     assert!(menu.take_join_intent().is_none() && core.dismissed.is_empty());
     assert!(notices(&mut menu).is_empty());
+}
+
+/// The painted drawer, as the menu follows it between frames.
+struct Painted {
+    presentation: Box<client_ui::ui_runtime::presentation::UiPresentationRuntime>,
+    player: player_state::PlayerState,
+}
+
+impl Painted {
+    fn new() -> Self {
+        Self {
+            presentation: Box::new(client_ui::test_support::mini_engine_presentation()),
+            player: player_state::PlayerState::new(1),
+        }
+    }
+
+    /// Paints a frame, lets the menu adopt its focus order and returns the focused control.
+    fn frame(&mut self, menu: &mut MenuRuntime) -> Option<MenuAction> {
+        let view = menu.view();
+        client_ui::test_support::draw_menu_actions(&self.player, &mut self.presentation, &view);
+        menu.refresh_presented_focus(&self.presentation);
+        menu.view().focused_action
+    }
+}
+
+/// Focus follows the last paint, which still lists a dismissed row; losing it there lands on Close,
+/// and a second press then shuts the drawer.
+#[test]
+fn dismissing_in_a_painted_drawer_moves_focus_to_the_next_dismiss_then_past_the_invites() {
+    let mut core = Core::default();
+    let mut menu = paused(
+        &mut core,
+        vec![invite(1, None), invite(2, None), invite(3, None)],
+    );
+    open_drawer(&mut menu);
+    let mut painted = Painted::new();
+    painted.frame(&mut menu);
+    assert_eq!(rows(&menu).len(), 6, "the paint publishes every row");
+    menu.focus_pointer(MenuAction::DismissWorldInvite(1));
+    for next in [2, 3] {
+        menu.activate_focused();
+        let next = Some(MenuAction::DismissWorldInvite(next));
+        assert_eq!(menu.view().focused_action, next);
+        assert_eq!(painted.frame(&mut menu), next);
+    }
+    menu.activate_focused();
+    assert_eq!(painted.frame(&mut menu), Some(MenuAction::SearchFriends));
+    assert_eq!(menu.screen(), MenuScreen::Friends);
+    menu.sync_account_control(&mut core);
+    assert_eq!(core.dismissed, [1, 2, 3]);
+}
+
+#[test]
+fn a_painted_drawer_keeps_focus_as_invites_arrive_and_expire() {
+    let mut core = Core::default();
+    let mut menu = paused(&mut core, vec![invite(2, Some(50)), invite(1, None)]);
+    open_drawer(&mut menu);
+    let mut painted = Painted::new();
+    painted.frame(&mut menu);
+    let join = MenuAction::JoinWorldInvite(1);
+    menu.focus_pointer(join);
+    deliver(
+        &mut menu,
+        &mut core,
+        vec![invite(3, None), invite(2, Some(50)), invite(1, None)],
+    );
+    assert_eq!(painted.frame(&mut menu), Some(join));
+    menu.expire_world_invites(at(50));
+    assert_eq!(menu.view().focused_action, Some(join));
+    assert_eq!(painted.frame(&mut menu), Some(join));
+}
+
+#[test]
+fn an_invite_the_search_hides_is_still_announced() {
+    let mut core = Core::default();
+    let mut menu = paused(&mut core, Vec::new());
+    open_drawer(&mut menu);
+    menu.activate(MenuAction::SearchFriends);
+    menu.edit_text("gamer1");
+    deliver(&mut menu, &mut core, vec![invite(2, None), invite(1, None)]);
+    menu.activate(MenuAction::AddBack);
+    assert_eq!(notices(&mut menu), ["gamer2"]);
+}
+
+/// A full toast queue leaves invites waiting, which must not outlive their expiry or account.
+#[test]
+fn waiting_notices_end_with_their_invite_or_account() {
+    let mut core = Core::default();
+    let mut menu = paused(
+        &mut core,
+        vec![invite(3, None), invite(2, Some(50)), invite(1, None)],
+    );
+    assert_eq!(menu.take_world_invite_notice().as_deref(), Some("gamer1"));
+    menu.expire_world_invites(at(50));
+    core.generation += 1;
+    core.xuid = "200";
+    deliver(&mut menu, &mut core, vec![invite(4, None)]);
+    assert_eq!(notices(&mut menu), ["gamer4"]);
 }

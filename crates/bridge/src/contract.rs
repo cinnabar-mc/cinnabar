@@ -595,7 +595,7 @@ pub enum ConnectTarget {
     WorldInvite(String),
 }
 
-/// What joining a friend's card leads to.
+/// What a joined friend was playing.
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 pub enum FriendDestination {
     /// A world a player hosts.

@@ -24,7 +24,6 @@ fn world() -> MenuFriendCard {
         members: "3/8 players".into(),
         xuid: "1".into(),
         max_members: 8,
-        destination: Default::default(),
     }
 }
 

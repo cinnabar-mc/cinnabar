@@ -303,7 +303,7 @@
     },
     {
       "rust_name": "FriendDestination",
-      "doc": "What joining a friend's card leads to.",
+      "doc": "What a joined friend was playing.",
       "derive": ["Clone", "Copy", "Debug", "Default", "Deserialize", "Eq", "PartialEq", "Serialize"],
       "variants": [
         {"rust_name": "World", "go_name": "FriendDestinationWorld", "value": "world", "default": true, "doc": "A world a player hosts."},

@@ -18,7 +18,6 @@ fn view() -> MenuView {
             members: String::new(),
             xuid: "1".into(),
             max_members: 0,
-            destination: Default::default(),
         },
         MenuFriendCard {
             gamertag: "Player Two".into(),
@@ -26,7 +25,6 @@ fn view() -> MenuView {
             members: String::new(),
             xuid: "2".into(),
             max_members: 0,
-            destination: Default::default(),
         },
     ]
     .into();

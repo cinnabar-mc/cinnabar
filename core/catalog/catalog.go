@@ -69,8 +69,6 @@ type Friend struct {
 	MaxMembers int    `json:"max_members"`
 	HandleID   string `json:"handle_id,omitempty"`
 	Address    string `json:"address,omitempty"`
-	// Destination is one of the bridge contract's FriendDestination values.
-	Destination string `json:"destination,omitempty"`
 }
 
 // Fetch loads the four account-backed launcher surfaces. A failure in one
@@ -282,8 +280,8 @@ const (
 	FriendRealm
 )
 
-// destination is the card's name for the kind.
-func (k FriendWorldKind) destination() string {
+// Destination is the bridge contract's FriendDestination for the kind.
+func (k FriendWorldKind) Destination() string {
 	switch k {
 	case FriendRealm:
 		return bridgecontract.FriendDestinationRealm
@@ -379,7 +377,6 @@ func friendDestination(world *p2p.World, self string, friends map[string]string)
 	card := Friend{
 		XUID: world.OwnerID, Gamertag: world.HostName, WorldName: world.WorldName,
 		Members: world.MemberCount, MaxMembers: world.MaxMemberCount,
-		Destination: kind.destination(),
 	}
 	if kind == FriendExperience {
 		card.WorldName = displayName(world.WorldName, "Featured Experience")

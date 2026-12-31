@@ -31,6 +31,19 @@ impl NavigationFocus {
             .find_map(|(painted, actions)| (*painted == screen).then_some(actions.as_slice()))
     }
 
+    /// Drops controls that left `screen` from its painted order, which the next paint replaces.
+    pub(in crate::menu) fn forget_painted(
+        &mut self,
+        screen: MenuScreen,
+        gone: impl Fn(MenuAction) -> bool,
+    ) {
+        for (painted, actions) in &mut self.painted {
+            if *painted == screen {
+                actions.retain(|action| !gone(*action));
+            }
+        }
+    }
+
     /// Newer explicit input updates the outstanding request before its validation.
     pub(in crate::menu) fn record_input(&mut self, action: Option<MenuAction>) {
         if self.pending {
