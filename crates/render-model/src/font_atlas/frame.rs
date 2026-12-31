@@ -36,6 +36,7 @@ pub struct FontAtlasFrame {
     pub vertices: Vec<FontAtlasVertex>,
     pub previous_vertices: Vec<FontAtlasVertex>,
     scratch: Vec<u8>,
+    patch_offsets: Vec<(usize, [f32; 2])>,
     /// The page and rectangle of each glyph the last accepted frame left out.
     dropped: Vec<(usize, FontRect)>,
     /// The same for the frame being prepared.
@@ -186,10 +187,7 @@ impl FontAtlasFrame {
                     continue;
                 };
                 for &vertex in triangle {
-                    let offset = [
-                        (i32::from(origin[0]) - i32::from(rect[0])) as f32,
-                        (i32::from(origin[1]) - i32::from(rect[1])) as f32,
-                    ];
+                    let offset = atlas_offset(origin, rect);
                     let target = &mut self.vertices[vertex as usize].atlas_offset;
                     if !target[0].is_nan() && *target != offset {
                         return Err(UiRenderRejectReason::InvalidTextureExtent);
@@ -247,10 +245,71 @@ impl FontAtlasFrame {
         Ok(())
     }
 
+    /// Patches a retained topology given the sorted dirty ranges and every font triangle
+    /// touching them. A missing slot, shared-corner conflict or edit outside the upload
+    /// ranges leaves the previous GPU mirror intact for the full planner.
+    pub fn patch_resident_glyphs(
+        &mut self,
+        input: &UiRenderInput,
+        ranges: &[std::ops::Range<usize>],
+        triangles: &[(usize, [u32; 3])],
+    ) -> bool {
+        self.patch_offsets.clear();
+        for &(index, triangle) in triangles {
+            if triangle.iter().any(|&i| i as usize >= input.vertices.len()) {
+                return false;
+            }
+            let Some(page) = self.pages.get(index) else {
+                return false;
+            };
+            let Ok(rect) = triangle_rect(input, &triangle, page.dimensions) else {
+                return false;
+            };
+            let Some(origin) = page.atlas.origin(rect) else {
+                return false;
+            };
+            let offset = atlas_offset(origin, rect);
+            for vertex in triangle {
+                let i = vertex as usize;
+                let range = ranges.partition_point(|range| range.end <= i);
+                if ranges.get(range).is_some_and(|range| range.start <= i) {
+                    self.patch_offsets.push((i, offset));
+                } else if self
+                    .previous_vertices
+                    .get(i)
+                    .is_none_or(|v| v.atlas_offset != offset)
+                {
+                    return false;
+                }
+            }
+        }
+        self.patch_offsets.sort_unstable_by_key(|&(index, _)| index);
+        if self
+            .patch_offsets
+            .windows(2)
+            .any(|w| w[0].0 == w[1].0 && w[0].1 != w[1].1)
+            || !self.patch_vertices(input, ranges)
+        {
+            return false;
+        }
+        for &(i, offset) in &self.patch_offsets {
+            self.previous_vertices[i].atlas_offset = offset;
+        }
+        true
+    }
+
     /// Retains the uploaded vertices without allocating for a warmed publication.
     pub fn commit_vertices(&mut self) {
         std::mem::swap(&mut self.vertices, &mut self.previous_vertices);
     }
+}
+
+/// Translates source texel coordinates into the resident slot.
+fn atlas_offset(origin: [u16; 2], rect: FontRect) -> [f32; 2] {
+    [
+        (i32::from(origin[0]) - i32::from(rect[0])) as f32,
+        (i32::from(origin[1]) - i32::from(rect[1])) as f32,
+    ]
 }
 
 /// Moves a dropped glyph's corner to the shared point where its triangles cover nothing.

@@ -202,3 +202,27 @@ fn forgetting_a_page_keeps_the_others_resident() {
     fonts.forget(page);
     assert_eq!(prepare(&mut fonts, &frame, &mut atlas), 1);
 }
+
+#[test]
+fn resident_glyph_patch_matches_full_preparation_and_misses_are_atomic() {
+    let (textures, page) = catalog(sheet());
+    let mut fonts = FontAtlasFrame::default();
+    let initial = input(&textures, page, &[0, 2]);
+    fonts.prepare(&initial, |_, _, _, _| {}).unwrap();
+    fonts.commit_vertices();
+    let triangles = [(page, [0, 1, 2]), (page, [0, 2, 3])];
+    let dirty = 0..4;
+    let ranges = std::slice::from_ref(&dirty);
+    let next = input(&textures, page, &[2, 2]);
+    assert!(fonts.patch_resident_glyphs(&next, ranges, &triangles));
+    fonts
+        .prepare(&next, |_, _, _, _| panic!("resident slot reuploaded"))
+        .unwrap();
+    assert_eq!(fonts.previous_vertices, fonts.vertices);
+    let before = fonts.previous_vertices.clone();
+    let missing = input(&textures, page, &[3, 2]);
+    assert!(!fonts.patch_resident_glyphs(&missing, ranges, &triangles));
+    assert_eq!(fonts.previous_vertices, before);
+    assert!(!fonts.patch_resident_glyphs(&initial, std::slice::from_ref(&(0..1)), &triangles));
+    assert_eq!(fonts.previous_vertices, before);
+}
