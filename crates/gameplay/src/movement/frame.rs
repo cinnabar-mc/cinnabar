@@ -142,7 +142,7 @@ pub struct LocomotionState {
     /// produced; [`Self::decide_frame_ticks`] sets it once per frame, before anything that
     /// depends on whether a tick runs.
     holds_ticks: bool,
-    /// The last completed tick carried a sprint control's request, not Always Sprint's.
+    /// The last completed tick's sprint-down flag, including Always Sprint.
     sprint_button_down: bool,
     /// The client got the player off its mount and no controls were read since, so a sneak press
     /// still in the frame was the one that got off.
@@ -224,8 +224,7 @@ impl LocomotionState {
         self.got_off = false;
     }
 
-    /// Whether the last completed tick had the sprint button down, which steers the touch stick
-    /// from the next frame on.
+    /// The last tick's sprint-down flag steers the touch stick even before a sprint starts.
     #[must_use]
     pub const fn sprint_button_down(&self) -> bool {
         self.sprint_button_down
@@ -743,7 +742,7 @@ impl LocomotionState {
             )
         };
         if let Some(sample) = frame.samples.last() {
-            self.sprint_button_down = sample.input.sprint_down && !always_sprint;
+            self.sprint_button_down = sample.input.sprint_down;
             if let Some(mount) = facts.mount_runtime_id
                 && frame.ride_ended
             {

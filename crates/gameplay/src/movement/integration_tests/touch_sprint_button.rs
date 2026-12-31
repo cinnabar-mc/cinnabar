@@ -127,13 +127,32 @@ fn the_sprint_button_steers_the_stick_one_tick_after_it_changes() {
     assert_eq!(phone.step(false), (WALKING, false, false));
 }
 
-/// Always Sprint asks for a sprint without steering, so the same drag keeps walking.
+/// Always Sprint steers on the same tick as the sprint button, even when both are on.
 #[test]
-fn always_sprint_never_steers_the_stick() {
-    let mut phone = TouchPlayer::new();
-    for _ in 0..3 {
+fn always_sprint_steers_the_stick_with_or_without_the_button() {
+    for hold_button in [false, true] {
+        let mut phone = TouchPlayer::new();
+        if hold_button {
+            phone.press_sprint();
+        }
         assert_eq!(phone.step(true), (WALKING, true, false));
+        for _ in 0..3 {
+            assert_eq!(phone.step(true), (STEERED, true, true));
+        }
+        if hold_button {
+            phone.fingers.release(2);
+        }
+        assert_eq!(phone.step(false), (STEERED, false, false));
+        assert_eq!(phone.step(false), (WALKING, false, false));
     }
+}
+
+#[test]
+fn always_sprint_leaves_a_purely_sideways_drag_sideways() {
+    let mut phone = TouchPlayer::new();
+    phone.step(true);
+    assert!(phone.fingers.move_to(1, [0.375, 0.5], 2));
+    assert_eq!(phone.step(true), ([[-1.0, 0.0]; 2], true, false));
 }
 
 /// A phone player who toggled sprint and crouch while dragging the stick.
