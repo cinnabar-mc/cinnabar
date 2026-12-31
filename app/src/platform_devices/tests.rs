@@ -726,6 +726,72 @@ fn closing_a_menu_does_not_reclaim_a_previous_gameplay_finger() {
     expect_mode(&mut app, InputMode::GamePad);
 }
 
+#[test]
+fn a_physical_resume_click_keeps_the_held_movement_stick_on_mobile() {
+    let _globals = ingress::lock_test_globals();
+    reset_platform_globals();
+    for android in [false, true] {
+        let (mut app, window) = mobile_app(android);
+        if android {
+            ingress::set_platform_physical_devices(1, 0);
+        }
+        let pad = app.world_mut().spawn(Gamepad::default()).id();
+        expect_mode(&mut app, InputMode::GamePad);
+        app.world_mut()
+            .write_message(RawGamepadEvent::Axis(RawGamepadAxisChangedEvent::new(
+                pad,
+                GamepadAxis::LeftStickY,
+                -1.0,
+            )));
+        expect_mode(&mut app, InputMode::GamePad);
+        let movement = |app: &App| {
+            app.world()
+                .resource::<SemanticInputSnapshot>()
+                .snapshot()
+                .unwrap()
+                .movement
+        };
+        assert_eq!(movement(&app), [0.0, -1.0]);
+
+        let menu = |app: &mut App, visible, context| {
+            app.world_mut()
+                .resource_mut::<MenuRuntime>()
+                .set_visible(visible);
+            app.world_mut()
+                .resource_mut::<SemanticInputRuntime>()
+                .set_context(context);
+        };
+        let click = |state| {
+            WindowEvent::MouseButtonInput(MouseButtonInput {
+                window,
+                button: MouseButton::Left,
+                state,
+            })
+        };
+        menu(&mut app, true, semantic_input::InputContext::UiFocused);
+        app.update();
+        app.world_mut().write_message(click(ButtonState::Pressed));
+        app.update();
+        assert_eq!(movement(&app), [0.0; 2]);
+
+        menu(&mut app, false, semantic_input::InputContext::Gameplay);
+        app.world_mut().write_message(click(ButtonState::Released));
+        app.update();
+        app.update();
+        assert_eq!(movement(&app), [0.0, -1.0]);
+        expect_mode(&mut app, InputMode::GamePad);
+        app.world_mut().write_message(click(ButtonState::Pressed));
+        expect_mode(&mut app, InputMode::KeyboardMouse);
+        assert!(
+            app.world()
+                .resource::<SemanticInputSnapshot>()
+                .phase(Action::Attack)
+                .pressed
+        );
+        reset_platform_globals();
+    }
+}
+
 /// A paired controller yields to touch and can be used again without reconnecting.
 #[test]
 fn android_and_ios_gamepads_switch_the_touch_overlay_and_gameplay_together() {

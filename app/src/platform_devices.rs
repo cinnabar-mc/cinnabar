@@ -220,6 +220,16 @@ pub(crate) fn arbitrate_gameplay_input_mode(
     } else if gamepad_active {
         InputMode::GamePad
     } else if mouse_active || keyboard_active || mice_arrived || keyboards_arrived {
+        // A menu click or key belongs to the screen. A held stick won't send a new
+        // axis event to reclaim gameplay when the screen closes.
+        if !gameplay_active
+            && effective.0 == InputMode::GamePad
+            && pads
+                .iter()
+                .any(|pad| pad.left_stick().length() > semantic_input::DEFAULT_GAMEPAD_DEADZONE)
+        {
+            return;
+        }
         InputMode::KeyboardMouse
     } else if effective.0 == InputMode::KeyboardMouse && disconnected_all_devices {
         InputMode::Touch

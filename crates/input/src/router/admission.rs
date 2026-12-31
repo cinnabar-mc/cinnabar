@@ -4,34 +4,53 @@ use super::*;
 use crate::{DesktopEvent, ModifierChord};
 
 impl SemanticInputRouter {
-    /// A click consumed by a menu can still deliver its release after cursor recapture.
-    /// Preserve desktop taps, scroll and motion, and keep touch's stricter idle check.
-    pub(super) fn desktop_idle(&self, frame: &DeviceFrame) -> bool {
-        let ignore_mouse_up = self.input_mode == InputMode::GamePad
+    /// A menu can clear a key or button before capture returns, or quarantine its hold.
+    /// Neither release starts desktop gameplay while the movement stick is active.
+    fn idle_desktop_button(&self, control: PhysicalControl, pressed: bool) -> bool {
+        if self.input_mode != InputMode::GamePad {
+            return false;
+        }
+        if QuarantinedControl::desktop(control)
+            .is_some_and(|button| self.quarantined_controls.contains(&button))
+        {
+            // Outside the transition, an ordered release can rearm a press in this batch.
+            return !pressed || self.pending_release_barrier;
+        }
+        !pressed
             && self
                 .previous_frame
                 .keyboard_mouse
                 .as_ref()
-                .is_none_or(|previous| previous.mouse_buttons.is_empty());
+                .is_none_or(|previous| match control {
+                    PhysicalControl::KeyboardUsage(key) => !previous.keys.contains(&key),
+                    PhysicalControl::MouseButton(button) => {
+                        !previous.mouse_buttons.contains(&button)
+                    }
+                    _ => false,
+                })
+    }
+
+    /// Check both the filtered sample and the original event stream for desktop activity.
+    pub(super) fn desktop_idle(&self, frame: &DeviceFrame) -> bool {
         frame.keyboard_mouse.as_ref().is_none_or(|keyboard| {
             keyboard.keys.is_empty()
                 && keyboard.mouse_buttons.is_empty()
                 && keyboard.mouse_motion == [0.0; 2]
-                && keyboard.key_edges == Default::default()
+                && keyboard.key_edges.pressed.is_empty()
                 && keyboard.mouse_edges.pressed.is_empty()
-                && (ignore_mouse_up || keyboard.mouse_edges.released.is_empty())
+                && keyboard.key_edges.released.iter().all(|&key| {
+                    self.idle_desktop_button(PhysicalControl::KeyboardUsage(key), false)
+                })
+                && keyboard.mouse_edges.released.iter().all(|&button| {
+                    self.idle_desktop_button(PhysicalControl::MouseButton(button), false)
+                })
         }) && frame.desktop_events.as_ref().is_none_or(|events| {
             !events.overflowed()
-                && events.events().iter().all(|event| {
-                    ignore_mouse_up
-                        && matches!(
-                            event,
-                            DesktopEvent::Button {
-                                control: PhysicalControl::MouseButton(_),
-                                pressed: false,
-                                ..
-                            }
-                        )
+                && events.events().iter().all(|event| match *event {
+                    DesktopEvent::Button {
+                        control, pressed, ..
+                    } => self.idle_desktop_button(control, pressed),
+                    DesktopEvent::Scroll { .. } => false,
                 })
         })
     }

@@ -147,19 +147,23 @@ fn idle_cursor_recapture_keeps_the_held_stick_until_keyboard_input() {
     assert_eq!(walking.movement, [0.0, 1.0]);
 }
 
+/// A single key or button transition in the window's ordered event stream.
+fn desktop_button(
+    control: PhysicalControl,
+    pressed: bool,
+) -> Option<semantic_input::DesktopEvents> {
+    let mut events = semantic_input::DesktopEvents::default();
+    events.push(semantic_input::DesktopEvent::Button {
+        control,
+        pressed,
+        modifiers: Default::default(),
+    });
+    Some(events)
+}
+
 #[test]
 fn releasing_the_resume_click_keeps_stick_movement_until_a_new_click() {
-    use semantic_input::{DesktopEvent, DesktopEvents};
-
-    let click = |pressed| {
-        let mut events = DesktopEvents::default();
-        events.push(DesktopEvent::Button {
-            control: PhysicalControl::MouseButton(1),
-            pressed,
-            modifiers: Default::default(),
-        });
-        Some(events)
-    };
+    let click = |pressed| desktop_button(PhysicalControl::MouseButton(1), pressed);
     let mut router = SemanticInputRouter::default();
     let mut frame = stick_frame(0.0, -1.0);
     router.set_context(InputContext::UiFocused);
@@ -194,6 +198,79 @@ fn releasing_the_resume_click_keeps_stick_movement_until_a_new_click() {
     });
     router.route(frame).unwrap();
     assert!(router.finalize().unwrap().phases[Action::Attack as usize].pressed);
+}
+
+#[test]
+fn releasing_escape_after_cursor_recapture_keeps_stick_movement() {
+    let escape = |pressed| desktop_button(PhysicalControl::KeyboardUsage(0x29), pressed);
+    // The menu clears the key state. Its release can arrive only in the ordered stream.
+    for with_key_edge in [false, true] {
+        let mut router = SemanticInputRouter::default();
+        let mut frame = stick_frame(0.0, -1.0);
+        router.set_context(InputContext::UiFocused);
+        frame.desktop_events = escape(true);
+        router.route(frame.clone()).unwrap();
+        router.set_context(InputContext::Gameplay);
+        assert_eq!(router.finalize().unwrap().movement, [0.0; 2]);
+
+        let mut keyboard = KeyboardMouseFrame {
+            activity_sequence: 2,
+            ..Default::default()
+        };
+        if with_key_edge {
+            keyboard.key_edges.released.push(0x29);
+        }
+        frame.keyboard_mouse = Some(keyboard);
+        frame.desktop_events = escape(false);
+        router.route(frame.clone()).unwrap();
+        let released = router.finalize().unwrap();
+        assert_eq!(released.movement, [0.0, -1.0]);
+        assert_eq!(released.phases[Action::Menu as usize], Default::default());
+
+        frame.desktop_events = Some(Default::default());
+        frame.keyboard_mouse.as_mut().unwrap().key_edges = Default::default();
+        router.route(frame).unwrap();
+        assert_eq!(router.finalize().unwrap().movement, [0.0, -1.0]);
+    }
+}
+
+#[test]
+fn releasing_a_sampled_resume_click_keeps_stick_movement() {
+    let click = |pressed| desktop_button(PhysicalControl::MouseButton(1), pressed);
+    for ordered_press in [false, true] {
+        let mut router = SemanticInputRouter::default();
+        let mut frame = stick_frame(0.0, -1.0);
+        router.set_context(InputContext::UiFocused);
+        router.route(frame.clone()).unwrap();
+        router.finalize().unwrap();
+
+        let mut keyboard = KeyboardMouseFrame {
+            activity_sequence: 2,
+            mouse_buttons: vec![1],
+            ..Default::default()
+        };
+        keyboard.mouse_edges.pressed.push(1);
+        if ordered_press {
+            frame.desktop_events = click(true);
+        }
+        frame.keyboard_mouse = Some(keyboard);
+        router.route(frame.clone()).unwrap();
+        router.set_context(InputContext::Gameplay);
+        let closing = router.finalize().unwrap();
+        assert_eq!(closing.movement, [0.0; 2]);
+        assert_eq!(closing.phases[Action::Attack as usize], Default::default());
+
+        frame.desktop_events = click(false);
+        let keyboard = frame.keyboard_mouse.as_mut().unwrap();
+        keyboard.activity_sequence = 3;
+        keyboard.mouse_buttons.clear();
+        keyboard.mouse_edges.pressed.clear();
+        keyboard.mouse_edges.released.push(1);
+        router.route(frame).unwrap();
+        let released = router.finalize().unwrap();
+        assert_eq!(released.movement, [0.0, -1.0]);
+        assert_eq!(released.phases[Action::Attack as usize], Default::default());
+    }
 }
 
 #[test]
