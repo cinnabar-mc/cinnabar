@@ -405,12 +405,12 @@ fn preview(physics: &LocalPhysicsController, dt: Duration) -> Option<(Vec3, DVec
     ))
 }
 
-/// Sample motion twice per refresh to reduce repeated poses on unsynchronized presents.
+/// Match the display's refresh cadence while motion is active.
 fn display_period(world: &World) -> Duration {
     let millihertz = world
         .get_resource::<crate::present_mode::DisplayRefresh>()
         .and_then(|display| display.0.refresh)
-        .map_or(120_000, actor_animation::AnimationLod::sample_millihertz);
+        .map_or(60_000, actor_animation::AnimationLod::sample_millihertz);
     Duration::from_secs_f64(1000.0 / f64::from(millihertz))
 }
 

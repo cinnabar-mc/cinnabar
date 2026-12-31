@@ -149,30 +149,8 @@ fn is_fullscreen(window: &Window) -> bool {
 /// The primary window's mode for a fullscreen preference. Where the platform only shows the
 /// app full screen, the window always fills its one display, so a windowed size never applies.
 pub fn window_mode(fullscreen: bool) -> WindowMode {
-    window_mode_for(fullscreen, fullscreen && prefers_exclusive_fullscreen())
-}
-
-/// Reads the Windows experiment once per launch, independent of saved settings.
-fn prefers_exclusive_fullscreen() -> bool {
-    static EXCLUSIVE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    cfg!(windows)
-        && *EXCLUSIVE.get_or_init(|| {
-            std::env::var_os("CINNABAR_EXCLUSIVE_FULLSCREEN")
-                .as_deref()
-                .and_then(std::ffi::OsStr::to_str)
-                .is_some_and(|value| value == "1" || value.eq_ignore_ascii_case("true"))
-        })
-}
-
-/// Fullscreen-only platforms keep their primary display even with the opt-in.
-fn window_mode_for(fullscreen: bool, exclusive: bool) -> WindowMode {
     if launcher::FULLSCREEN_ONLY {
         WindowMode::BorderlessFullscreen(MonitorSelection::Primary)
-    } else if fullscreen && exclusive {
-        WindowMode::Fullscreen(
-            MonitorSelection::Current,
-            bevy::window::VideoModeSelection::Current,
-        )
     } else if fullscreen {
         WindowMode::BorderlessFullscreen(MonitorSelection::Current)
     } else {
@@ -247,22 +225,6 @@ mod tests {
             window_mode(true)
         );
         assert_eq!(app.world().resource::<WindowChanges>().0, 1);
-    }
-
-    #[test]
-    fn exclusive_fullscreen_keeps_the_current_video_mode() {
-        assert_eq!(
-            window_mode_for(true, true),
-            WindowMode::Fullscreen(
-                MonitorSelection::Current,
-                bevy::window::VideoModeSelection::Current
-            )
-        );
-        assert_eq!(window_mode_for(false, true), WindowMode::Windowed);
-        assert_eq!(
-            window_mode_for(true, false),
-            WindowMode::BorderlessFullscreen(MonitorSelection::Current)
-        );
     }
 
     #[test]

@@ -495,9 +495,9 @@ fn walking_subject(world: &mut World) {
 }
 
 #[test]
-fn motion_period_doubles_refresh_within_sampling_bounds() {
+fn motion_period_follows_refresh_within_sampling_bounds() {
     let mut world = World::new();
-    for (refresh, samples) in [(30, 120), (75, 150), (144, 240)] {
+    for (refresh, samples) in [(30, 60), (75, 75), (144, 144), (360, 240)] {
         world.insert_resource(crate::present_mode::DisplayRefresh(
             render_model::DisplayTiming {
                 refresh: render_model::FrameRate::from_hz(refresh),
@@ -511,7 +511,7 @@ fn motion_period_doubles_refresh_within_sampling_bounds() {
     }
 }
 
-/// Exercise both sides of the first half-refresh deadline on a 75 Hz display.
+/// Exercise both sides of the first refresh deadline on a 75 Hz display.
 fn check_display_wake(world: &mut World, start: Instant) {
     world.insert_resource(crate::present_mode::DisplayRefresh(
         render_model::DisplayTiming {
@@ -519,7 +519,7 @@ fn check_display_wake(world: &mut World, start: Instant) {
             ..default()
         },
     ));
-    let deadline = start + Duration::from_secs_f64(1.0 / 150.0);
+    let deadline = start + Duration::from_secs_f64(1.0 / 75.0);
     assert!(replay(world, deadline - Duration::from_nanos(1), true));
     assert!(!replay(world, deadline, true));
 }
@@ -637,7 +637,7 @@ fn stationary_sky_with_or_without_local_actor_replays_until_tick() {
             spawn_player(world, 1);
             remember_full_frame(world);
         }
-        assert_eq!(display_period(world), Duration::from_secs_f64(1.0 / 120.0));
+        assert_eq!(display_period(world), Duration::from_secs_f64(1.0 / 60.0));
         let tick = start + simulation_clock::TICK_DURATION;
         assert!(replay(world, tick - Duration::from_micros(1), true));
         assert!(!replay(world, tick, true));

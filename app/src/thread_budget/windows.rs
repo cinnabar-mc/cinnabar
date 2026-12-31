@@ -8,13 +8,11 @@ use bevy::{
     window::{PrimaryWindow, Window},
 };
 use windows_sys::Win32::System::Threading::{
-    ABOVE_NORMAL_PRIORITY_CLASS, BELOW_NORMAL_PRIORITY_CLASS, GetCurrentProcess, GetCurrentThread,
-    GetPriorityClass, NORMAL_PRIORITY_CLASS, PROCESS_POWER_THROTTLING_CURRENT_VERSION,
+    GetCurrentProcess, GetCurrentThread, PROCESS_POWER_THROTTLING_CURRENT_VERSION,
     PROCESS_POWER_THROTTLING_EXECUTION_SPEED, PROCESS_POWER_THROTTLING_STATE,
-    ProcessPowerThrottling, SetPriorityClass, SetProcessInformation, SetThreadInformation,
-    SetThreadPriority, THREAD_POWER_THROTTLING_CURRENT_VERSION,
-    THREAD_POWER_THROTTLING_EXECUTION_SPEED, THREAD_POWER_THROTTLING_STATE,
-    THREAD_PRIORITY_ABOVE_NORMAL, ThreadPowerThrottling,
+    ProcessPowerThrottling, SetProcessInformation, SetThreadInformation, SetThreadPriority,
+    THREAD_POWER_THROTTLING_CURRENT_VERSION, THREAD_POWER_THROTTLING_EXECUTION_SPEED,
+    THREAD_POWER_THROTTLING_STATE, THREAD_PRIORITY_ABOVE_NORMAL, ThreadPowerThrottling,
 };
 
 /// Raises the calling thread one step above normal, below the audio callback. Threads it spawns
@@ -55,8 +53,6 @@ fn succeeded(result: i32, operation: &str) -> bool {
 /// Process-wide operations are replaceable so tests leave their runner untouched.
 pub(super) trait Scheduling {
     fn high_qos(&mut self, enabled: bool);
-    fn priority(&self) -> u32;
-    fn set_priority(&mut self, class: u32) -> bool;
 }
 
 #[derive(Default)]
@@ -84,48 +80,22 @@ impl Scheduling for CurrentProcess {
         };
         succeeded(result, "SetProcessInformation");
     }
-
-    fn priority(&self) -> u32 {
-        // SAFETY: The pseudo-handle names this process and needs no close.
-        let class = unsafe { GetPriorityClass(GetCurrentProcess()) };
-        if class == 0 {
-            bevy::log::debug!(error = %std::io::Error::last_os_error(), "GetPriorityClass failed");
-        }
-        class
-    }
-
-    fn set_priority(&mut self, class: u32) -> bool {
-        // SAFETY: The pseudo-handle names this process and needs no close.
-        let result = unsafe { SetPriorityClass(GetCurrentProcess(), class) };
-        succeeded(result, "SetPriorityClass")
-    }
 }
 
-/// Owns process scheduling changes for one visible, focused window interval.
+/// Owns process HighQoS for one visible, focused window interval without raising the process
+/// priority class above OS presentation and compositor workers.
 #[derive(Default, Resource)]
 pub(super) struct ProcessPerformanceBoost<S: Scheduling = CurrentProcess> {
     process: S,
     active: bool,
-    previous_priority_class: Option<u32>,
 }
 
 impl<S: Scheduling> ProcessPerformanceBoost<S> {
-    /// Restores only a priority class that this controller successfully changed.
     fn apply(&mut self, focused: bool) {
         if self.active == focused {
             return;
         }
         self.process.high_qos(focused);
-        if focused {
-            let class = self.process.priority();
-            if matches!(class, NORMAL_PRIORITY_CLASS | BELOW_NORMAL_PRIORITY_CLASS)
-                && self.process.set_priority(ABOVE_NORMAL_PRIORITY_CLASS)
-            {
-                self.previous_priority_class = Some(class);
-            }
-        } else if let Some(class) = self.previous_priority_class.take() {
-            self.process.set_priority(class);
-        }
         self.active = focused;
     }
 }
@@ -153,77 +123,35 @@ mod tests {
     use crate::thread_budget::ThreadBudget;
     use bevy::{
         app::{Startup, SubApp},
-        prelude::{App, default},
+        prelude::App,
         render::{Render, RenderApp},
     };
     use windows_sys::Win32::System::Threading::{GetThreadPriority, THREAD_PRIORITY_NORMAL};
 
     #[derive(Default)]
     struct FakeProcess {
-        class: u32,
         qos: Vec<bool>,
-        priorities: Vec<u32>,
     }
 
     impl Scheduling for &mut FakeProcess {
         fn high_qos(&mut self, enabled: bool) {
             self.qos.push(enabled);
         }
-
-        fn priority(&self) -> u32 {
-            self.class
-        }
-
-        fn set_priority(&mut self, class: u32) -> bool {
-            self.priorities.push(class);
-            self.class = class;
-            true
-        }
     }
 
     #[test]
     fn process_boost_restores_once_on_blur_and_again_on_focused_drop() {
-        for class in [NORMAL_PRIORITY_CLASS, BELOW_NORMAL_PRIORITY_CLASS] {
-            let mut process = FakeProcess { class, ..default() };
-            {
-                let mut boost = ProcessPerformanceBoost {
-                    process: &mut process,
-                    active: false,
-                    previous_priority_class: None,
-                };
-                for focused in [false, true, true, false, false, true] {
-                    boost.apply(focused);
-                }
-            }
-            assert_eq!(process.qos, [true, false, true, false]);
-            assert_eq!(
-                process.priorities,
-                [
-                    ABOVE_NORMAL_PRIORITY_CLASS,
-                    class,
-                    ABOVE_NORMAL_PRIORITY_CLASS,
-                    class
-                ]
-            );
-        }
-    }
-
-    #[test]
-    fn high_priority_launch_keeps_its_class() {
-        let mut process = FakeProcess {
-            class: windows_sys::Win32::System::Threading::HIGH_PRIORITY_CLASS,
-            ..default()
-        };
+        let mut process = FakeProcess::default();
         {
             let mut boost = ProcessPerformanceBoost {
                 process: &mut process,
                 active: false,
-                previous_priority_class: None,
             };
-            boost.apply(true);
+            for focused in [false, true, true, false, false, true] {
+                boost.apply(focused);
+            }
         }
-        assert_eq!(process.qos, [true, false]);
-        assert!(process.priorities.is_empty());
+        assert_eq!(process.qos, [true, false, true, false]);
     }
 
     /// The calling thread's priority relative to its process class.

@@ -21,8 +21,8 @@ const CENTRE_COSINE: f32 = 0.866;
 const AIM_BLOCKS: f32 = 1.5;
 /// Minimum combat cadence, also used when the display refresh is unknown.
 const FAST_HZ: u32 = 240;
-/// Allow jitter around a half-refresh draw without repeating its predecessor's pose.
-const HIGH_HOLD_FRACTION: f64 = 0.45;
+/// Allow jitter around a refresh draw without repeating its predecessor's pose.
+const HIGH_HOLD_FRACTION: f64 = 0.85;
 /// Actors per tier before the rest, sampled later and so farther away, drop a tier.
 const HIGH_BUDGET: usize = 64;
 const MEDIUM_BUDGET: usize = 64;
@@ -130,13 +130,10 @@ impl Subject {
 }
 
 impl AnimationLod {
-    /// Sample twice per refresh on unsynchronized displays, bounded by the replay cadence.
+    /// Match the display's refresh cadence within the replay sampling bounds.
     #[must_use]
     pub fn sample_millihertz(refresh: FrameRate) -> u32 {
-        refresh
-            .millihertz()
-            .saturating_mul(2)
-            .clamp(120_000, FAST_HZ * 1_000)
+        refresh.millihertz().clamp(60_000, FAST_HZ * 1_000)
     }
 
     /// Guard short draws even when the display exceeds the sampling ceiling.
@@ -530,13 +527,13 @@ fn pose_state(actor: &dyn AnimatedActor, state: &ActorRigState, context: &ActorT
 }
 
 #[test]
-fn high_tier_samples_just_before_half_refresh() {
+fn high_tier_samples_just_before_refresh() {
     for hz in [60, 75, 120] {
         let lod = AnimationLod {
             refresh: FrameRate::from_hz(hz),
-            ..AnimationLod::at_fps(1, 1, hz * 2)
+            ..AnimationLod::at_fps(1, 1, hz)
         };
-        let elapsed = Duration::from_secs_f64(0.5 / f64::from(hz)) - Duration::from_nanos(1);
+        let elapsed = Duration::from_secs_f64(1.0 / f64::from(hz)) - Duration::from_nanos(1);
         assert!(!AnimationTier::High.may_hold(elapsed, &lod));
     }
 }

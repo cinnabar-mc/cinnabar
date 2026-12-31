@@ -198,8 +198,14 @@ fn render(world: &mut World, replay: &mut Replay, frame_started: Instant) -> Opt
         return None;
     }
     let gate = state.gate.get_or_insert_with(|| Gate::new(world));
+    let surface_profiler = world
+        .get_resource::<RuntimeStageProfiler>()
+        .filter(|p| p.active())
+        .cloned();
     let (mut window, mut surface) = windows.single_mut(world).ok()?;
-    let frame = surface.try_acquire_direct_swapchain(&mut window, &device)?;
+    let frame = timed(surface_profiler, RuntimeStage::SurfacePreparation, || {
+        surface.try_acquire_direct_swapchain(&mut window, &device)
+    })?;
     let color = frame.texture.create_view(&wgpu::TextureViewDescriptor {
         format: Some(surface.output_format()),
         ..default()
