@@ -20,7 +20,7 @@ const MAX_LICENSES_BYTES: usize = 128;
 
 /// What one component file declares about itself.
 pub struct Declarations {
-    /// Includes what an embedded package's manifest asks for.
+    /// An embedded package's manifest decides the permissions a manifest can ask for.
     /// Absence means undeclared, rather than a request for every supported capability.
     /// A malformed request stays an error so it never reads as undeclared.
     pub requested: Result<Option<ModGrants>>,
@@ -135,9 +135,8 @@ pub(crate) fn bounded_declarations(bytes: &[u8]) -> Result<Declarations> {
     };
     let requested = match packages.as_slice() {
         [data] => requested.and_then(|request| {
-            let mut request = request.unwrap_or_default();
-            request.include(&ModGrants::from_manifest(&embedded_manifest(data)?));
-            Ok(Some(request))
+            let request = request.unwrap_or_default();
+            Ok(Some(request.requested_with(&embedded_manifest(data)?)))
         }),
         _ => requested,
     };

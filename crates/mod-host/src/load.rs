@@ -445,6 +445,28 @@ impl ModGrants {
         }
     }
 
+    /// This request with the manifest's own permissions replacing its requests for them, as
+    /// [`Self::with_manifest`] later admits them. Either may ask for the settings file.
+    pub(crate) fn requested_with(self, manifest: &ModManifest) -> Self {
+        let asked = Self::from_manifest(manifest);
+        Self {
+            screen: asked.screen,
+            world_draw: asked.world_draw,
+            entity_observe: asked.entity_observe,
+            entity_highlight: asked.entity_highlight,
+            render_through_walls: asked.render_through_walls,
+            render_material: asked.render_material,
+            render_post: asked.render_post,
+
+            items: asked.items,
+            recipes: asked.recipes,
+            keys: asked.keys,
+            inventory: asked.inventory,
+            settings: asked.settings || self.settings,
+            ..self
+        }
+    }
+
     /// What a package's manifest asks for.
     pub fn from_manifest(manifest: &ModManifest) -> Self {
         let asks = |permission| manifest.permissions.contains(&permission);

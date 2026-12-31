@@ -324,6 +324,30 @@ fn an_embedded_package_is_verified_like_a_directory_package() {
     assert_eq!(admitted.component, component);
     assert_eq!(admitted.files.templates["ui/overlay.json"], TEMPLATE);
 
+    // The manifest decides its own permissions; other requests keep the component's word.
+    let mut source = component.clone();
+    section(
+        &mut source,
+        mod_api::PACKAGE_SECTION,
+        &package(&component, TEMPLATE, &[overlay]),
+    );
+    section(
+        &mut source,
+        crate::REQUESTED_GRANTS_SECTION,
+        br#"{"world_draw":true,"hud":true}"#,
+    );
+    assert_eq!(
+        crate::declarations_snapshot(&source)
+            .unwrap()
+            .requested
+            .unwrap(),
+        Some(crate::ModGrants {
+            screen: true,
+            hud: true,
+            ..Default::default()
+        })
+    );
+
     for (reason, data) in [
         (
             "mod.wasm does not match",

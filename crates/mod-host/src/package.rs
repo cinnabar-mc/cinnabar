@@ -75,15 +75,23 @@ impl Package {
     /// imports like any other component.
     pub fn to_single_file(dir: &Path) -> Result<Vec<u8>> {
         let package = Self::read(dir)?;
+        ensure!(
+            package.component.starts_with(b"\0asm"),
+            "{COMPONENT} is not a binary component"
+        );
         let manifest = Directory::open(dir)
             .context("open mod package directory")?
             .read(Path::new(MANIFEST), MAX_MANIFEST_BYTES)?;
+        // A manifest may list a texture twice; the section holds each file once.
         let templates = package.files.templates.iter();
         let textures = package.files.textures.iter();
+        let files: BTreeMap<_, _> = templates
+            .chain(textures.map(|(path, bytes)| (path, bytes)))
+            .collect();
         let mut data = Vec::new();
         MANIFEST.encode(&mut data);
         manifest.as_slice().encode(&mut data);
-        for (path, bytes) in templates.chain(textures.map(|(path, bytes)| (path, bytes))) {
+        for (path, bytes) in files {
             path.as_str().encode(&mut data);
             bytes.as_slice().encode(&mut data);
         }

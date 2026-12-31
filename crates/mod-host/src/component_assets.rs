@@ -1,9 +1,6 @@
 //! Optional static presentation data admitted separately from executable component bytes.
 
-use crate::{
-    MAX_COMPONENT_BYTES, MAX_COMPONENT_SOURCE_BYTES,
-    package::{MAX_PACKAGE_BYTES, Package},
-};
+use crate::{MAX_COMPONENT_BYTES, MAX_COMPONENT_SOURCE_BYTES, package::Package};
 use anyhow::{Context, Result, bail, ensure};
 use std::{borrow::Cow, collections::BTreeSet, io::Read, sync::Arc};
 use ui::mod_panel::{PanelBundle, ValidPanelBundle};
@@ -163,10 +160,7 @@ impl<'a> ComponentAssets<'a> {
                         assets.title = Some(Arc::from(title));
                     } else if name == mod_api::PACKAGE_SECTION {
                         ensure!(unread.package.is_none(), "duplicate embedded package");
-                        ensure!(
-                            data.len() <= MAX_PACKAGE_BYTES,
-                            "embedded package exceeds byte limit"
-                        );
+                        // The source ceiling bounds the section, and reading it bounds its files.
                         unread.package = Some(data);
                     } else if name == mod_api::ICON_SECTION {
                         // Library-only metadata: its content never fails a load.
