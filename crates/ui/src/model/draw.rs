@@ -96,7 +96,7 @@ impl FrameAffine {
     }
 
     /// Maps each vertex's screen position, preserving its homogeneous `clip_w`.
-    fn apply(&self, vertices: &mut [UiVertex]) {
+    pub(super) fn apply(&self, vertices: &mut [UiVertex]) {
         let [a, b, c, d] = self.linear;
         for vertex in vertices {
             if vertex.style_flags & render_api::UI_STYLE_MODEL_VERTEX != 0 {
@@ -616,19 +616,7 @@ fn emit_text(
             if is_empty(glyph_bounds) {
                 continue;
             }
-            let glyph_color = style_color(glyph.style.color, color, effects.palette);
-            let glyph_color = if glyph.rendering == assets::FontRendering::Coverage
-                && assets::is_private_use_glyph(glyph.resolved_codepoint)
-            {
-                [255, 255, 255, glyph_color[3]]
-            } else {
-                glyph_color
-            };
-            let glyph_color = if shadowed {
-                shadow_color(glyph_color)
-            } else {
-                glyph_color
-            };
+            let glyph_color = effects.glyph_color(glyph, color, shadowed);
             // §k swaps to a same-width raster, stable within a frame
             // (so both passes agree) and animated across frames.
             let (page, uv) = effects.glyph_raster(glyph, index, layout_id);
@@ -663,6 +651,18 @@ fn emit_text(
 }
 
 impl TextEffects<'_> {
+    /// Resolve pack formatting and private-use coverage before tinting the shadow pass.
+    pub(super) fn glyph_color(self, glyph: &GlyphQuad, color: [u8; 4], shadowed: bool) -> [u8; 4] {
+        let tint = if glyph.rendering == assets::FontRendering::Coverage
+            && assets::is_private_use_glyph(glyph.resolved_codepoint)
+        {
+            [255, 255, 255, color[3]]
+        } else {
+            style_color(glyph.style.color, color, self.palette)
+        };
+        if shadowed { shadow_color(tint) } else { tint }
+    }
+
     /// The `(page, uv)` to draw for one glyph: a same-width scramble target when
     /// obfuscated and a pool is present, otherwise the glyph's own raster.
     pub fn glyph_raster(self, glyph: &GlyphQuad, index: usize, layout_id: u64) -> (u16, [u16; 4]) {
