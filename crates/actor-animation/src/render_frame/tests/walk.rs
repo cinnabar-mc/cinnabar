@@ -41,39 +41,56 @@ fn first_person_walk_distance_follows_the_step_at_the_physics_fraction() {
         ..Default::default()
     };
     store.advance_tick(&actors, None, Some(1), true, true, |_| context.clone());
-    for (physics, actor) in [(0.0, 0.9), (0.25, 0.99), (0.5, 0.0), (1.0, 0.2)] {
-        let step = LocalSwingMotionSample {
-            tick: 1,
-            delta: [0.0, 0.0, 0.2],
-            yaw: 0.0,
-            jumping: false,
-            progress: LocalSwingProgress {
-                frame_alpha: Some(physics),
-                ..Default::default()
-            },
-        };
-        store.sync_local_swing_motion(1, authority, [step]);
-        if physics == 0.0 {
-            store.advance_tick(&actors, None, Some(1), true, false, |_| context.clone());
+    let steps = [(1, 0.25_f32), (2, 0.0), (3, 0.25), (4, -0.05)];
+    let fractions = [(0.0, 0.9), (0.25, 0.99), (0.5, 0.0), (1.0, 0.2)];
+    let poses = steps.map(|(tick, delta)| {
+        fractions.map(|(physics, actor)| {
+            let step = LocalSwingMotionSample {
+                tick,
+                delta: [0.0, 0.0, delta],
+                yaw: 0.0,
+                jumping: false,
+                progress: LocalSwingProgress {
+                    frame_alpha: Some(physics),
+                    ..Default::default()
+                },
+            };
+            store.sync_local_swing_motion(1, authority, [step]);
+            if physics == 0.0 {
+                store.advance_tick(&actors, None, Some(1), true, false, |_| context.clone());
+            }
+            let mut budget = MAX_MOLANG_OPS_PER_RENDER_FRAME;
+            let layers = store
+                .render_layers(&actors[&1], actor, [0.0; 2], [0.0; 3], &mut budget, false)
+                .unwrap();
+            let layer = &layers.render[0];
+            let rig = store.get(1).unwrap();
+            let y = |bones: &[BoneTransform]| bones[0].translation_scale[1];
+            let (from, to) = if layer.pose.is_empty() {
+                (y(rig.previous), y(rig.current))
+            } else {
+                (y(&layer.previous_pose), y(&layer.pose))
+            };
+            from + (to - from) * actor
+        })
+    });
+    let stop_jump = poses[1][0] - poses[0][3];
+    let reverse_jump = poses[3][0] - poses[2][3];
+    assert!(
+        stop_jump.abs() < 1e-5 && reverse_jump.abs() < 1e-5,
+        "walk phase jumps at tick boundaries: stop {stop_jump}, reverse {reverse_jump}"
+    );
+    let mut travel = 0.0;
+    for ((tick, delta), samples) in steps.into_iter().zip(poses) {
+        let step = delta.abs();
+        for ((physics, _), drawn) in fractions.into_iter().zip(samples) {
+            let expected = render_api::BEDROCK_112.walk_gain * (travel + step * physics);
+            assert!(
+                (drawn - expected).abs() < 1e-5,
+                "tick {tick}, physics {physics}: {drawn} vs {expected}"
+            );
         }
-        let mut budget = MAX_MOLANG_OPS_PER_RENDER_FRAME;
-        let layers = store
-            .render_layers(&actors[&1], actor, [0.0; 2], [0.0; 3], &mut budget, false)
-            .unwrap();
-        let layer = &layers.render[0];
-        let rig = store.get(1).unwrap();
-        let y = |bones: &[BoneTransform]| bones[0].translation_scale[1];
-        let (from, to) = if layer.pose.is_empty() {
-            (y(rig.previous), y(rig.current))
-        } else {
-            (y(&layer.previous_pose), y(&layer.pose))
-        };
-        let drawn = from + (to - from) * actor;
-        let expected = render_api::BEDROCK_112.walk_gain * 0.2 * (1.0 + physics);
-        assert!(
-            (drawn - expected).abs() < 1e-5,
-            "physics {physics}: {drawn} vs {expected}"
-        );
+        travel += step;
     }
 }
 

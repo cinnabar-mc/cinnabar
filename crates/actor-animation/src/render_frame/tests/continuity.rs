@@ -136,14 +136,14 @@ fn installed_wooden_spear_walk_reaches_one_smooth_peak_with_bobbing_enabled() {
             ..Default::default()
         };
         let mut x = Vec::new();
-        for step in 0..=30 {
+        for step in 0..=31 {
             let actor = actors.get_mut(&LOCAL).unwrap();
             actor.previous_position = actor.position;
             actor.position[2] = step as f32 * 0.25;
             store.advance_tick(&actors, None, Some(LOCAL), true, step == 0, |_| {
                 context.clone()
             });
-            if step < 29 {
+            if step < 30 {
                 continue;
             }
             let rig = store.get(LOCAL).unwrap();

@@ -107,9 +107,15 @@ impl WalkState {
     }
 }
 
-/// The hand projects the last step forward from the current tick, like the camera bob.
-pub(super) fn sample_walk_distance(previous: f32, current: f32, alpha: f32) -> f32 {
-    current + (current - previous) * alpha
+/// The first-person hand stays within the completed step so adjacent samples meet at tick edges.
+pub(super) fn sample_walk_distance(
+    previous: f32,
+    current: f32,
+    alpha: f32,
+    first_person: bool,
+) -> f32 {
+    let start = if first_person { previous } else { current };
+    start + (current - previous) * alpha
 }
 
 #[derive(Clone, Copy, Debug, Default)]
