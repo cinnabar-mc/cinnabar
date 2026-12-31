@@ -683,6 +683,10 @@ fn pack_setting(
     let top = content.y;
     let edit = |change| command(Action::Edit(pack, row, change));
     let width = right - left;
+    // Keep wrapped heights and focus order even when the row is outside the scroll view.
+    let first = canvas.nodes.len();
+    let [_, start, _, end] = canvas.clipped([left, 0.0, right, f32::MAX]);
+    let visible = |bottom| top <= end && bottom >= start;
     match control {
         SettingControl::Label => {
             content.y += canvas.text(
@@ -705,17 +709,13 @@ fn pack_setting(
                 false,
             )?;
             content.y += (height + canvas.r(1.2)).max(canvas.r(3.2));
-            controls::toggle_control(
-                canvas,
-                content.view,
-                [
+            if visible(content.y) {
+                let at = [
                     right - canvas.r(6.0),
                     (top + content.y) * 0.5 - canvas.r(1.6),
-                ],
-                value,
-                action,
-                enabled,
-            )?;
+                ];
+                controls::toggle_control(canvas, content.view, at, value, action, enabled)?;
+            }
             if enabled {
                 canvas.hit(action, [left, top, right, content.y])?;
             }
@@ -740,15 +740,23 @@ fn pack_setting(
                 0.0
             };
             let enabled = enabled && max > min;
-            let state = canvas.interaction(content.view, enabled.then_some(action));
-            let thumb = controls::slider_face(canvas, bounds, fraction, &[], state, enabled)?;
+            let thumb = if visible(bounds[3]) {
+                let state = canvas.interaction(content.view, enabled.then_some(action));
+                let face = controls::slider_face(canvas, bounds, fraction, &[], state, enabled)?;
+                Some(face)
+            } else {
+                None
+            };
             if enabled {
                 let [start, end] = controls::slider_travel(canvas, bounds);
-                canvas.slider_track(action, [start, bounds[1], end, bounds[3]], Some(thumb))?;
+                canvas.slider_track(action, [start, bounds[1], end, bounds[3]], thumb)?;
                 canvas.hit(action, bounds)?;
             }
             content.y = bounds[3];
         }
+    }
+    if !visible(content.y) {
+        canvas.nodes.truncate(first);
     }
     content.y += canvas.r(0.8);
     Ok(())

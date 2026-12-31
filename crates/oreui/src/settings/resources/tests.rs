@@ -657,3 +657,76 @@ fn pack_settings_show_resolved_values_in_order_with_no_action_for_labels() {
         .collect::<Vec<_>>();
     assert_eq!(edits, [1, 2]);
 }
+
+#[test]
+fn pack_settings_large_card_scrolls_to_the_last_control_and_deactivate() {
+    let pack = pack();
+    let count = 4000;
+    let rows = (0..count)
+        .map(|i| {
+            resource_pack::PackSetting::new(
+                "Move",
+                &i.to_string(),
+                SettingControl::Toggle { value: false },
+            )
+        })
+        .collect::<Vec<_>>();
+    let view = view(Snapshot {
+        active: vec![pack.clone()],
+        selection: vec![selection(&pack)],
+        definitions: [((pack.id.to_string(), pack.revision), rows.into())].into(),
+        details_expanded: Some((true, 0)),
+        ..Snapshot::default()
+    });
+    let frame = |offset| {
+        let (areas, hits, nodes) = paint(HashMap::from([("packs".into(), offset)]), |canvas| {
+            canvas.capture_focus = true;
+            let scroll = canvas.begin_scroll("packs", [0., 0., 800., 720.]).unwrap();
+            let mut content = Content {
+                canvas,
+                view: &view,
+                span: [0., 800.],
+                column_width: 800.,
+                y: -offset,
+                translate: &|_| None,
+                nested: false,
+            };
+            draw(&mut content).unwrap();
+            let height = content.y + offset;
+            canvas.end_scroll(scroll, height).unwrap();
+            assert_eq!(
+                canvas
+                    .focus_targets
+                    .iter()
+                    .filter(|target| matches!(
+                        target.action,
+                        MenuAction::GlobalResources(Action::Edit(..))
+                    ))
+                    .count(),
+                count
+            );
+        });
+        let node_count = nodes.len();
+        ui::UiTree::new(nodes).unwrap().build_draw_list().unwrap();
+        assert!(
+            node_count < count,
+            "off-screen rows must not exhaust the frame budget ({node_count} nodes)"
+        );
+        (areas[0].max, hits)
+    };
+    let (max, hits) = frame(0.0);
+    assert!(
+        hits.iter()
+            .any(|(hit, _)| *hit == command(Action::Edit(0, 0, SettingEdit::Toggle)))
+    );
+    let (_, hits) = frame(max);
+    for action in [
+        Action::Edit(0, count - 1, SettingEdit::Toggle),
+        Action::Deactivate(0),
+    ] {
+        assert!(
+            hits.iter().any(|(hit, _)| *hit == command(action)),
+            "{action:?}"
+        );
+    }
+}

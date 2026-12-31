@@ -153,3 +153,127 @@ fn pack_settings_decimal_steps_land_on_exact_zero() {
     }
     assert_eq!(slider.control.drag(0.5), Some(SettingEdit::slide(0.0)));
 }
+
+/// Edits a slider on the staged pack and returns its displayed value.
+fn step(library: &mut GlobalPackLibrary, slider: &PackSetting, direction: i32) -> f32 {
+    library.edit_setting(0, slider, SettingEdit::Step(direction));
+    let SettingControl::Slider { value, .. } = slider.resolved(&library.active()[0]) else {
+        panic!("expected a slider");
+    };
+    value
+}
+
+#[test]
+fn pack_settings_step_inward_from_a_partial_endpoint_on_the_drag_grid() {
+    let fixture = Fixture::new();
+    let mut library = install(&fixture);
+    let slider = PackSetting::new(
+        "Speed",
+        "speed",
+        SettingControl::Slider {
+            min: -1.0,
+            max: 0.25,
+            step: 0.1,
+            value: 0.0,
+        },
+    );
+    library.edit_setting(0, &slider, slider.control.drag(1.0).unwrap());
+    for stop in [0.2, 0.1, 0.0] {
+        assert_eq!(step(&mut library, &slider, -1), stop);
+    }
+    assert!(library.active()[0].settings.is_empty());
+}
+
+#[test]
+fn pack_settings_fine_steps_advance_to_representable_neighbors() {
+    let fixture = Fixture::new();
+    let mut library = install(&fixture);
+    let slider = PackSetting::new(
+        "Speed",
+        "speed",
+        SettingControl::Slider {
+            min: 0.0,
+            max: 2.0,
+            step: 1e-10,
+            value: 1.0,
+        },
+    );
+    for (direction, stop) in [
+        (1, 1.0f32.next_up()),
+        (-1, 1.0),
+        (-1, 1.0f32.next_down()),
+        (1, 1.0),
+    ] {
+        assert_eq!(step(&mut library, &slider, direction), stop);
+    }
+    assert!(library.active()[0].settings.is_empty());
+}
+
+#[test]
+fn pack_settings_reversing_decimal_steps_restores_the_authored_default() {
+    let fixture = Fixture::new();
+    let mut library = install(&fixture);
+    let slider = PackSetting::new(
+        "Speed",
+        "speed",
+        SettingControl::Slider {
+            min: 0.0,
+            max: 1.0,
+            step: 0.1,
+            value: 0.9,
+        },
+    );
+    assert_eq!(step(&mut library, &slider, -1), 0.8);
+    assert_eq!(step(&mut library, &slider, 1), 0.9);
+    assert!(library.active()[0].settings.is_empty());
+}
+
+#[test]
+fn pack_settings_wrong_map_type_keeps_the_pack_stack_on_restart() {
+    let fixture = Fixture::new();
+    let mut library = install(&fixture);
+    install_active(&mut library, &fixture, 2);
+    library.apply().unwrap();
+    let path = library.root.join(CATALOG_FILE);
+    let mut saved: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    for wrong in [
+        json!(null),
+        json!(false),
+        json!(42),
+        json!("bad"),
+        json!([1]),
+    ] {
+        saved["active"][1]["settings"] = wrong;
+        fs::write(&path, serde_json::to_vec(&saved).unwrap()).unwrap();
+        let mut reopened = fixture.library();
+        assert_eq!(reopened.active(), library.active());
+        check(&reopened.preview().unwrap(), 2.0, true);
+    }
+}
+
+#[test]
+fn pack_settings_survive_deactivation_and_reactivation() {
+    let fixture = Fixture::new();
+    let mut library = install(&fixture);
+    let defaults = library.apply().unwrap();
+    let rows = defaults.packs()[0].settings();
+    let id = library.active()[0].id;
+    library.edit_setting(0, &rows[1], SettingEdit::Step(1));
+    library.edit_setting(0, &rows[2], SettingEdit::Toggle);
+    library.apply().unwrap();
+    library.deactivate(id);
+    library.activate(id).unwrap();
+    check(&library.preview().unwrap(), 2.5, false);
+    library.deactivate(id);
+    library.apply().unwrap();
+    let mut reopened = fixture.library();
+    assert!(reopened.active().is_empty());
+    reopened.activate(id).unwrap();
+    check(&reopened.preview().unwrap(), 2.5, false);
+    reopened.edit_setting(0, &rows[1], SettingEdit::Step(-1));
+    reopened.edit_setting(0, &rows[2], SettingEdit::Toggle);
+    reopened.apply().unwrap();
+    reopened.deactivate(id);
+    reopened.activate(id).unwrap();
+    check(&reopened.preview().unwrap(), 2.0, true);
+}

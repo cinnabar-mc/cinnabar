@@ -551,11 +551,27 @@ fn display_batch(
         ) else {
             continue;
         };
-        let dimensions = presentation
-            .submission
-            .culling_bounds
-            .half_extents
-            .map(|axis| axis * 2.0);
+        let body = &mut presentation.submission;
+        // Fit the models selected for this frame, including controller replacements.
+        if sampled.may_replace_body_geometry(runtime)
+            && let Some((catalog, _)) = rig.geometry_source()
+            && let Some(layers) = sampled.layers_with_skin(runtime)
+        {
+            let frame = presentation.model_frame;
+            let scale = body.culling_scale();
+            let bounds = layers.render.iter().map(|layer| {
+                let selected = layer
+                    .geometry
+                    .and_then(|g| catalog.geometry_visible_bounds(g as usize));
+                selected.map_or(body.culling_bounds, |b| {
+                    frame.culling_bounds(actor_animation::actor_culling_bounds(b, actor, scale))
+                })
+            });
+            if let Some(selected) = bounds.reduce(assets::SkinGeometryBounds::union) {
+                body.culling_bounds = selected;
+            }
+        }
+        let dimensions = body.culling_bounds.half_extents.map(|axis| axis * 2.0);
         let dimensions = std::array::from_fn(|axis| {
             dimensions[axis] * rig.scale * actor.render_scale() * rig.axis_scale[axis].abs()
         });
@@ -563,7 +579,6 @@ fn display_batch(
         else {
             continue;
         };
-        let body = &mut presentation.submission;
         let [x, y, z] = body.world_from_actor;
         let normal = Mat4::from_cols_array(&[
             x[0], y[0], z[0], 0.0, x[1], y[1], z[1], 0.0, x[2], y[2], z[2], 0.0, 0.0, 0.0, 0.0, 1.0,

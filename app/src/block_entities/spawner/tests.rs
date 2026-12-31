@@ -29,6 +29,16 @@ fn fixture_with_identifier(
     light_query: &str,
     identifier: &str,
 ) -> (Pool, chunk_pipeline::WorldStream, ActorArtworkPages) {
+    display_fixture(scripts, light_query, identifier, false)
+}
+
+/// Optionally let a pack toggle choose between the default and a taller display.
+fn display_fixture(
+    scripts: serde_json::Value,
+    light_query: &str,
+    identifier: &str,
+    selectable: bool,
+) -> (Pool, chunk_pipeline::WorldStream, ActorArtworkPages) {
     let entity = br#"{"format_version":"1.10.0","minecraft:client_entity":{"description":{"identifier":"custom:display","materials":{"default":"entity"},"textures":{"default":"textures/entity/display"},"geometry":{"default":"geometry.display"},"render_controllers":["controller.render.lit","controller.render.unlit"]}}}"#;
     let geometry = br#"{"format_version":"1.12.0","minecraft:geometry":[{"description":{"identifier":"geometry.display","texture_width":16,"texture_height":16},"bones":[{"name":"body","cubes":[{"origin":[-4,0,-4],"size":[8,32,8],"uv":[0,0]}]}]}]}"#;
     let controllers = br#"{"format_version":"1.8.0","render_controllers":{"controller.render.lit":{"geometry":"Geometry.default","materials":[{"*":"Material.default"}],"textures":["Texture.default"]},"controller.render.unlit":{"geometry":"Geometry.default","materials":[{"*":"Material.default"}],"textures":["Texture.default"],"ignore_lighting":true}}}"#;
@@ -43,12 +53,37 @@ fn fixture_with_identifier(
     let mut entity: serde_json::Value = serde_json::from_slice(entity).unwrap();
     entity["minecraft:client_entity"]["description"]["identifier"] = serde_json::json!(identifier);
     entity["minecraft:client_entity"]["description"]["scripts"] = scripts;
+    let mut geometry: serde_json::Value = serde_json::from_slice(geometry).unwrap();
+    if selectable {
+        use serde_json::json;
+        let description = &mut entity["minecraft:client_entity"]["description"];
+        description["geometry"]["tall"] = json!("geometry.tall");
+        description["render_controllers"] = json!([
+            {"controller.render.lit": "!query.is_pack_setting_enabled('tall')"},
+            {"controller.render.unlit": "query.is_pack_setting_enabled('tall')"}
+        ]);
+        controllers["render_controllers"]["controller.render.unlit"]["geometry"] =
+            json!("Geometry.tall");
+        let models = geometry["minecraft:geometry"].as_array_mut().unwrap();
+        models[0]["description"]["visible_bounds_width"] = json!(1);
+        models[0]["description"]["visible_bounds_height"] = json!(2);
+        models[0]["description"]["visible_bounds_offset"] = json!([0, 1, 0]);
+        let mut tall = models[0].clone();
+        tall["description"]["identifier"] = json!("geometry.tall");
+        tall["description"]["visible_bounds_height"] = json!(8);
+        tall["description"]["visible_bounds_offset"] = json!([0, 4, 0]);
+        tall["bones"][0]["cubes"][0]["size"][1] = json!(128);
+        models.push(tall);
+    }
     let compiled = pack_entity_compiler::compile_entity_pack(vec![
         (
             "entity/display.json".into(),
             serde_json::to_vec(&entity).unwrap(),
         ),
-        ("models/entity/display.geo.json".into(), geometry.to_vec()),
+        (
+            "models/entity/display.geo.json".into(),
+            serde_json::to_vec(&geometry).unwrap(),
+        ),
         (
             "render_controllers/display.json".into(),
             serde_json::to_vec(&controllers).unwrap(),
@@ -528,6 +563,35 @@ fn regression_display_queries_receive_resolved_camera_before_tick_and_frame_samp
             (layer.light_color_multiplier - (52f32.sqrt() + 1.8)).abs() < 1e-5,
             "camera queries must also update between actor ticks"
         );
+    }
+}
+
+#[test]
+fn pack_settings_fit_the_controller_model_displayed_in_the_spawner() {
+    use actor_animation::{PackSettingValue, PackSettings};
+    let (mut pool, mut stream, artwork) =
+        display_fixture(serde_json::json!({}), "1", "custom:display", true);
+    for tall in [true, false, true] {
+        stream.set_pack_settings(Some(Arc::new(PackSettings::from([(
+            "tall".into(),
+            PackSettingValue::Toggle(tall),
+        )]))));
+        stream
+            .authority()
+            .sync_display_pack_settings(&mut pool.actors);
+        let batch = draw(&mut pool, &stream, &artwork);
+        assert_eq!(batch.submissions.len(), 1);
+        let layers = pool.actors.frame(0.5).layers(1).unwrap();
+        assert_eq!(layers[0].geometry.is_some(), tall);
+        let rig = pool.actors.rig(1).unwrap();
+        let (catalog, base) = rig.geometry_source().unwrap();
+        let selected = layers[0].geometry.map_or(base, |index| index as usize);
+        let bounds = catalog.geometry_visible_bounds(selected).unwrap();
+        assert_eq!(bounds.half_extents[1], if tall { 4.0 } else { 1.0 });
+        let matrix = batch.submissions[0].world_from_actor;
+        let height =
+            Vec3::from_array(matrix.map(|row| row[1])).length() * 2.0 * bounds.half_extents[1];
+        assert!((height - 1.0).abs() < 1e-5, "display height {height}");
     }
 }
 

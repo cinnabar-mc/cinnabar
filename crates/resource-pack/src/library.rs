@@ -61,11 +61,19 @@ impl InstalledPack {
     }
 }
 
+type Settings = std::collections::BTreeMap<String, Value>;
+
+/// An optional settings value of the wrong type leaves the pack selection intact.
+fn read_settings<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Settings, D::Error> {
+    Ok(serde_json::from_value(Value::deserialize(d)?).unwrap_or_default())
+}
+
 /// A selected pack; list index zero has the highest priority.
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 pub struct ActivePack {
-    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
-    pub settings: std::collections::BTreeMap<String, serde_json::Value>,
+    #[serde(default, deserialize_with = "read_settings")]
+    #[serde(skip_serializing_if = "Settings::is_empty")]
+    pub settings: Settings,
     pub id: Uuid,
     #[serde(default)]
     pub subpack: String,
@@ -137,6 +145,8 @@ struct Catalog {
     available: Vec<InstalledPack>,
     #[serde(default)]
     active: Vec<ActivePack>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    inactive: Vec<ActivePack>,
     #[serde(default)]
     retained: Vec<InstalledPack>,
     #[serde(default)]
@@ -344,10 +354,12 @@ impl GlobalPackLibrary {
         if self.active.len() >= MAX_PACKS {
             return Err(AdmissionError::TooManyPacks.into());
         }
+        let mut saved = self.catalog.active.iter().chain(&self.catalog.inactive);
+        let settings = saved.find(|p| p.id == id).map(|p| p.settings.clone());
         self.active.insert(
             0,
             ActivePack {
-                settings: Default::default(),
+                settings: settings.unwrap_or_default(),
                 id,
                 subpack: tiers::select(&pack.subpacks, self.memory_tier).to_owned(),
                 revision: pack.revision,
@@ -382,10 +394,7 @@ impl GlobalPackLibrary {
             (SettingControl::Toggle { value }, SettingEdit::Toggle) => Value::Bool(!value),
             (
                 SettingControl::Slider {
-                    min,
-                    max,
-                    step,
-                    value,
+                    min, max, value, ..
                 },
                 edit,
             ) => {
@@ -399,7 +408,7 @@ impl GlobalPackLibrary {
                     }
                     SettingEdit::Toggle | SettingEdit::Step(0) => return,
                     SettingEdit::Step(direction) => {
-                        crate::settings::step_slider(value, step, direction)
+                        setting.definition.step_slider(value, direction)
                     }
                 };
                 Value::from(next.clamp(min, max))
@@ -547,11 +556,14 @@ impl GlobalPackLibrary {
                 active.subpack.clear();
             }
         }
-        let previous = std::mem::replace(&mut self.catalog.active, selection.to_vec());
-        if let Err(error) = self.persist() {
-            self.catalog.active = previous;
-            return Err(error);
-        }
+        let mut candidate = self.catalog.clone();
+        candidate.inactive.append(&mut candidate.active);
+        candidate
+            .inactive
+            .retain(|p| !p.settings.is_empty() && !seen.contains(&p.id));
+        candidate.active.clone_from(&selection);
+        atomic_write(&self.root.join(CATALOG_FILE), &encode_catalog(&candidate)?)?;
+        self.catalog = candidate;
         if selection == self.active {
             storage::prune(&self.root, &mut self.catalog)?;
         }

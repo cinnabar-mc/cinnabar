@@ -55,19 +55,44 @@ fn aligned_index(value: f64, step: f64) -> Option<f64> {
     ((value - index * step).abs() <= value.abs() * f64::from(f32::EPSILON)).then_some(index)
 }
 
-/// Steps from an aligned index so decimal rounding cannot accumulate through zero.
-/// A saved value between stops keeps its offset.
-pub(crate) fn step_slider(value: f32, step: f32, direction: i32) -> f32 {
-    let (value, step) = (f64::from(value), f64::from(step));
-    let delta = f64::from(direction.signum());
-    if let Some(index) = aligned_index(value, step) {
-        ((index + delta) * step) as f32
-    } else {
-        (value + delta * step) as f32
-    }
+/// Anchor at zero when it is a stop, even across a very wide signed range.
+fn origin(min: f64, step: f64) -> f64 {
+    aligned_index(min, step).map_or(min, |_| 0.0)
 }
 
 impl SettingControl {
+    /// Steps on the drag grid, keeping a saved offset except at a partial endpoint.
+    pub(crate) fn step_slider(self, current: f32, direction: i32) -> f32 {
+        let Self::Slider {
+            min,
+            max,
+            step,
+            value,
+        } = self
+        else {
+            return current;
+        };
+        let step = f64::from(step);
+        let start = origin(f64::from(min), step);
+        let offset = f64::from(current) - start;
+        let delta = f64::from(direction.signum());
+        let next = match aligned_index(offset, step) {
+            Some(index) => start + (index + delta) * step,
+            None if current == max && direction < 0 => start + (offset / step).floor() * step,
+            None => f64::from(current) + delta * step,
+        };
+        // Preserve the exact authored default without folding neighboring fine stops into it.
+        let distance = (next - f64::from(value)).abs();
+        let error = f64::from(current.abs().max(value.abs()) * f32::EPSILON);
+        if current != value && distance < step * 0.5 && distance <= error {
+            value
+        } else if direction > 0 {
+            (next as f32).max(current.next_up())
+        } else {
+            (next as f32).min(current.next_down())
+        }
+    }
+
     /// Snaps a track fraction to the nearest stop, including a partial last step.
     pub fn drag(self, fraction: f32) -> Option<SettingEdit> {
         let Self::Slider { min, max, step, .. } = self else {
@@ -80,12 +105,7 @@ impl SettingControl {
             min
         } else {
             let target = min + (max - min) * f64::from(fraction);
-            // Anchor at zero when it is a stop, even across a very wide signed range.
-            let origin = if aligned_index(min, step).is_some() {
-                0.0
-            } else {
-                min
-            };
+            let origin = origin(min, step);
             let index = ((target - origin) / step + 0.5).floor();
             (origin + index * step).clamp(min, max)
         };

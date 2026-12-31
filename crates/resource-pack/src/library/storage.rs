@@ -36,6 +36,9 @@ pub(super) fn forget_missing(root: &Path, catalog: &mut Catalog) -> Vec<String> 
     catalog.retained.retain(|pack| !lost.contains(pack));
     let installed = |active: &ActivePack| !lost.iter().any(|pack| selects(active, pack));
     catalog.active.retain(installed);
+    catalog
+        .inactive
+        .retain(|p| catalog.available.iter().any(|pack| pack.id == p.id));
     catalog.restore.retain(installed);
     if let Ok(bytes) = encode_catalog(catalog) {
         let _ = atomic_write(&root.join(CATALOG_FILE), &bytes);
