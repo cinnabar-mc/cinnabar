@@ -90,6 +90,10 @@ fn append_cube_vertices(
         .map(|(axis, _)| axis)
         .collect();
     if zero_axes.len() > 1 {
+        // Inflation can cancel signed extents, leaving no face to emit.
+        if zero_axes.iter().any(|&axis| size[axis] < 0.0) {
+            return Ok(());
+        }
         return Err(ActorRigGeometryError::InvalidAssetGeometry);
     }
     let min = std::array::from_fn(|axis| (origin[axis] - inflate) / 16.0);
@@ -199,8 +203,8 @@ fn entity_face_uvs(
     let result = match &cube.uv {
         EntityGeometryUv::Box(origin) => {
             let [u, v] = origin.map(|value| value.get());
-            // Box layout spans whole texels of the authored size.
-            let [x, y, z] = size.map(f32::trunc);
+            // The box layout spans whole texels of the uninflated side lengths.
+            let [x, y, z] = size.map(|extent| extent.abs().trunc());
             [
                 Some(quad([u + z, v + z], [x, y])),
                 Some(quad([u + z + x + z, v + z], [x, y])),

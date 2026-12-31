@@ -429,6 +429,14 @@ summary = "A one-sided negative-size outline around a textured entity cube lacks
 closes_when = "Matched views show the inner texture and the outer rim."
 
 [[gap]]
+id = "actors-signed-cube-uv-and-inflate"
+kind = "unverified"
+gate = "P4.3-RIGS"
+paths = ["crates/render-model/src/actor/geometry.rs"]
+summary = "Signed-size box UVs and the omission of cubes collapsed by inflation lack matched retail captures."
+closes_when = "Matched views compare mirrored and unmirrored box UVs and show what draws when inflation cancels two axes."
+
+[[gap]]
 id = "actors-entity-symbol-bound"
 kind = "provisional"
 gate = "P4.3-RIGS"
