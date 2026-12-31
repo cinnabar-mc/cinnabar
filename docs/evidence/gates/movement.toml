@@ -219,11 +219,19 @@ summary = "Movement speed attributes above 32 are ignored to bound collision que
 closes_when = "Vanilla's limit is confirmed and applied."
 
 [[gap]]
+id = "movement-custom-physics-comparison"
+kind = "unverified"
+gate = "P3-MOVEMENT"
+paths = ["crates/sim/src/world/flow.rs", "crates/sim/src/simulator.rs", "crates/gameplay/src/movement/collision_registries.rs"]
+summary = "Custom climb and sneak flags and liquid face masks lack paired retail movement traces."
+closes_when = "Hashed and sequential sessions match retail positions and input packets for each permutation."
+
+[[gap]]
 id = "movement-custom-liquid-detection"
 kind = "defect"
 gate = "P3-MOVEMENT"
-paths = ["crates/sim/src/world/current.rs"]
-summary = "Water currents ignore a custom block's minecraft:liquid_detection and assume red_shrub lets water past."
+paths = ["crates/sim/src/world/flow.rs"]
+summary = "Custom liquid detection handles inbound face masks but lacks containment and touch reactions, and currents assume red_shrub lets water past."
 closes_when = "Both follow their native property."
 
 [[gap]]

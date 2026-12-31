@@ -510,8 +510,10 @@ impl Simulator {
         if sampled.movement.on_climbable && !liquid {
             next.fall_distance = 0.0;
             next.velocity.y = next.velocity.y.max(-CLIMB_SPEED);
-            if input.sneak_control() && next.velocity.y < 0.0 && !snow_climb {
-                // Only climbable blocks carry the hold property; powder snow does not.
+            // Only climbable blocks carry the hold property; powder snow does not, and a custom
+            // block may decline it.
+            let holds = !snow_climb && !sampled.no_climb_hold;
+            if input.sneak_control() && next.velocity.y < 0.0 && holds {
                 next.velocity.y = 0.0;
             }
         }

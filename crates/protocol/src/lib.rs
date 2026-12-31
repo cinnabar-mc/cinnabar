@@ -256,7 +256,7 @@ pub use world::{
     BiomeDefinitionsEvent, BlockEntityUpdateEvent, BlockEventEvent, BlockUpdateEvent,
     CLASSIC_OVERWORLD_RANGE, ChangeDimensionEvent, ChunkResyncEvent, CustomBlock,
     CustomBlockMining, CustomBlockPhysics, CustomBlockVisuals, CustomBlocks, CustomBox,
-    CustomCollision, CustomHashedState, CustomMaterialInstance, CustomMiningItem,
+    CustomClimbable, CustomCollision, CustomHashedState, CustomMaterialInstance, CustomMiningItem,
     CustomMiningSpeed, CustomPermutation, CustomPhysicalComponents, CustomPlacement,
     CustomSelection, CustomStateAxis, CustomStateValue, CustomTransformation,
     CustomVisualComponents, DaylightCycleUpdateEvent, DimensionHeightDiagnostic, DimensionRange,

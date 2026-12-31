@@ -11,11 +11,13 @@ use std::sync::Arc;
 use bedrock_protocol_1_26_70::packets::StartGame;
 
 use crate::nbt_tree::{Nbt, NbtCompound, NbtList, read_root};
+pub use physical::CustomClimbable;
 #[cfg(test)]
 use physical::box_component;
 use physical::{
-    collision_components, collision_enabled, friction_component, physical_components,
-    random_offset_component, selection_component, transformation_component,
+    climbable_component, climbable_skips, collision_components, collision_enabled,
+    friction_component, physical_components, random_offset_component, selection_component,
+    transformation_component,
 };
 
 /// The namespace of vanilla's own blocks.
@@ -119,6 +121,11 @@ pub struct CustomPlacement {
 pub struct CustomVisualComponents {
     /// Position-dependent component; an explicit zero value overrides inherited displacement.
     pub random_offset: Option<block_transform::random_offset::RandomOffsetComponent>,
+    /// `minecraft:climbable` of the base component set; permutations keep theirs with their
+    /// physical components.
+    pub climbable: Option<CustomClimbable>,
+    /// Faces stopping inbound water and lava, respectively. Absent permutations inherit.
+    pub liquid_masks: Option<[u8; 2]>,
     pub geometry: Option<Arc<str>>,
     /// Geometry's legacy `useBlockTypeLightAbsorption` flag; absent means false.
     pub geometry_use_block_type_light_absorption: bool,
@@ -251,6 +258,9 @@ pub struct CustomPhysicalComponents {
     /// Transforms the block's geometry, collision box and selection box together.
     pub transformation: Option<CustomTransformation>,
     pub friction: Option<f32>,
+    pub climbable: Option<CustomClimbable>,
+    /// Faces stopping inbound water and lava, respectively. Absent permutations inherit.
+    pub liquid_masks: Option<[u8; 2]>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -270,6 +280,9 @@ pub struct CustomBlockPhysics {
     pub selection: CustomSelection,
     /// Effective `minecraft:friction` value, as on [`CustomBlock::friction`].
     pub friction: Option<f32>,
+    pub climbable: Option<CustomClimbable>,
+    /// Faces stopping inbound water and lava, respectively. Absent permutations inherit.
+    pub liquid_masks: Option<[u8; 2]>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -336,6 +349,8 @@ impl CustomBlock {
             collision_boxes: self.collision_boxes.clone(),
             selection: self.selection,
             friction: self.friction,
+            climbable: self.visual.base.climbable,
+            liquid_masks: self.visual.base.liquid_masks,
         }
     }
 
@@ -703,6 +718,7 @@ fn parse_definition(root: Nbt<'_>) -> Option<Definition> {
     let (tags, tag_skips) = block_tags(root);
     let physical_skips = collision_skips
         + friction_skips
+        + climbable_skips(components)
         + usize::from(
             components
                 .and_then(|set| set.field("minecraft:random_offset"))
@@ -852,6 +868,8 @@ fn visual_descriptions(
         random_offset: components
             .and_then(|components| components.field("minecraft:random_offset"))
             .and_then(random_offset_component),
+        climbable: components.and_then(climbable_component),
+        liquid_masks: components.and_then(physical::liquid_masks),
         geometry,
         geometry_use_block_type_light_absorption: matches!(
             geometry_component.and_then(|geometry| geometry.field("useBlockTypeLightAbsorption")),

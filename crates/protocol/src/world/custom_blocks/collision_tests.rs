@@ -285,6 +285,30 @@ fn custom_box_defaults_and_disabled_components_are_independent() {
     );
 }
 
+#[test]
+fn climbable_reads_both_network_flags() {
+    let read = |component| {
+        let components = Nbt::Compound(vec![("minecraft:climbable".to_owned(), component)]);
+        let (physical, skipped, _) = super::physical::physical_components(Some(components.view()));
+        (physical.climbable, skipped)
+    };
+    let flags = Nbt::Compound(vec![
+        ("canClimb".to_owned(), Nbt::Byte(1)),
+        ("canHoldPositionWhileSneaking".to_owned(), Nbt::Byte(0)),
+    ]);
+    assert_eq!(
+        read(flags),
+        (
+            Some(super::CustomClimbable {
+                can_climb: true,
+                can_hold_position_while_sneaking: false,
+            }),
+            0
+        )
+    );
+    assert_eq!(read(Nbt::Byte(1)), (None, 1));
+}
+
 /// Friction follows the network tag: a missing or mistyped value reads as zero, and a value
 /// that leaves no positive friction is counted instead of admitted.
 #[test]
@@ -307,4 +331,24 @@ fn friction_component_reads_the_network_value() {
     assert_eq!(parse(value(Nbt::Float(1.0))), (None, 1));
     assert_eq!(parse(value(Nbt::Float(f64::NAN))), (None, 1));
     assert_eq!(parse(Some(Nbt::Byte(1))), (None, 1));
+}
+#[test]
+fn liquid_detection_keeps_water_and_lava_faces_separate() {
+    let rule = |kind: &str, mask| {
+        Nbt::Compound(vec![
+            ("liquidType".into(), Nbt::String(kind.into())),
+            ("stopsLiquidFromDirection".into(), Nbt::Byte(mask)),
+        ])
+    };
+    let components = Nbt::Compound(vec![(
+        "minecraft:liquid_detection".into(),
+        Nbt::Compound(vec![(
+            "detectionRules".into(),
+            Nbt::List(vec![rule("lava", 32), rule("water", 4), rule("unknown", 8)]),
+        )]),
+    )]);
+    assert_eq!(
+        super::physical::liquid_masks(components.view()),
+        Some([4, 32])
+    );
 }
