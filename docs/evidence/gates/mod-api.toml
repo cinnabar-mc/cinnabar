@@ -361,3 +361,17 @@ kind = "unverified"
 paths = ["crates/mod-ui/src/hud_surface/heads.rs", "crates/client-ui/src/ui_runtime/player_roster.rs"]
 summary = "Player-head images on mod HUDs and panels lack live acceptance."
 closes_when = "A live capture confirms hat layers, skin updates, departures, world changes and grant revocation alongside the player list."
+
+[[gap]]
+id = "mod-api-chat-sender-heads"
+kind = "unverified"
+paths = ["crates/client-ui/src/ui_runtime/event_apply.rs", "crates/client-ui/src/ui_runtime/presentation/player_heads.rs", "crates/mod-api/wit/extension.wit"]
+summary = "Chat sender names and roster head rasters lack live acceptance: signed-chat authors are unverified claims, rows ingested before a portrait finishes report no head, and name-keyed heads assume roster-name uniqueness."
+closes_when = "A live session shows head images beside chat senders through a mod surface, including signed chat, pending portraits and roster edge cases."
+
+[[gap]]
+id = "mod-api-chat-hud-element"
+kind = "unverified"
+paths = ["crates/ui-screens/src/hud/elements.rs", "crates/ui/src/mod_hud/elements.rs"]
+summary = "The hideable chat HUD element lacks live acceptance: reported bounds cover laid-out chat rows only, and the open chat screen is unaffected."
+closes_when = "A live frame confirms hiding chat rows, readable bounds and unchanged chat-screen and history behavior."

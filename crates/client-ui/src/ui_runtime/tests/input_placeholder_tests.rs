@@ -20,6 +20,7 @@ fn text(kind: protocol::TextKind, message: &str) -> UiEvent {
         kind,
         needs_translation: false,
         source: None,
+        author_name: None,
         message: Arc::from(message),
         parameters: Arc::from([]),
         xuid: Arc::from(""),
@@ -161,7 +162,7 @@ fn translated_chat_expands_the_localized_line() {
             .apply_with_chat(
                 &mut player_runtime,
                 envelope(1, sequence, event),
-                Some(&mut |kind, _, line| {
+                Some(&mut |kind, _, _, line| {
                     offered.push((kind, line.to_owned()));
                     crate::ui_runtime::event_apply::ChatDecision::Keep
                 }),

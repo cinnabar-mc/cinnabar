@@ -38,6 +38,7 @@ fn managed_chat_reaches_the_chat_feed_as_an_authored_row() {
     assert_eq!(event.kind, TextKind::Chat);
     assert!(!event.needs_translation);
     assert!(event.source.is_none());
+    assert_eq!(event.author_name.as_deref(), Some("Steve"));
     assert_eq!(event.message.as_ref(), "[Unverified] <Steve> hello server");
     assert!(event.parameters.is_empty());
     assert!(event.xuid.is_empty());
@@ -88,6 +89,7 @@ fn managed_chat_without_an_author_name_omits_name_decorations() {
     });
     let event = normalize(Packet::new(packet));
     assert!(event.source.is_none());
+    assert_eq!(event.author_name, None);
     assert_eq!(event.message.as_ref(), "[Unverified] §7server announcement");
 }
 

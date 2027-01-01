@@ -159,6 +159,7 @@ fn append(store: &mut ui::ChatStore, text: &str) {
         received_millis: 0,
         kind: ui::ChatMessageKind::System,
         source: None,
+        author_name: None,
         message: text.into(),
         parameters: Arc::from([]),
     });

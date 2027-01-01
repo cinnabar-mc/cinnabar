@@ -681,6 +681,8 @@ pub struct ChatMessage {
     pub received_millis: u64,
     pub kind: ChatMessageKind,
     pub source: Option<Arc<str>>,
+    /// The claimed author of a signed chat row, which `source` leaves empty; `None` elsewhere.
+    pub author_name: Option<Arc<str>>,
     pub message: Arc<str>,
     pub parameters: Arc<[Arc<str>]>,
 }
@@ -688,6 +690,7 @@ pub struct ChatMessage {
 impl ChatMessage {
     pub fn retained_bytes(&self) -> usize {
         self.source.as_ref().map_or(0, |value| value.len())
+            + self.author_name.as_ref().map_or(0, |value| value.len())
             + self.message.len()
             + self.display_text.as_ref().map_or(0, |text| text.len())
             + self

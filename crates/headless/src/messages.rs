@@ -110,6 +110,7 @@ pub(crate) mod tests {
             kind,
             needs_translation: false,
             source: None,
+            author_name: None,
             message: message.into(),
             parameters: [].into(),
             xuid: "".into(),

@@ -12,6 +12,7 @@ fn message(sequence: u64, text: impl Into<Arc<str>>) -> ChatMessage {
         received_millis: sequence * 10,
         kind: ChatMessageKind::Chat,
         source: Some(Arc::from("player")),
+        author_name: None,
         message: text.into(),
         parameters: Arc::from([]),
     }

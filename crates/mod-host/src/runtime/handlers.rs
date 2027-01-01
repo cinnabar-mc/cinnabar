@@ -24,7 +24,7 @@ const CHAT_MESSAGE_LIMITS: CallLimits = CallLimits {
 const _: () = assert!(
     mod_api::MAX_HANDLER_RESULT_BYTES >= 2 * ui::MAX_CHAT_INPUT_BYTES
         && mod_api::MAX_HANDLER_RESULT_BYTES >= 2 * mod_api::MAX_SOUND_NAME_BYTES
-        && mod_api::MAX_CHAT_MESSAGE_RESULT_BYTES >= 2 * 2 * mod_api::MAX_CHAT_MESSAGE_BYTES
+        && mod_api::MAX_CHAT_MESSAGE_RESULT_BYTES >= 2 * 4 * mod_api::MAX_CHAT_MESSAGE_BYTES
 );
 
 impl Instance {
@@ -145,15 +145,23 @@ impl Instance {
             "chat-message handler authority denied"
         );
         anyhow::ensure!(
-            ChatMessageContext::accepts(ctx.source.as_deref(), &ctx.text),
+            ChatMessageContext::accepts(&ctx),
             "oversized chat message context"
         );
         let returned = self.run_handler(CHAT_MESSAGE_LIMITS, |exports, store| {
             exports.handle_chat_message(store, ctx.clone())
         })?;
-        if returned.text.len() > mod_api::MAX_CHAT_MESSAGE_BYTES {
+        if returned.text.len() > mod_api::MAX_CHAT_MESSAGE_BYTES
+            || returned.sender.as_ref().is_some_and(|sender| {
+                sender.name.len() > mod_api::MAX_CHAT_MESSAGE_BYTES
+                    || sender
+                        .head
+                        .as_ref()
+                        .is_some_and(|head| head.len() > mod_api::MAX_CHAT_MESSAGE_BYTES)
+            })
+        {
             return Err(self.stop_handler(anyhow::anyhow!(
-                "replacement chat text exceeds {} bytes",
+                "chat message context exceeds {} bytes",
                 mod_api::MAX_CHAT_MESSAGE_BYTES
             )));
         }

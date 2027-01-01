@@ -6,7 +6,7 @@ use json_ui::{
 };
 use std::sync::{Arc, Weak};
 use ui::mod_hud::VanillaElement::{
-    self, Actionbar, AirBubbles, Armor, BossBars, Experience, Health, Hotbar, MountHealth,
+    self, Actionbar, AirBubbles, Armor, BossBars, Chat, Experience, Health, Hotbar, MountHealth,
     PaperDoll, SelectedItemName, Title,
 };
 
@@ -66,6 +66,16 @@ pub(super) fn element(node: &DrawNode) -> Option<VanillaElement> {
     const ITEM: &str = Control::ItemNameText.as_str();
     const TITLE: &str = Control::HudTitleText.as_str();
     const ACTIONBAR: &str = Control::HudActionbarText.as_str();
+    // Chat rows live under the chat panel's item factory; its world-text padding siblings are
+    // not chat, so only the row subtree names classify.
+    const CHAT: &[&str] = &[
+        "chat_panel",
+        "chat_item",
+        "chat_grid_item",
+        "chat_background",
+        "chat_text",
+        "chat_label",
+    ];
     // The native bar and level share a container with the hotbar. Classify the
     // artwork itself, including the level beside a locator bar, before its parent.
     let mut parts = node
@@ -94,6 +104,7 @@ pub(super) fn element(node: &DrawNode) -> Option<VanillaElement> {
         "boss_health_panel" => Some(BossBars),
         TITLE => Some(Title),
         ACTIONBAR => Some(Actionbar),
+        part if CHAT.contains(&part) => Some(Chat),
         _ => None,
     })
 }
@@ -134,6 +145,27 @@ fn named_elements_separate_native_experience_from_hotbar_and_locator_art() {
     assert_eq!(element(&label), None);
     label.key = "hud/hotbar_panel/exp_rend/resizing_xp_bar_with_hotbar/slot".into();
     assert_eq!(element(&label), Some(Hotbar));
+}
+
+#[test]
+fn chat_rows_classify_under_their_panel_names_only() {
+    let mut label = crate::test_support::history_node("42", 20.);
+    for key in [
+        "hud/java_chat_overlay/cinnabar_chat/chat_panel/chat_item[0]/chat_background/chat_text[0]/draw",
+        "hud/java_chat_overlay/cinnabar_top_chat/chat_panel/chat_item[2]/chat_background/draw",
+        "hud/chat_panel/chat_grid_item/chat_background/chat_text/draw",
+    ] {
+        label.key = key.into();
+        assert_eq!(element(&label), Some(Chat), "{key}");
+    }
+    // World-text padding shares the top chat's stack without being chat.
+    for key in [
+        "hud/java_chat_overlay/cinnabar_top_chat/world_text_padding/position_padding/player_position/draw",
+        "hud/root_panel/chat_stack/number_of_days_played/draw",
+    ] {
+        label.key = key.into();
+        assert_eq!(element(&label), None, "{key}");
+    }
 }
 
 #[test]

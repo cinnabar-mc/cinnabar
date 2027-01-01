@@ -5,9 +5,34 @@ use std::{
     sync::Arc,
 };
 
-use render_model::actor::skin_portrait::PendingPortrait;
+use render_model::{UiTexturePage, actor::skin_portrait::PendingPortrait};
 use ui::mod_presentation::Spans;
 use ui_screens::player_list::{Badge, RosterRow};
+
+/// Atlas namespace owning the always-published roster head rasters mods may draw by key.
+pub const PLAYER_HEADS_NAMESPACE: &str = "client-raster:player-heads/";
+
+/// The raster key a finished roster head publishes under for `name`, or `None` when the name
+/// cannot be carried by a key. Keys keep the roster's spelling so lookups stay exact.
+pub fn player_head_key(name: &str) -> Option<String> {
+    (!name.is_empty()
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.')))
+    .then(|| format!("{PLAYER_HEADS_NAMESPACE}{name}"))
+}
+
+/// One roster entry's published head identity; see [`PlayerRoster::head_signature`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HeadSignatureEntry {
+    /// The roster name the raster key derives from.
+    pub name: Arc<str>,
+    /// The roster UUID, distinguishing same-name entries.
+    pub uuid: [u8; 16],
+    /// The finished portrait's dimensions and content identity, `None` while it draws or
+    /// cannot produce one.
+    pub head: Option<([u32; 2], [u8; 32])>,
+}
 
 /// Presentation applied to a player-list row without changing its roster identity.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -171,6 +196,52 @@ impl PlayerRoster {
             }
         }
         changed
+    }
+
+    /// Every finished head as `(key, page)` pairs for `set_client_rasters`; entries whose
+    /// portrait is still drawing or whose name cannot key a raster are skipped.
+    pub fn head_pages(&self) -> Vec<(String, UiTexturePage)> {
+        self.entries
+            .iter()
+            .zip(&self.rows)
+            .filter_map(|((name, _, _), row)| {
+                let page = row.portrait.as_ref()?.page()?;
+                Some((player_head_key(name)?, page.clone()))
+            })
+            .collect()
+    }
+
+    /// One cheap fingerprint per roster entry, in roster order; equal signatures mean
+    /// [`Self::head_pages`] would publish the same map, so callers can skip rebuilding it.
+    pub fn head_signature(&self) -> Vec<HeadSignatureEntry> {
+        self.entries
+            .iter()
+            .zip(&self.rows)
+            .map(|((name, _, uuid), row)| HeadSignatureEntry {
+                name: Arc::clone(name),
+                uuid: *uuid,
+                head: row
+                    .portrait
+                    .as_ref()
+                    .and_then(|portrait| portrait.page())
+                    .map(|page| (page.dimensions(), page.identity())),
+            })
+            .collect()
+    }
+
+    /// The published raster key of the roster entry named `name`, ignoring ASCII case, once
+    /// its head portrait has finished.
+    pub fn head_key_named(&self, name: &str) -> Option<String> {
+        self.entries
+            .iter()
+            .zip(&self.rows)
+            .find(|((entry, _, _), _)| entry.eq_ignore_ascii_case(name))
+            .and_then(|((entry, _, _), row)| {
+                row.portrait
+                    .as_ref()
+                    .filter(|portrait| portrait.page().is_some())
+                    .and_then(|_| player_head_key(entry))
+            })
     }
 
     /// Controls both tab-list and name-tag badges without changing API visibility or answers.
@@ -450,5 +521,77 @@ mod tests {
         roster.set_entries(vec![("Alex".into(), "22".into(), [2; 16])]);
         assert!(roster.rows()[0].portrait.is_none());
         assert!(!refresh(&mut roster));
+    }
+
+    /// A finished head portrait drawn from a minimal valid skin.
+    fn finished_portrait() -> PendingPortrait {
+        let side = 64u32;
+        let mut rgba = vec![0u8; (side * side * 4) as usize];
+        for y in 8..16 {
+            for x in 8..16 {
+                let offset = ((y * side + x) * 4) as usize;
+                rgba[offset..offset + 4].copy_from_slice(&[x as u8, y as u8, 40, 255]);
+            }
+        }
+        let portrait = PendingPortrait::default();
+        portrait.finish(&render_api::StandardSkin {
+            width: side,
+            height: side,
+            rgba8: rgba.into(),
+            cape: None,
+            geometry: None,
+        });
+        portrait
+    }
+
+    /// Only finished portraits under keyable names publish; lookups ignore ASCII case.
+    #[test]
+    fn head_pages_and_named_keys_follow_finished_portraits() {
+        let mut roster = PlayerRoster::default();
+        roster.set_entries(vec![
+            ("Alex".into(), "11".into(), [1; 16]),
+            ("No Head".into(), "22".into(), [2; 16]),
+            ("weird name!".into(), "33".into(), [3; 16]),
+        ]);
+        let portrait = finished_portrait();
+        roster.set_portraits(|uuid| (*uuid == [1; 16] || *uuid == [3; 16]).then_some(&portrait));
+        let pages = roster.head_pages();
+        assert_eq!(pages.len(), 1);
+        assert_eq!(pages[0].0, "client-raster:player-heads/Alex");
+        assert!(pages[0].1.resident_dimensions()[0] > 0);
+        assert_eq!(
+            roster.head_key_named("alex").as_deref(),
+            Some("client-raster:player-heads/Alex")
+        );
+        assert_eq!(roster.head_key_named("No Head"), None);
+        assert_eq!(roster.head_key_named("weird name!"), None);
+        assert_eq!(roster.head_key_named("Nobody"), None);
+    }
+
+    /// The signature fingerprints each entry's head state so publishers can skip rebuilds
+    /// while nothing that `head_pages` publishes has changed.
+    #[test]
+    fn head_signature_tracks_finished_portraits() {
+        let mut roster = PlayerRoster::default();
+        roster.set_entries(vec![
+            ("Alex".into(), "11".into(), [1; 16]),
+            ("Bo".into(), "22".into(), [2; 16]),
+        ]);
+        let pending = roster.head_signature();
+        assert_eq!(pending.len(), 2);
+        assert!(pending.iter().all(|entry| entry.head.is_none()));
+        let portrait = finished_portrait();
+        roster.set_portraits(|uuid| (*uuid == [1; 16]).then_some(&portrait));
+        let finished = roster.head_signature();
+        assert_ne!(pending, finished);
+        assert!(finished[0].head.is_some());
+        assert!(finished[1].head.is_none());
+        assert_eq!(finished, roster.head_signature());
+        roster.set_entries(vec![
+            ("Alex".into(), "11".into(), [1; 16]),
+            ("Bo".into(), "22".into(), [2; 16]),
+        ]);
+        roster.set_portraits(|uuid| (*uuid == [1; 16]).then_some(&portrait));
+        assert_eq!(finished, roster.head_signature());
     }
 }

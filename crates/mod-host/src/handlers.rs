@@ -2,10 +2,20 @@
 use crate::{ChatMessageContext, ChatSendContext, ModHost, SoundContext, TeleportContext};
 
 impl ChatMessageContext {
-    /// Checks both UTF-8 byte limits before copying a received line into guest storage.
-    pub fn accepts(source: Option<&str>, text: &str) -> bool {
-        text.len() <= mod_api::MAX_CHAT_MESSAGE_BYTES
-            && source.is_none_or(|name| name.len() <= mod_api::MAX_CHAT_MESSAGE_BYTES)
+    /// Checks every UTF-8 byte limit before copying a received line into guest storage.
+    pub fn accepts(context: &ChatMessageContext) -> bool {
+        context.text.len() <= mod_api::MAX_CHAT_MESSAGE_BYTES
+            && context
+                .source
+                .as_ref()
+                .is_none_or(|name| name.len() <= mod_api::MAX_CHAT_MESSAGE_BYTES)
+            && context.sender.as_ref().is_none_or(|sender| {
+                sender.name.len() <= mod_api::MAX_CHAT_MESSAGE_BYTES
+                    && sender
+                        .head
+                        .as_ref()
+                        .is_none_or(|head| head.len() <= mod_api::MAX_CHAT_MESSAGE_BYTES)
+            })
     }
 }
 

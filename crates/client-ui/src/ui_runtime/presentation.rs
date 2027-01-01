@@ -44,6 +44,7 @@ mod runtime_assets;
 pub mod nametag_atlas;
 pub mod nametags;
 pub mod paper_doll;
+pub mod player_heads;
 pub mod player_preview;
 pub mod primitive_shapes;
 pub mod primitives;
@@ -170,6 +171,8 @@ pub struct UiPresentationRuntime {
     engine: Option<Box<ui_engine::engine::FormEngine>>,
     /// The server UI pack last applied to the engine, compared by identity.
     engine_pack: Option<Arc<ServerUiPack>>,
+    /// The roster-head signature last published to the atlas; skips per-frame rebuilds.
+    player_heads_signature: Option<Vec<crate::ui_runtime::player_roster::HeadSignatureEntry>>,
     /// The live catalog's screen settings, published to the runtime.
     screen_settings: Arc<super::scene_stack::ScreenSettingsTable>,
     /// Each screen family's own state, carried across builds.

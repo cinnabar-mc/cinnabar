@@ -95,6 +95,7 @@ impl UiPresentationRuntime {
         dynamic_textures::observe_session(self, runtime.session_id());
         self.publish_shield_icons();
         session_icons::observe(self, runtime.session_icons());
+        player_heads::observe(self, &runtime.session.player_roster);
         self.gui_models
             .trim_icons
             .observe_session_items(runtime.session_items());

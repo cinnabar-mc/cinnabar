@@ -40,6 +40,7 @@ fn long_multiline_chat_history_preserves_raw_and_translated_message_tails() {
             received_millis: 0,
             kind,
             source: None,
+            author_name: None,
             message: if kind == ui::ChatMessageKind::Translation {
                 "test.guide".into()
             } else {
@@ -113,6 +114,7 @@ fn a_display_rewrite_cannot_replace_a_server_message_command() {
         received_millis: 0,
         kind: ui::ChatMessageKind::System,
         source: None,
+        author_name: None,
         message: "/original".into(),
         parameters: Arc::from([]),
     }]);
@@ -540,6 +542,7 @@ fn history_reuses_unchanged_rows_across_typing_and_fifo_rollover() {
         received_millis: 0,
         kind: ui::ChatMessageKind::System,
         source: None,
+        author_name: None,
         message: format!("row {id}").into(),
         parameters: Arc::from([]),
     };

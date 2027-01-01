@@ -263,6 +263,7 @@ impl Fight {
                         kind: protocol::TextKind::Chat,
                         needs_translation: false,
                         source: None,
+                        author_name: None,
                         message: Arc::from("gg"),
                         parameters: Arc::from([]),
                         xuid: Arc::from(""),

@@ -318,6 +318,10 @@ fn incoming_chat() -> mod_host::ChatMessageContext {
     mod_host::ChatMessageContext {
         kind: mod_host::ChatLineKind::Whisper,
         source: Some("Alex".into()),
+        sender: Some(mod_host::ChatSender {
+            name: "Alex".into(),
+            head: Some("client-raster:player-heads/Alex".into()),
+        }),
         text: "a\nb".into(),
         cancelled: false,
     }

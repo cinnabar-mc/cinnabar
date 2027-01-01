@@ -56,6 +56,24 @@ enum chat-line-kind {
 | `announcement` |  | A server announcement. |
 | `translation` |  | A line the client translated, including each line of command output. |
 
+<a id="type-chat-sender"></a>
+
+### `chat-sender`
+
+The player a `chat` or `whisper` row claims authored it.
+
+```wit
+record chat-sender {
+    name: string,
+    head: option<string>,
+}
+```
+
+| Member | Type | Description |
+| --- | --- | --- |
+| `name` | `string` | The claimed author name: the server-supplied `source` for ordinary rows, or the<br>signed message's own author claim, which the server has not verified. |
+| `head` | `option<string>` | The `client-raster:` key of the sender's finished roster head portrait, present when<br>the sender is a listed player whose head has finished drawing. An `image` control<br>binds it through `#texture`; absent senders and unfinished portraits report none. |
+
 <a id="type-chat-message-context"></a>
 
 ### `chat-message-context`
@@ -67,6 +85,7 @@ changeable.
 record chat-message-context {
     kind: chat-line-kind,
     source: option<string>,
+    sender: option<chat-sender>,
     text: string,
     cancelled: bool,
 }
@@ -76,10 +95,11 @@ record chat-message-context {
 | --- | --- | --- |
 | `kind` | `chat-line-kind` |  |
 | `source` | `option<string>` | The sender name the server supplied, if any. |
+| `sender` | `option<chat-sender>` | The claimed author of a `chat` or `whisper` row, if one is known; absent for every<br>other kind. `text` already carries the author's name where vanilla shows it. |
 | `text` | `string` | The resolved line, without the client's own `[Unverified]` warning. A replacement may<br>use line breaks and style codes, and holds at most `MAX_CHAT_MESSAGE_BYTES`. |
 | `cancelled` | `bool` | Whether the row is kept out of the HUD and chat history; false unless an earlier<br>handler cancelled it. |
 
-Types: [`chat-line-kind`](chat-handling.md#type-chat-line-kind).
+Types: [`chat-line-kind`](chat-handling.md#type-chat-line-kind), [`chat-sender`](chat-handling.md#type-chat-sender).
 
 ## Functions
 

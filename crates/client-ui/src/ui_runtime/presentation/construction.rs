@@ -177,6 +177,7 @@ impl UiPresentationRuntime {
             },
             engine: None,
             engine_pack: None,
+            player_heads_signature: None,
             screen_settings: Arc::default(),
             screens: forms::ScreenStates::default(),
             projections: forms::FrameProjections::default(),

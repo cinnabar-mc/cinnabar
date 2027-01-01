@@ -38,6 +38,7 @@ elements! {
     Actionbar => "actionbar",
     ItemTooltips => "item-tooltips",
     TouchControls => "touch-controls",
+    Chat => "chat",
 }
 
 impl VanillaElement {

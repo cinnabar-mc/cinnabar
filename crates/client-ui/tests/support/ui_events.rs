@@ -48,6 +48,7 @@ pub(super) fn raw_text_event(json: &str) -> protocol::UiEvent {
             kind: protocol::TextKind::Raw,
             needs_translation: false,
             source: None,
+            author_name: None,
             message: std::sync::Arc::from(""),
             parameters: std::sync::Arc::from([]),
             xuid: std::sync::Arc::from(""),

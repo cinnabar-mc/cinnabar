@@ -21,8 +21,19 @@ pub enum ChatDecision {
     Cancel,
 }
 
-/// Receives the row kind, optional sender and display text without the client warning.
-pub type ChatHandler<'a> = dyn FnMut(ChatMessageKind, Option<&str>, &str) -> ChatDecision + 'a;
+/// The player a `chat` or `whisper` row claims authored it, resolved for handlers.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChatSender {
+    /// The claimed author name; a signed chat's author is unverified.
+    pub name: Arc<str>,
+    /// The `client-raster:` key of the sender's finished roster head, when one exists.
+    pub head: Option<Arc<str>>,
+}
+
+/// Receives the row kind, optional sender, optional source and display text without the
+/// client warning.
+pub type ChatHandler<'a> =
+    dyn FnMut(ChatMessageKind, Option<&str>, Option<&ChatSender>, &str) -> ChatDecision + 'a;
 
 impl UiRuntime {
     /// Applies one session- and sequence-validated UI event.
@@ -334,6 +345,7 @@ impl UiRuntime {
             received_millis: event_millis,
             kind,
             source: event.source,
+            author_name: event.author_name,
             message: event.message,
             parameters: event.parameters,
         };
@@ -359,6 +371,26 @@ impl UiRuntime {
         self.chat_outcome(result)
     }
 
+    /// The claimed author of a chat or whisper row and its roster head's raster key. Signed
+    /// chat rows carry their author claim where `source` stays empty.
+    fn chat_sender(&self, row: &ChatMessage) -> Option<ChatSender> {
+        if !matches!(row.kind, ChatMessageKind::Chat | ChatMessageKind::Whisper) {
+            return None;
+        }
+        let name = row.author_name.as_deref().or(row.source.as_deref())?;
+        if name.is_empty() {
+            return None;
+        }
+        Some(ChatSender {
+            name: Arc::from(name),
+            head: self
+                .session
+                .player_roster
+                .head_key_named(name)
+                .map(Arc::from),
+        })
+    }
+
     /// A rewrite can use only space left after reserving the packet's original rows. `kind` is
     /// the row's kind as received, since expanding placeholders can store another.
     fn filter_chat(
@@ -377,7 +409,8 @@ impl UiRuntime {
         } else {
             ("", line.as_ref())
         };
-        match handler(kind, row.source.as_deref(), text) {
+        let sender = self.chat_sender(row);
+        match handler(kind, row.source.as_deref(), sender.as_ref(), text) {
             ChatDecision::Keep => true,
             ChatDecision::Cancel => false,
             ChatDecision::Replace(mut replacement) => {
@@ -399,6 +432,7 @@ impl UiRuntime {
             received_millis: now_millis,
             kind: ChatMessageKind::System,
             source: None,
+            author_name: None,
             message,
             parameters: Arc::from([]),
         });
@@ -420,6 +454,7 @@ impl UiRuntime {
                 received_millis: event_millis,
                 kind: ChatMessageKind::Translation,
                 source: None,
+                author_name: None,
                 message: Arc::clone(&message.message_id),
                 parameters: Arc::clone(&message.parameters),
             })
