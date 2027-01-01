@@ -1,19 +1,22 @@
 //! Contained item identity and decoration retained for fixed world placements.
 use super::*;
 
+/// Item user data sits under `tag`, with the item root accepted for older saved frames.
+fn item_data(stack: &NbtCompound) -> &NbtCompound {
+    stack.compound("tag").unwrap_or(stack)
+}
+
 /// Reads the same signed numeric or string map identity as an inventory item.
 pub(super) fn map_id(stack: &NbtCompound) -> Option<i64> {
-    let tag = stack.compound("tag")?;
+    let tag = item_data(stack);
     tag.integer("map_uuid")
         .or_else(|| protocol::map_id_from_decimal(tag.string("map_uuid")?.as_bytes()))
 }
 
-/// Reads the item tag that enables decorations on a framed map.
+/// Reads the tag that enables decorations on a framed map.
 pub(super) fn map_display_players(stack: &NbtCompound) -> bool {
     matches!(
-        stack
-            .compound("tag")
-            .and_then(|tag| tag.get("map_display_players")),
+        item_data(stack).get("map_display_players"),
         Some(world::NbtValue::Byte(value)) if *value != 0
     )
 }
