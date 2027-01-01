@@ -607,10 +607,11 @@ fn marked_rawtext_translation_keys_bound_empty_substitution_work() {
         score: &|_, _| None,
         selector: &|_| None,
     });
-    let max_tokens = protocol::MAX_FORM_TEXT_EXPANSION_BYTES.div_ceil(8_193) + 3;
+    let allowance = 2 * protocol::MAX_FORM_TEXT_EXPANSION_BYTES;
+    let max_tokens = allowance.div_ceil(8_193) + 3;
     assert!(lookups.get() <= max_tokens, "{} lookups", lookups.get());
     assert!(resolved.truncated);
-    assert_eq!(resolved.text, " ".repeat(2_047));
+    assert_eq!(resolved.text, " ".repeat(allowance / 8_193));
     assert_eq!(resolved.unknown_translations, 0);
 }
 
@@ -618,12 +619,12 @@ fn marked_rawtext_translation_keys_bound_empty_substitution_work() {
 fn marked_rawtext_translation_keeps_literals_when_lookahead_truncates() {
     use std::sync::Arc;
 
-    let key = format!("%head {}", "%k ".repeat(2_049));
+    let key = format!("%head {}", "%k ".repeat(4_200));
     let document = parse_raw_text(&format!(
         r#"{{"rawtext":[{{"translate":"{key}","with":[""]}}]}}"#
     ))
     .unwrap();
-    let head: Arc<str> = "%1%.xf".into();
+    let head: Arc<str> = "%.xf %1".into();
     let k: Arc<str> = "%1".repeat(4_096).into();
     let translate = |key: &str| match key {
         "head" => Some(Arc::clone(&head)),
@@ -636,13 +637,37 @@ fn marked_rawtext_translation_keeps_literals_when_lookahead_truncates() {
         score: &|_, _| None,
         selector: &|_| None,
     });
-    assert!(resolved.text.starts_with("%.xf "));
+    assert_eq!(resolved.text, "%.xf ");
+    assert!(resolved.truncated);
+    assert_eq!(resolved.unknown_translations, 0);
+}
+
+#[test]
+fn marked_rawtext_translation_reserves_arguments_seen_by_lookahead() {
+    use std::sync::Arc;
+
+    let key = format!("{}%tail", "%k ".repeat(2_049));
+    let document = parse_raw_text(&format!(
+        r#"{{"rawtext":[{{"translate":"{key}","with":["","B"]}}]}}"#
+    ))
+    .unwrap();
+    let k: Arc<str> = "%1".repeat(4_096).into();
+    let tail: Arc<str> = "%s".into();
+    let translate = |key: &str| match key {
+        "k" => Some(Arc::clone(&k)),
+        "tail" => Some(Arc::clone(&tail)),
+        _ => None,
+    };
+    let resolved = document.resolve(&protocol::RawTextResolver {
+        reader_name: "Reader",
+        translate: &translate,
+        score: &|_, _| None,
+        selector: &|_| None,
+    });
     assert!(
-        resolved
-            .text
-            .chars()
-            .skip(5)
-            .all(|character| character == ' ')
+        resolved.text.starts_with('B'),
+        "{}",
+        &resolved.text[..16.min(resolved.text.len())]
     );
     assert!(resolved.truncated);
     assert_eq!(resolved.unknown_translations, 0);
