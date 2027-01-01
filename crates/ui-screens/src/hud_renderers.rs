@@ -39,10 +39,10 @@ const MOUNT_JUMP_TEXTURES: [&str; 2] = [
 ];
 /// The built-in Java pack's vertical stamina bar.
 pub const STAMINA_RENDERER: &str = "stamina_renderer";
-/// Ender purple of the stamina bar's whole track.
-const STAMINA_TRACK: [u8; 4] = [176, 84, 255, 255];
-/// Near-black of the stamina bar's filled progress.
-const STAMINA_PROGRESS: [u8; 4] = [8, 8, 12, 255];
+/// Near-black of the stamina bar's whole track.
+const STAMINA_TRACK: [u8; 4] = [8, 8, 12, 255];
+/// Ender purple of the stamina bar's filled progress.
+const STAMINA_PROGRESS: [u8; 4] = [176, 84, 255, 255];
 pub const HUNGER_RENDERER: &str = "hunger_renderer";
 /// Vanilla's status effect column.
 pub const MOB_EFFECTS_RENDERER: &str = "mob_effects_renderer";

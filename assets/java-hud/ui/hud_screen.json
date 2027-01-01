@@ -168,9 +168,9 @@
     ]
   },
 
-  // The vertical stamina bar stands beside the XP bar: a native custom bar whose
-  // whole track is ender purple from 0 to 100, with black progress filling from
-  // the bottom up to the current stamina (already capped by hunger).
+  // The vertical stamina bar stands beside the XP bar: a native custom bar with
+  // a black track and ender-purple progress filling from the bottom up to the
+  // current stamina (already capped by hunger).
   "java_stamina_bar": {
     "type": "custom",
     "renderer": "stamina_renderer",

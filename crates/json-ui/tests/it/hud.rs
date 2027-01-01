@@ -663,9 +663,9 @@ fn java_pack_shows_the_armor_column_without_armor() {
     assert!(custom(&vanilla, "armor_renderer").is_empty());
 }
 
-// The stamina bar is purple across its whole track; black progress fills from the bottom.
+// The stamina bar is a native custom bar: black track, purple progress from the bottom.
 #[test]
-fn java_pack_stamina_bar_is_purple_with_black_progress() {
+fn java_pack_stamina_bar_is_black_with_purple_progress() {
     let mut hud = model();
     hud.stamina_visible = true;
     hud.stamina_progress = 0.3;
