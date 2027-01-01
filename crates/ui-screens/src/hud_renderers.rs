@@ -37,6 +37,12 @@ const MOUNT_JUMP_TEXTURES: [&str; 2] = [
     "textures/ui/horse_jump_empty",
     "textures/ui/horse_jump_full",
 ];
+/// The built-in Java pack's vertical stamina bar.
+pub const STAMINA_RENDERER: &str = "stamina_renderer";
+/// Ender purple of the stamina bar's whole track.
+const STAMINA_TRACK: [u8; 4] = [176, 84, 255, 255];
+/// Near-black of the stamina bar's filled progress.
+const STAMINA_PROGRESS: [u8; 4] = [8, 8, 12, 255];
 pub const HUNGER_RENDERER: &str = "hunger_renderer";
 /// Vanilla's status effect column.
 pub const MOB_EFFECTS_RENDERER: &str = "mob_effects_renderer";
@@ -112,6 +118,9 @@ pub struct HudPaint {
     /// Jump-bar background and fill over the XP bar, with the filled fraction of the bar's
     /// width in `0.0..=1.0`, so a bar widened for the touch hotbar still fills completely.
     pub mount_jump: Option<(SheetSprite, SheetSprite, f32)>,
+    /// Client-managed stamina as `(filled, ceiling)` fractions of the full range,
+    /// already capped by hunger; the built-in pack draws it as a custom bar.
+    pub stamina: Option<(f32, f32)>,
     pub locator: Option<LocatorPaint>,
     pub hotbar_cooldowns: [f32; 9],
     pub crosshair: Option<SheetSprite>,
@@ -157,6 +166,7 @@ impl HudPaint {
             effects,
             java_effects,
             mount_jump,
+            stamina,
             locator,
             hotbar_cooldowns,
             crosshair,
@@ -171,6 +181,7 @@ impl HudPaint {
             && *effects == other.effects
             && *java_effects == other.java_effects
             && *mount_jump == other.mount_jump
+            && *stamina == other.stamina
             && *locator == other.locator
             && *hotbar_cooldowns == other.hotbar_cooldowns
             && *crosshair == other.crosshair
@@ -369,6 +380,20 @@ fn paint(
         }
         "hotbar_renderer" => {
             slot_art(canvas, data, dest, alpha);
+            return PaintKind::Bottom;
+        }
+        STAMINA_RENDERER => {
+            if let Some((filled, ceiling)) = hud.stamina {
+                let _ = canvas.solid(dest, alpha(STAMINA_TRACK));
+                let fraction = filled.min(ceiling).clamp(0.0, 1.0);
+                let height = (dest[3] - dest[1]) * fraction;
+                if height > 0.0 {
+                    let _ = canvas.solid(
+                        [dest[0], dest[3] - height, dest[2], dest[3]],
+                        alpha(STAMINA_PROGRESS),
+                    );
+                }
+            }
             return PaintKind::Bottom;
         }
         "horse_jump_renderer" => {

@@ -168,44 +168,16 @@
     ]
   },
 
-  // The vertical stamina bar stands beside the XP bar: the whole track is ender
-  // purple from 0 to 100, and the black progress fills it from the bottom up to
-  // the current stamina (already capped by hunger). The binding carries the
-  // fraction cut away.
+  // The vertical stamina bar stands beside the XP bar: a native custom bar whose
+  // whole track is ender purple from 0 to 100, with black progress filling from
+  // the bottom up to the current stamina (already capped by hunger).
   "java_stamina_bar": {
-    "type": "panel",
+    "type": "custom",
+    "renderer": "stamina_renderer",
     "size": [ 5, 182 ],
     "anchor_from": "bottom_right",
     "anchor_to": "bottom_right",
     "offset": [ -45, 0 ],
-    "controls": [
-      {
-        "stamina_track_bar": {
-          "type": "image",
-          "texture": "textures/ui/stamina_bar_full",
-          "size": [ "100%", "100%" ],
-          "layer": 1
-        }
-      },
-      {
-        "stamina_full_bar": {
-          "type": "image",
-          "texture": "textures/ui/stamina_bar_full",
-          "color": [ 0.08, 0.08, 0.08 ],
-          "size": [ "100%", "100%" ],
-          "layer": 2,
-          "clip_direction": "down",
-          "clip_pixelperfect": false,
-          "bindings": [
-            {
-              "binding_name": "#stamina_progress",
-              "binding_name_override": "#clip_ratio",
-              "binding_type": "global"
-            }
-          ]
-        }
-      }
-    ],
     "bindings": [
       {
         "binding_name": "#stamina_visible",

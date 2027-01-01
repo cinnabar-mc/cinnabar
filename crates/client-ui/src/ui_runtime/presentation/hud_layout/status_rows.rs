@@ -153,6 +153,12 @@ pub(in super::super) fn capture(
         None => paint.hunger = hunger(runtime, now_tick),
     }
     paint.bubbles = bubbles(runtime);
+    paint.stamina = runtime.hud().stamina().map(|units| {
+        let ceiling = runtime.hud().hunger().map_or(1.0, |hunger| {
+            f32::from(hunger.current()) / f32::from(hunger.maximum().max(1))
+        });
+        (units / client_world::MAX_STAMINA, ceiling)
+    });
     if let (Some(charge), Some(sheet)) = (frame.mount_jump, sheet) {
         let steps = JUMP_BAR_STEPS;
         let filled = (charge.clamp(0.0, 1.0) * (steps + 1.0))

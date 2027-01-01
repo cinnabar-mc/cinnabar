@@ -672,39 +672,20 @@ fn java_pack_stamina_bar_is_purple_with_black_progress() {
     let Some(nodes) = render_with(&hud, true) else {
         return;
     };
-    let full = named(&nodes, "stamina_full_bar");
-    assert_eq!(full.len(), 1);
-    let Draw::Sprite { texture, .. } = &full[0].draw else {
-        panic!("stamina fill is a sprite");
-    };
-    assert_eq!(texture, "textures/ui/stamina_bar_full");
-    // The 182-tall purple track stands at x=430. Its black progress clipping is
-    // asserted through the engine, whose catalog registers the built-in texture.
-    let empty = named(&nodes, "stamina_track_bar");
-    assert!(!empty.is_empty(), "purple stamina track");
-    let union = |slices: &[&DrawNode]| {
-        let left = slices
-            .iter()
-            .map(|node| node.dest.x)
-            .fold(f64::INFINITY, f64::min);
-        let right = slices
-            .iter()
-            .map(|node| node.dest.x + node.dest.w)
-            .fold(f64::NEG_INFINITY, f64::max);
-        let top = slices
-            .iter()
-            .map(|node| node.dest.y)
-            .fold(f64::INFINITY, f64::min);
-        let bottom = slices
-            .iter()
-            .map(|node| node.dest.y + node.dest.h)
-            .fold(f64::NEG_INFINITY, f64::max);
-        [left, top, right - left, bottom - top]
-    };
-    assert_eq!(union(&empty), [430.0, 88.0, 5.0, 182.0]);
+    let bars = custom(&nodes, "stamina_renderer");
+    assert_eq!(bars.len(), 1);
+    assert_eq!(
+        [
+            bars[0].dest.x,
+            bars[0].dest.y,
+            bars[0].dest.w,
+            bars[0].dest.h
+        ],
+        [430.0, 88.0, 5.0, 182.0]
+    );
     // Hidden again without published stamina.
     let hidden = render_with(&model(), true).expect("installed HUD fixture");
-    assert!(named(&hidden, "stamina_full_bar").is_empty());
+    assert!(custom(&hidden, "stamina_renderer").is_empty());
 }
 
 // The Bedrock hotbar setting lifts the vertical columns, the XP bar and the chat by the

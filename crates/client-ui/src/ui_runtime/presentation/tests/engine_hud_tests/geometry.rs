@@ -68,24 +68,16 @@ fn java_pack_geometry_on_a_real_viewport() {
         "{bar_left} vs {width}"
     );
     assert_eq!(bar_top, 68.0);
-    // Stamina at 30 of 100 fills the bottom 30% of its own 182-tall bar.
-    let stamina = named(nodes, "stamina_full_bar");
+    // The custom stamina bar stands beside the XP bar at its full 182 height.
+    let stamina = customs(nodes, "stamina_renderer");
     assert_eq!(stamina.len(), 1, "stamina bar");
     assert!(
         (stamina[0].dest.x - (width - 50.0)).abs() < 1e-3,
         "{:?}",
         stamina[0].dest
     );
-    assert!(
-        (stamina[0].dest.y - (bar_top + 182.0 * 0.7)).abs() < 1e-3,
-        "{:?}",
-        stamina[0].dest
-    );
-    assert!(
-        (stamina[0].dest.h - 182.0 * 0.3).abs() < 1e-3,
-        "{:?}",
-        stamina[0].dest
-    );
+    assert_eq!(stamina[0].dest.y, bar_top);
+    assert_eq!([stamina[0].dest.w, stamina[0].dest.h], [5.0, 182.0]);
     let level: Vec<_> = nodes
         .iter()
         .filter(|node| matches!(&node.draw, Draw::Text { text, .. } if text == "7"))

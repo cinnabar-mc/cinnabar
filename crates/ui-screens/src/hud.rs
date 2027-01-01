@@ -85,7 +85,7 @@ pub const JAVA_HUD_PACK: [(&str, &str, &[u8]); 4] = [
 ];
 
 /// The built-in Java HUD pack's original images, by extensionless pack path.
-pub const JAVA_HUD_IMAGES: [(&str, &[u8]); 6] = [
+pub const JAVA_HUD_IMAGES: [(&str, &[u8]); 5] = [
     (
         crate::player_list::CINNABAR_BADGE,
         crate::player_list::CINNABAR_BADGE_PNG,
@@ -105,10 +105,6 @@ pub const JAVA_HUD_IMAGES: [(&str, &[u8]); 6] = [
     (
         "textures/ui/hotbar_offhand_right",
         include_bytes!("../../../assets/java-hud/textures/ui/hotbar_offhand_right.png"),
-    ),
-    (
-        "textures/ui/stamina_bar_full",
-        include_bytes!("../../../assets/java-hud/textures/ui/stamina_bar_full.png"),
     ),
 ];
 
