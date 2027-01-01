@@ -269,14 +269,16 @@ fn resolve_component(
             let marked_truncated = Rc::new(Cell::new(false));
             let mut formatted = match exact.as_deref() {
                 Some(template) => format_translation_chars_into(template.chars(), argument, prefix),
-                None => format_translation_chars_into(
+                None => format_translation_chars_into_with_truncation(
                     BoundedTemplate {
                         template: crate::localize_marked_text_chars(key, resolver.translate),
-                        remaining: MAX_RAW_TEXT_EXPANSION_BYTES.saturating_add(1),
+                        remaining: MAX_FORM_TEXT_EXPANSION_BYTES,
                         truncated: Rc::clone(&marked_truncated),
+                        probed: false,
                     },
                     argument,
                     prefix,
+                    marked_truncated.as_ref(),
                 ),
             };
             *remaining -= formatted.text.len() - before;
@@ -299,6 +301,7 @@ struct BoundedTemplate<I> {
     template: I,
     remaining: usize,
     truncated: Rc<Cell<bool>>,
+    probed: bool,
 }
 
 impl<I: Iterator> Iterator for BoundedTemplate<I> {
@@ -306,12 +309,15 @@ impl<I: Iterator> Iterator for BoundedTemplate<I> {
 
     fn next(&mut self) -> Option<Self::Item> {
         if self.remaining == 0 {
+            if !self.probed {
+                self.probed = true;
+                if self.template.next().is_some() {
+                    self.truncated.set(true);
+                }
+            }
             return None;
         }
         let item = self.template.next()?;
-        if self.remaining == 1 {
-            self.truncated.set(true);
-        }
         self.remaining -= 1;
         Some(item)
     }
@@ -354,6 +360,7 @@ enum Token {
 /// Reads one formatting token. Invalid precision specifiers stay literal.
 fn next_token(
     chars: &mut std::iter::Peekable<impl Iterator<Item = char> + Clone>,
+    truncated: &Cell<bool>,
 ) -> Option<Token> {
     let ch = chars.next()?;
     if ch != '%' {
@@ -374,6 +381,8 @@ fn next_token(
             if let (Some(precision @ '0'..='9'), Some('f')) = (lookahead.next(), lookahead.next()) {
                 *chars = lookahead;
                 Token::Sequential(Some(precision as usize - '0' as usize))
+            } else if truncated.get() {
+                return None;
             } else {
                 Token::Literal('%')
             }
@@ -385,6 +394,7 @@ fn next_token(
             }
             Token::Positional(digit)
         }
+        None if truncated.get() => return None,
         _ => Token::Literal('%'),
     };
     Some(token)
@@ -398,6 +408,7 @@ fn positional_start<'a>(
     mut base: usize,
     mut bytes: usize,
     argument: &impl Fn(usize) -> Option<(&'a str, bool)>,
+    truncated: &Cell<bool>,
 ) -> usize {
     // Later sequential tokens can only move a position to the right. Beyond
     // the last empty argument even a missing position emits at least one byte.
@@ -406,7 +417,7 @@ fn positional_start<'a>(
         .filter_map(|(i, value)| value.is_empty().then_some(i))
         .last();
     let mut tokens = std::iter::once(Token::Positional(first))
-        .chain(std::iter::from_fn(|| next_token(&mut chars)));
+        .chain(std::iter::from_fn(|| next_token(&mut chars, truncated)));
     while bytes != 0 && argument(base).is_some() {
         match tokens.next() {
             Some(Token::Sequential(_)) => base += 1,
@@ -427,14 +438,25 @@ fn positional_start<'a>(
 fn format_translation_chars_into<'a>(
     template: impl Iterator<Item = char> + Clone,
     argument: impl Fn(usize) -> Option<(&'a str, bool)>,
+    output: TranslationPrefix,
+) -> TranslationPrefix {
+    let truncated = Cell::new(false);
+    format_translation_chars_into_with_truncation(template, argument, output, &truncated)
+}
+
+/// Appends substitutions, stopping before a token the input allowance cut short.
+fn format_translation_chars_into_with_truncation<'a>(
+    template: impl Iterator<Item = char> + Clone,
+    argument: impl Fn(usize) -> Option<(&'a str, bool)>,
     mut output: TranslationPrefix,
+    truncated: &Cell<bool>,
 ) -> TranslationPrefix {
     let max_bytes = output.max_bytes;
     let mut sequential = 0usize;
     let mut positional_base = None;
     let mut chars = template.peekable();
     while !output.sealed && output.text.len() < max_bytes {
-        match next_token(&mut chars) {
+        match next_token(&mut chars, truncated) {
             None => break,
             Some(Token::Literal(ch)) => output.push(ch),
             Some(Token::Sequential(precision)) => {
@@ -463,6 +485,7 @@ fn format_translation_chars_into<'a>(
                         sequential,
                         max_bytes - output.text.len(),
                         &argument,
+                        truncated,
                     )
                 });
                 let index = base + (digit as usize - '1' as usize);
