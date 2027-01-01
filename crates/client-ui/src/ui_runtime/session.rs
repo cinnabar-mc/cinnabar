@@ -107,6 +107,9 @@ pub struct SessionUi {
     pub(super) player_list_held: bool,
     pub(super) touch_player_list: bool,
     pub(super) hurt_pending: bool, // a health drop the scene stack has not yet answered
+    /// The open container's resolved display title from the last HUD capture;
+    /// screen selection reads it where the world borrow is unavailable.
+    pub(super) container_screen_title: Option<String>,
 }
 
 impl SessionUi {
@@ -131,6 +134,7 @@ impl SessionUi {
             player_list_held: false,
             touch_player_list: false,
             hurt_pending: false,
+            container_screen_title: None,
             hud: HudStore::default(),
             last_sounded_toast: None,
             death_reason: Arc::from(""),

@@ -162,9 +162,6 @@ pub struct UiRuntime {
     item_name_generation: u64,
     /// The live catalog's screen settings, which the scene stack reads.
     screen_settings: Arc<scene_stack::ScreenSettingsTable>,
-    /// The open container's resolved display title from the last HUD capture;
-    /// screen selection reads it where the world borrow is unavailable.
-    container_screen_title: Option<String>,
     loading_screen: Option<ui::LoadingStage>,
     /// A client-owned cover shown while a global resource-pack replacement publishes.
     resource_pack_loading: bool,
@@ -176,7 +173,6 @@ impl UiRuntime {
             session: session::SessionUi::new(session_id),
             item_fuel_catalog: None,
             screen_settings: Arc::default(),
-            container_screen_title: None,
             loading_screen: None,
             resource_pack_loading: false,
             toast_display_millis: ui::TOAST_DISPLAY_MILLIS,
@@ -318,16 +314,16 @@ impl UiRuntime {
 
     /// Retains the title from the HUD capture; whether it changed.
     pub fn set_container_screen_title(&mut self, title: Option<&str>) -> bool {
-        if self.container_screen_title.as_deref() == title {
+        if self.session.container_screen_title.as_deref() == title {
             return false;
         }
-        self.container_screen_title = title.map(str::to_string);
+        self.session.container_screen_title = title.map(str::to_string);
         true
     }
 
     /// The open container's display title from the last HUD capture.
     pub fn container_screen_title(&self) -> Option<&str> {
-        self.container_screen_title.as_deref()
+        self.session.container_screen_title.as_deref()
     }
 
     pub fn inventory_ledger<'a>(

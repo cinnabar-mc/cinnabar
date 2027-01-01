@@ -629,6 +629,17 @@ fn session_storage_observation_cannot_select_the_next_servers_screen_before_capt
     );
     assert!(runtime.container_shows_menu(&player));
     assert!(!form_admitted(&mut runtime, &mut player));
+
+    runtime.set_container_screen_title(Some("cc_custom*duels_casualCasual Duels"));
+    player.begin_session(3);
+    runtime.begin_session(3);
+    open_storage_window_sized(&mut runtime, &mut player, position, 54);
+
+    assert_eq!(
+        super::super::presentation::forms::container_screen_reference(&player, &runtime),
+        Some(Reference::ChestLargeChestScreen.as_str()),
+        "the previous session's custom-menu title must not select the next server's screen"
+    );
 }
 
 /// A pack custom-menu title routes the reported screen reference to the
