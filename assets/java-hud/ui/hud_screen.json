@@ -168,9 +168,10 @@
     ]
   },
 
-  // The vertical stamina bar stands beside the XP bar, filling from the bottom
-  // up in ender purple. The dim layer reaches the hunger ceiling; the bright
-  // layer reaches the current stamina. Both bindings carry the fraction cut away.
+  // The vertical stamina bar stands beside the XP bar: the whole track is ender
+  // purple from 0 to 100, and the black progress fills it from the bottom up to
+  // the current stamina (already capped by hunger). The binding carries the
+  // fraction cut away.
   "java_stamina_bar": {
     "type": "panel",
     "size": [ 5, 182 ],
@@ -179,35 +180,20 @@
     "offset": [ -45, 0 ],
     "controls": [
       {
-        "empty_stamina_bar@hud.empty_progress_bar": {
-          "size": [ "100%", "100%" ],
-          "layer": 1
-        }
-      },
-      {
-        "stamina_cap_bar": {
+        "stamina_track_bar": {
           "type": "image",
           "texture": "textures/ui/stamina_bar_full",
-          "color": [ 0.45, 0.45, 0.45 ],
           "size": [ "100%", "100%" ],
-          "layer": 2,
-          "clip_direction": "down",
-          "clip_pixelperfect": false,
-          "bindings": [
-            {
-              "binding_name": "#stamina_cap",
-              "binding_name_override": "#clip_ratio",
-              "binding_type": "global"
-            }
-          ]
+          "layer": 1
         }
       },
       {
         "stamina_full_bar": {
           "type": "image",
           "texture": "textures/ui/stamina_bar_full",
+          "color": [ 0.08, 0.08, 0.08 ],
           "size": [ "100%", "100%" ],
-          "layer": 3,
+          "layer": 2,
           "clip_direction": "down",
           "clip_pixelperfect": false,
           "bindings": [

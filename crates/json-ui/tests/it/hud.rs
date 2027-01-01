@@ -663,13 +663,12 @@ fn java_pack_shows_the_armor_column_without_armor() {
     assert!(custom(&vanilla, "armor_renderer").is_empty());
 }
 
-// The stamina bar fills from the bottom in ender purple, capped at the hunger ceiling.
+// The stamina bar is purple across its whole track; black progress fills from the bottom.
 #[test]
-fn java_pack_stamina_bar_fills_to_stamina_under_the_hunger_cap() {
+fn java_pack_stamina_bar_is_purple_with_black_progress() {
     let mut hud = model();
     hud.stamina_visible = true;
     hud.stamina_progress = 0.3;
-    hud.stamina_cap = 0.6;
     let Some(nodes) = render_with(&hud, true) else {
         return;
     };
@@ -679,10 +678,10 @@ fn java_pack_stamina_bar_fills_to_stamina_under_the_hunger_cap() {
         panic!("stamina fill is a sprite");
     };
     assert_eq!(texture, "textures/ui/stamina_bar_full");
-    // The 182-tall bar stands at x=430. Its clipping is asserted through the
-    // engine, whose catalog registers the built-in stamina texture.
-    let empty = named(&nodes, "empty_stamina_bar");
-    assert!(!empty.is_empty(), "empty stamina bar");
+    // The 182-tall purple track stands at x=430. Its black progress clipping is
+    // asserted through the engine, whose catalog registers the built-in texture.
+    let empty = named(&nodes, "stamina_track_bar");
+    assert!(!empty.is_empty(), "purple stamina track");
     let union = |slices: &[&DrawNode]| {
         let left = slices
             .iter()
@@ -703,8 +702,6 @@ fn java_pack_stamina_bar_fills_to_stamina_under_the_hunger_cap() {
         [left, top, right - left, bottom - top]
     };
     assert_eq!(union(&empty), [430.0, 88.0, 5.0, 182.0]);
-    let cap = named(&nodes, "stamina_cap_bar");
-    assert!(!cap.is_empty(), "stamina cap bar");
     // Hidden again without published stamina.
     let hidden = render_with(&model(), true).expect("installed HUD fixture");
     assert!(named(&hidden, "stamina_full_bar").is_empty());
