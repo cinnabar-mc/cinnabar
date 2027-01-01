@@ -17,6 +17,8 @@ const STAMINA_DRAIN_PER_SECOND: f32 = 20.0;
 const STAMINA_REGEN_PER_SECOND: f32 = 25.0;
 /// Sprint-free time before regeneration resumes.
 const STAMINA_REGEN_DELAY: Duration = Duration::from_millis(500);
+/// Extra stamina a jump pressed while sprinting costs, flat units of the full bar.
+const SPRINT_JUMP_STAMINA_COST: f32 = 5.0;
 
 /// One render frame of sprint/sneak-relevant facts.
 #[derive(Debug, Clone, Copy, Default)]
@@ -31,6 +33,8 @@ pub struct ControlObservation {
     pub touch_input: bool,
     pub sprint_pressed: bool,
     pub sprint_held: bool,
+    /// Jump went down this frame; a sprinting jump costs extra stamina.
+    pub jump_pressed: bool,
     pub sneak_pressed: bool,
     pub sneak_held: bool,
     pub toggle_sprint: bool,
@@ -263,6 +267,9 @@ impl ControlModes {
         }
         if !observed.flying {
             let seconds = delta.as_secs_f32();
+            if self.sprinting && observed.jump_pressed {
+                self.stamina = (self.stamina - SPRINT_JUMP_STAMINA_COST).max(0.0);
+            }
             if self.sprinting {
                 self.stamina = (self.stamina - STAMINA_DRAIN_PER_SECOND * seconds).max(0.0);
                 if self.stamina <= 0.0 && stamina_maximum > 0.0 {
@@ -428,6 +435,50 @@ mod tests {
                 })
                 .sprint_request,
             "zero hunger cannot sprint on stamina"
+        );
+    }
+
+    /// A jump pressed while sprinting costs extra stamina; walking jumps are free.
+    #[test]
+    fn sprint_jump_costs_extra_stamina() {
+        let mut modes = ControlModes::default();
+        let sprint_jump = |millis| ControlObservation {
+            sprint_held: true,
+            jump_pressed: true,
+            ..frame(millis, 1.0)
+        };
+        assert!(modes.update(sprint_jump(0)).sprint_request);
+        assert_eq!(modes.stamina(), MAX_STAMINA - SPRINT_JUMP_STAMINA_COST);
+        // The same press while walking costs nothing.
+        let mut walking = ControlModes::default();
+        walking.update(ControlObservation {
+            jump_pressed: true,
+            ..frame(0, 1.0)
+        });
+        assert_eq!(walking.stamina(), MAX_STAMINA);
+        // A sprint jump that empties the bar engages the same exhaustion latch.
+        let mut low = ControlModes::default();
+        low.update(frame(0, 1.0));
+        for millis in (50..=4_950).step_by(50) {
+            low.update(ControlObservation {
+                sprint_held: true,
+                ..frame(millis, 1.0)
+            });
+        }
+        assert!(
+            low.stamina() <= SPRINT_JUMP_STAMINA_COST,
+            "low: {}",
+            low.stamina()
+        );
+        low.update(sprint_jump(5_000));
+        assert_eq!(low.stamina(), 0.0);
+        assert!(
+            !low.update(ControlObservation {
+                sprint_held: true,
+                ..frame(5_050, 1.0)
+            })
+            .sprint_request,
+            "the emptying jump blocks sprinting like draining to zero"
         );
     }
 

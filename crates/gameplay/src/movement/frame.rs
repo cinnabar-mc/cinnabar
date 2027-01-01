@@ -621,6 +621,7 @@ impl LocomotionState {
                 touch_input: input_mode == protocol::PlayerInputMode::Touch,
                 sprint_pressed: sprint.pressed,
                 sprint_held: sprint.held,
+                jump_pressed: jump.pressed,
                 sneak_pressed: sneak.pressed,
                 sneak_held: sneak.held,
                 toggle_sprint: frame.toggle_sprint,
