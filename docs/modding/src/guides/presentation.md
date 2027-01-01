@@ -225,9 +225,9 @@ Read `kind` and `source` to choose rows. `sender` names the claimed author of a 
 `whisper` row — the signed message's own claim for signed chat, which the server has not
 verified — and its `head` is the `client-raster:` key of that player's finished roster head
 when one exists. An `image` control binds the key through `#texture`. Every listed player's
-finished head is always published under `client-raster:player-heads/<name>` (names made only
-of ASCII letters, digits, `_`, `-` and `.`), so a mod can draw a sender's head even before
-`sender.head` reports it. Return a new `text` to rewrite one, for example with
+finished head is published under `client-raster:player-heads/<name>` with the roster name
+verbatim — a bounded prefix of the roster when it outgrows the shared raster budget — so a
+mod can draw a sender's head even before `sender.head` reports it. Return a new `text` to rewrite one, for example with
 `§a[Team] §r` in front; line breaks and style codes are allowed. Set `cancelled` to keep the
 row out of the HUD, chat history and `player-state.read-chat`.
 

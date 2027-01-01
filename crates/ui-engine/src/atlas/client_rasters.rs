@@ -104,6 +104,7 @@ impl ServerAtlas {
             return true;
         }
         self.revision.bump();
+        self.client_rasters_revision = self.client_rasters_revision.wrapping_add(1);
         // A binding names each surface portrait only while it is installed, so one arriving or
         // leaving lays out again just the controls that draw it.
         let arrivals_change_layout = namespace != SURFACE_HEADS;

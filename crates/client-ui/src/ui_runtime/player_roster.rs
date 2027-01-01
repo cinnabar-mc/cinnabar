@@ -12,14 +12,16 @@ use ui_screens::player_list::{Badge, RosterRow};
 /// Atlas namespace owning the always-published roster head rasters mods may draw by key.
 pub const PLAYER_HEADS_NAMESPACE: &str = "client-raster:player-heads/";
 
-/// The raster key a finished roster head publishes under for `name`, or `None` when the name
-/// cannot be carried by a key. Keys keep the roster's spelling so lookups stay exact.
+/// Most roster heads published at once — half the atlas's shared raster budget, which the
+/// tab list, mod surfaces and the local player head also draw from. Larger rosters publish
+/// only the first eligible entries in roster order.
+const MAX_PLAYER_HEAD_RASTERS: usize = 256;
+
+/// The raster key a finished roster head publishes under for `name`: the roster name verbatim
+/// after the namespace, so names with spaces or non-ASCII letters key like any other. `None`
+/// only for an empty name.
 pub fn player_head_key(name: &str) -> Option<String> {
-    (!name.is_empty()
-        && name
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.')))
-    .then(|| format!("{PLAYER_HEADS_NAMESPACE}{name}"))
+    (!name.is_empty()).then(|| format!("{PLAYER_HEADS_NAMESPACE}{name}"))
 }
 
 /// One roster entry's published head identity; see [`PlayerRoster::head_signature`].
@@ -198,8 +200,9 @@ impl PlayerRoster {
         changed
     }
 
-    /// Every finished head as `(key, page)` pairs for `set_client_rasters`; entries whose
-    /// portrait is still drawing or whose name cannot key a raster are skipped.
+    /// Every finished head as `(key, page)` pairs for `set_client_rasters`, capped at
+    /// [`MAX_PLAYER_HEAD_RASTERS`] so the namespace leaves room for other painters; entries
+    /// whose portrait is still drawing are skipped.
     pub fn head_pages(&self) -> Vec<(String, UiTexturePage)> {
         self.entries
             .iter()
@@ -208,6 +211,7 @@ impl PlayerRoster {
                 let page = row.portrait.as_ref()?.page()?;
                 Some((player_head_key(name)?, page.clone()))
             })
+            .take(MAX_PLAYER_HEAD_RASTERS)
             .collect()
     }
 
@@ -262,24 +266,32 @@ impl PlayerRoster {
     }
 
     /// The published raster key of the roster entry named `name`, once its head portrait has
-    /// finished. An exact name wins over a case-insensitive one when both are listed.
+    /// finished. An exact name wins over a case-insensitive one when both are listed, and a
+    /// match only reports a key while its entry is inside the published prefix.
     pub fn head_key_named(&self, name: &str) -> Option<String> {
-        let entry = self
+        let wanted = self
             .entries
             .iter()
-            .zip(&self.rows)
-            .find(|((entry, _, _), _)| entry.as_ref() == name)
+            .position(|(entry, _, _)| entry.as_ref() == name)
             .or_else(|| {
                 self.entries
                     .iter()
-                    .zip(&self.rows)
-                    .find(|((entry, _, _), _)| entry.eq_ignore_ascii_case(name))
+                    .position(|(entry, _, _)| entry.eq_ignore_ascii_case(name))
             })?;
-        let ((entry, _, _), row) = entry;
-        row.portrait
-            .as_ref()
-            .filter(|portrait| portrait.page().is_some())
-            .and_then(|_| player_head_key(entry))
+        self.entries
+            .iter()
+            .zip(&self.rows)
+            .enumerate()
+            .filter(|(_, ((name, _, _), row))| {
+                player_head_key(name).is_some()
+                    && row
+                        .portrait
+                        .as_ref()
+                        .is_some_and(|portrait| portrait.page().is_some())
+            })
+            .take(MAX_PLAYER_HEAD_RASTERS)
+            .find(|(index, _)| *index == wanted)
+            .and_then(|(_, ((name, _, _), _))| player_head_key(name))
     }
 
     /// Controls both tab-list and name-tag badges without changing API visibility or answers.
@@ -582,7 +594,8 @@ mod tests {
         portrait
     }
 
-    /// Only finished portraits under keyable names publish; lookups ignore ASCII case.
+    /// Only finished portraits publish, under the roster name verbatim; lookups ignore ASCII
+    /// case only when no exact name matches.
     #[test]
     fn head_pages_and_named_keys_follow_finished_portraits() {
         let mut roster = PlayerRoster::default();
@@ -594,15 +607,19 @@ mod tests {
         let portrait = finished_portrait();
         roster.set_portraits(|uuid| (*uuid == [1; 16] || *uuid == [3; 16]).then_some(&portrait));
         let pages = roster.head_pages();
-        assert_eq!(pages.len(), 1);
+        assert_eq!(pages.len(), 2);
         assert_eq!(pages[0].0, "client-raster:player-heads/Alex");
+        assert_eq!(pages[1].0, "client-raster:player-heads/weird name!");
         assert!(pages[0].1.resident_dimensions()[0] > 0);
         assert_eq!(
             roster.head_key_named("alex").as_deref(),
             Some("client-raster:player-heads/Alex")
         );
         assert_eq!(roster.head_key_named("No Head"), None);
-        assert_eq!(roster.head_key_named("weird name!"), None);
+        assert_eq!(
+            roster.head_key_named("weird name!").as_deref(),
+            Some("client-raster:player-heads/weird name!")
+        );
         assert_eq!(roster.head_key_named("Nobody"), None);
     }
 
@@ -655,5 +672,34 @@ mod tests {
             roster.head_key_named("alex").as_deref(),
             Some("client-raster:player-heads/ALEX")
         );
+    }
+
+    /// Rosters past the publish cap key only the published prefix, in roster order.
+    #[test]
+    fn head_pages_and_named_keys_stop_at_the_publish_cap() {
+        let mut roster = PlayerRoster::default();
+        roster.set_entries(
+            (0..=MAX_PLAYER_HEAD_RASTERS)
+                .map(|index| {
+                    let mut uuid = [0; 16];
+                    uuid[..8].copy_from_slice(&(index as u64).to_le_bytes());
+                    (
+                        std::sync::Arc::from(format!("p{index}")),
+                        std::sync::Arc::from(index.to_string()),
+                        uuid,
+                    )
+                })
+                .collect(),
+        );
+        let portrait = finished_portrait();
+        roster.set_portraits(|_| Some(&portrait));
+        assert_eq!(roster.head_pages().len(), MAX_PLAYER_HEAD_RASTERS);
+        let last = format!("p{}", MAX_PLAYER_HEAD_RASTERS - 1);
+        let past = format!("p{MAX_PLAYER_HEAD_RASTERS}");
+        assert_eq!(
+            roster.head_key_named(&last).as_deref(),
+            Some(format!("client-raster:player-heads/{last}").as_str())
+        );
+        assert_eq!(roster.head_key_named(&past), None);
     }
 }

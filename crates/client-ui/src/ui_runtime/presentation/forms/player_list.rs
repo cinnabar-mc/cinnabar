@@ -28,6 +28,8 @@ impl UiPresentationRuntime {
             );
         }
         self.player_heads_signature = None;
+        self.player_heads_admitted = false;
+        self.player_heads_rasters_revision = 0;
     }
 
     /// Whether the player list the last build drew has a newly finished head to show.

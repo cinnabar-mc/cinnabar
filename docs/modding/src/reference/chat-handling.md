@@ -72,7 +72,7 @@ record chat-sender {
 | Member | Type | Description |
 | --- | --- | --- |
 | `name` | `string` | The claimed author name: the server-supplied `source` for ordinary rows, or the<br>signed message's own author claim, which the server has not verified. |
-| `head` | `option<string>` | The `client-raster:player-heads/<name>` key of the sender's finished roster head<br>portrait, present when the sender is a listed player whose head has finished<br>drawing; the name matches the roster name exactly, then ASCII-case-insensitively.<br>An `image` control binds it through `#texture`, and a portrait that finishes<br>after the row still resolves on a later frame. Absent senders, unlisted names<br>and unfinished portraits report none. |
+| `head` | `option<string>` | The `client-raster:player-heads/<name>` key of the sender's finished roster head<br>portrait, present when the sender is a listed player whose head has finished<br>drawing and falls inside the published prefix of a large roster; the name matches<br>the roster name exactly, then ASCII-case-insensitively, and keys keep the roster<br>spelling verbatim. An `image` control binds it through `#texture`. The value is<br>fixed when the handler runs: a portrait still drawing reports none for that row<br>even though its key would resolve on later frames once published, while a<br>reported key keeps resolving. Absent senders, unlisted names, unfinished<br>portraits and names past the published prefix report none. |
 
 <a id="type-chat-message-context"></a>
 

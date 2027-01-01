@@ -149,7 +149,8 @@ impl UiPresentationRuntime {
     /// How the last built frame serves `inputs` at `now_millis`, given unchanged revisioned
     /// inputs. Collects completed asynchronous work first, as a build would. `heads_stale`
     /// reports roster heads the last build did not publish, such as portraits that finished
-    /// while the tab list stayed closed.
+    /// while the tab list stayed closed or a batch the shared raster budget rejected whose
+    /// admission may have changed since.
     pub(super) fn reuse_for(
         &mut self,
         inputs: &CapturedInputs,

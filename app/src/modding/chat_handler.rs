@@ -1,6 +1,6 @@
 //! Mod decisions on received chat, before the UI keeps a row.
 
-use client_ui::ui_runtime::event_apply::{ChatDecision, ChatSender};
+use client_ui::ui_runtime::event_apply::{ChatDecision, ChatHandler, ChatSender};
 use mod_host::{ChatLineKind, ChatMessageContext};
 use ui::ChatMessageKind;
 
@@ -8,15 +8,11 @@ use super::ModRuntime;
 
 impl ModRuntime {
     /// Returns a filter only if a granted handler can run in this frame.
-    pub(crate) fn chat_message_handler(
-        &mut self,
-    ) -> Option<
-        impl FnMut(ChatMessageKind, Option<&str>, Option<&ChatSender>, &str) -> ChatDecision + '_,
-    > {
+    pub(crate) fn chat_message_handler(&mut self) -> Option<Box<ChatHandler<'_>>> {
         if self.suspended || !self.hosts.has_chat_message_handlers() {
             return None;
         }
-        Some(
+        Some(Box::new(
             move |kind, source: Option<&str>, sender: Option<&ChatSender>, text: &str| {
                 let context = ChatMessageContext {
                     kind: match kind {
@@ -44,6 +40,6 @@ impl ModRuntime {
                     ChatDecision::Replace(handled.text)
                 }
             },
-        )
+        ))
     }
 }
