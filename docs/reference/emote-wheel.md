@@ -1,17 +1,37 @@
 # Emote wheel and catalog playback
 
 Cinnabar opens the native JSON-UI wheel with the remappable `key.emote` control.
-The defaults are keyboard B and controller D-pad Left. Digits 1–4 choose the top,
-right, bottom and left slots; the pointer uses the radial control's dead zone.
-Change Emotes lists supported owned clips in pages of four. Choose a clip, then
-its destination slot. Equipping an equipped clip moves or swaps it.
+The defaults are keyboard B and controller D-pad Left. The wheel holds eight
+emotes in the tiles around its empty centre. Digits 1–4 play the top, right,
+bottom and left slots, which are vanilla's four; digits 5–8 play the corners
+clockwise from the top right. The pointer uses the tiles themselves. A server
+pack that supplies its own wheel keeps its slices and its radial hit test, and
+keys and controllers reach only the slots it shows.
 
-C or controller Y opens Change Emotes. Controller shortcuts honor the configured
-X/Y and A/B swaps. Tab, controller RB, or Next page advances the catalog.
-Fresh profiles equip owned clips in catalog order, up to four slots. An empty
+Change Emotes, C or controller Y opens the picker: the wheel on the left and the
+owned emotes on the right, nine to a page. Each emote shows its animation, name
+and current slot number.
+
+| | Choose a slot | Put an emote in it | Turn the page |
+|---|---|---|---|
+| Mouse, touch | Click the slot | Click the emote | The arrows under the page |
+| Keyboard | 1–8 | Arrow keys, then Enter | Tab, or arrow past the edge |
+| Controller | LB/RB | D-pad, then A | D-pad past the edge |
+
+Choosing the emote a slot already holds empties the slot. Choosing one from
+another slot swaps the two. Escape, C, controller B or Y, or the close button
+returns to the wheel; the emote control closes both. On the D-pad, the
+controller default, that control only navigates: press B to return to the wheel,
+then B again to close it. Controller shortcuts honor the configured X/Y and A/B
+swaps.
+
+Fresh profiles equip owned clips in catalog order, up to eight slots. An empty
 catalog leaves empty slots. Saved slot IDs resolve against the current catalog;
-removed or unowned clips cannot play. Catalog rollbacks activate the exact
-admitted revision, including its playback data and ownership metadata.
+removed or unowned clips cannot play. Settings keep the first four slots in
+`emote_slots` and the corners in `corner_emote_slots`, because older releases
+reject a settings file whose `emote_slots` is not four long. Catalog rollbacks
+activate the exact admitted revision, including its playback data and ownership
+metadata.
 
 ## Vanilla rules
 
@@ -78,7 +98,7 @@ leases retire the overlay.
 ## Coverage and remaining work
 
 Synthetic fixtures cover clip validation, revision rollback, owned catalog defaults,
-saved slots, paging, controller mapping, cancellation and native pose isolation.
+saved slots, swapping, emptying, paging, controller mapping, cancellation and native pose isolation.
 Animation tests cover articulated geometry, texture cropping, clothing, face layers,
 held-item anchors, visible contacts and authored root lift at both pose endpoints.
 The API checks reproducible exports and catalog asset hashes and serves each clip

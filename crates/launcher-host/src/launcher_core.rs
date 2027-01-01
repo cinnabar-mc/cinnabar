@@ -210,7 +210,8 @@ pub fn join_kind(address: &str, local_world: bool) -> launcher::menu::view::Join
         ConnectTarget::Server(_)
         | ConnectTarget::Friend(_)
         | ConnectTarget::Gathering(_)
-        | ConnectTarget::Lan(_) => JoinKind::External,
+        | ConnectTarget::Lan(_)
+        | ConnectTarget::WorldInvite(_) => JoinKind::External,
     }
 }
 
@@ -227,6 +228,9 @@ pub fn target_for(address: &str) -> ConnectTarget {
     }
     if let Some(xuid) = address.strip_prefix(launcher::menu::FRIEND_ADDRESS_PREFIX) {
         return ConnectTarget::Friend(xuid.to_owned());
+    }
+    if let Some(id) = address.strip_prefix(bridge::contract::WORLD_INVITE_TARGET_PREFIX) {
+        return ConnectTarget::WorldInvite(id.to_owned());
     }
     if let Some(id) = address.strip_prefix(launcher::menu::LAN_ADDRESS_PREFIX) {
         return ConnectTarget::Lan(id.to_owned());
@@ -385,6 +389,10 @@ mod tests {
         assert_eq!(
             target_for(&format!("{}12345", launcher::menu::LAN_ADDRESS_PREFIX)),
             ConnectTarget::Lan("12345".into())
+        );
+        assert_eq!(
+            target_for(&launcher::menu::social::WorldInvite::address(0x1f)),
+            ConnectTarget::WorldInvite("000000000000001f".into())
         );
         assert_eq!(
             target_for("play.example.net:19133"),

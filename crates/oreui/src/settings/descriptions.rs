@@ -13,6 +13,10 @@ pub(super) fn description(id: SettingId, language: Option<&str>) -> Option<&'sta
 
 fn text(id: SettingId) -> Option<[&'static str; 2]> {
     Some(match id {
+        SettingId::Reflex => [
+            "Reduce the delay between input and display. Boost keeps GPU clocks higher and can use more power.",
+            "Réduit le délai entre vos actions et l’affichage. Le mode Boost augmente la fréquence du GPU et peut consommer plus d’énergie.",
+        ],
         SettingId::ChunkOcclusionCulling => [
             "Skip terrain hidden behind other blocks. Visible terrain stays available.",
             "Ignore le terrain caché derrière d’autres blocs. Le terrain visible reste affiché.",

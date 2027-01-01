@@ -145,10 +145,11 @@ impl MiningAdmission {
                 attack,
                 mining_target: match input {
                     DestroyInput::Held(target) | DestroyInput::Continue(target) => target,
+                    DestroyInput::Pressed(target) => Some(target),
                     DestroyInput::Released => None,
                 },
                 allow_mining_start: true,
-                attack_held: !matches!(input, DestroyInput::Released),
+                attack_held: !matches!(input, DestroyInput::Released | DestroyInput::Pressed(_)),
                 authority,
                 now_millis: self.now_millis,
                 local_runtime_id: 8,
@@ -168,6 +169,26 @@ impl MiningAdmission {
             },
         );
         admitted.mining.settle_inventory(&mut self.inventory);
+    }
+
+    /// Predicts the break the coming tick makes before it moves the player.
+    fn predict_tick(
+        &mut self,
+        block: &DestroyTarget,
+        authority: BlockBreakingAuthority,
+    ) -> Option<[i32; 3]> {
+        crate::melee::predict_held_break(
+            &mut self.melee,
+            &mut self.mining,
+            &self.ticker,
+            crate::melee::HeldBreakFrame {
+                mining_target: block,
+                allow_mining_start: true,
+                authority,
+                now_millis: self.now_millis,
+                on_ground: true,
+            },
+        )
     }
 
     /// Publishes retained inputs and their preceding actions through the production guards.
@@ -192,6 +213,7 @@ impl MiningAdmission {
 }
 
 const STILL: TickMotion = TickMotion {
+    effects: None,
     on_ground: true,
     moved: 0.0,
 };
@@ -201,12 +223,11 @@ const STILL: TickMotion = TickMotion {
 fn native_destroy_accumulates_single_precision_ticks() {
     let target = target([4, 5, 6], "minecraft:obsidian", None);
     let mut machine = DestroyMachine::default();
-    held(&mut machine, &target, Server);
     for tick in 1..=3_500 {
         assert!(
             held(&mut machine, &target, Server).broken.is_none(),
             "broke at tick {tick}, rate {:?}, block {:?}",
-            target.rate(true),
+            target.rate(STILL),
             target.block,
         );
     }
@@ -232,7 +253,7 @@ fn held(
     machine.step(DestroyInput::Held(Some(target)), STILL, authority)
 }
 
-/// Held ticks after the start tick until completion, from the documented per-tick rate.
+/// Held ticks until completion, counting the start tick, from the documented per-tick rate.
 fn expected_completion_ticks(hardness: f64, speed: f64, divisor: f64) -> usize {
     let rate = speed / hardness / divisor;
     (0.99999 / rate).ceil() as usize
@@ -248,7 +269,7 @@ fn server_authority_is_silent_while_cracking_and_completes_with_continue_then_pr
         kinds(&held(&mut machine, &dirt, Server)),
         [(StartDestroy, [1, 2, 3], 1)]
     );
-    for tick in 1..=expected {
+    for tick in 2..=expected {
         let payload = held(&mut machine, &dirt, Server);
         if tick < expected {
             assert!(
@@ -305,7 +326,6 @@ fn completion_never_lands_a_tick_late_for_documented_tool_rates() {
     ] {
         let destroyed = target([0, 0, 0], block, tool);
         let mut machine = DestroyMachine::default();
-        held(&mut machine, &destroyed, Server);
         let mut ticks = 0;
         while !kinds(&held(&mut machine, &destroyed, Server)).contains(&(
             PredictDestroy,
@@ -374,7 +394,7 @@ fn client_authority_cracks_each_tick_and_completes_with_stop_and_destroy_transac
         kinds(&held(&mut machine, &dirt, Client)),
         [(StartDestroy, [4, 5, 6], 1), (CrackBlock, [4, 5, 6], 1)]
     );
-    for _ in 1..expected_completion_ticks(0.5, 1.0, 30.0) {
+    for _ in 2..expected_completion_ticks(0.5, 1.0, 30.0) {
         assert_eq!(
             kinds(&held(&mut machine, &dirt, Client)),
             [(CrackBlock, [4, 5, 6], 1)]
@@ -410,10 +430,10 @@ fn client_authority_cracks_each_tick_and_completes_with_stop_and_destroy_transac
     );
 }
 
-/// Only zero hardness breaks on the start tick;
-/// a block with hardness breaks on the first continued tick however fast.
+/// Zero hardness breaks by starting. A block with hardness breaks on the start tick only when
+/// one held tick is enough to mine it, and then continues before it breaks.
 #[test]
-fn only_zero_hardness_breaks_on_the_start_tick() {
+fn a_fast_enough_block_breaks_on_the_start_tick() {
     let torch = target([2, 2, 2], "minecraft:torch", None);
     let mut machine = DestroyMachine::default();
     let completed = held(&mut machine, &torch, Server);
@@ -427,40 +447,44 @@ fn only_zero_hardness_breaks_on_the_start_tick() {
         assert!(held(&mut machine, &next, Server).is_empty());
     }
     assert!(!held(&mut machine, &next, Server).is_empty());
-    // A hoe on leaves is twice the needed rate, yet still waits one tick.
-    let leaves = target(
-        [2, 2, 2],
-        "minecraft:oak_leaves",
-        Some("minecraft:golden_hoe"),
-    );
+    let leaves = |position| {
+        target(
+            position,
+            "minecraft:oak_leaves",
+            Some("minecraft:golden_hoe"),
+        )
+    };
     let mut machine = DestroyMachine::default();
     assert_eq!(
-        kinds(&held(&mut machine, &leaves, Server)),
-        [(StartDestroy, [2, 2, 2], 1)]
-    );
-    assert_eq!(
-        kinds(&held(&mut machine, &leaves, Server)),
+        kinds(&held(&mut machine, &leaves([2, 2, 2]), Server)),
         [
+            (StartDestroy, [2, 2, 2], 1),
             (ContinueDestroy, [2, 2, 2], 1),
             (PredictDestroy, [2, 2, 2], 1)
         ]
     );
-    // A rate of at least one skips the post-break delay.
-    let below = target(
-        [2, 1, 2],
-        "minecraft:oak_leaves",
-        Some("minecraft:golden_hoe"),
-    );
+    // A rate of at least one skips the post-break delay, but moving to the next block still
+    // takes a tick that mines nothing.
+    let below = leaves([2, 1, 2]);
     assert_eq!(
         kinds(&held(&mut machine, &below, Server)),
         [(ContinueDestroy, [2, 1, 2], 1)]
     );
-    let mut client = DestroyMachine::default();
-    held(&mut client, &leaves, Client);
-    let done = held(&mut client, &leaves, Client);
+    assert_eq!(
+        kinds(&held(&mut machine, &below, Server)),
+        [
+            (ContinueDestroy, [2, 1, 2], 1),
+            (PredictDestroy, [2, 1, 2], 1)
+        ]
+    );
+    let done = held(&mut DestroyMachine::default(), &leaves([2, 2, 2]), Client);
     assert_eq!(
         kinds(&done),
-        [(StopDestroy, [0, 0, 0], 0), (CrackBlock, [2, 2, 2], 1)]
+        [
+            (StartDestroy, [2, 2, 2], 1),
+            (StopDestroy, [0, 0, 0], 0),
+            (CrackBlock, [2, 2, 2], 1)
+        ]
     );
     assert!(done.destroy.is_some());
 }
@@ -500,7 +524,6 @@ fn server_destroys_of_blocks_with_hardness_predict_tool_wear() {
         ..worn("minecraft:oak_leaves")
     };
     let mut quick = DestroyMachine::default();
-    held(&mut quick, &leaves, Server);
     assert_eq!(held(&mut quick, &leaves, Server).wear, Some((2, 6, -1)));
     let mut client = DestroyMachine::default();
     held(&mut client, &dirt, Client);
@@ -531,7 +554,7 @@ fn server_destroys_of_blocks_with_hardness_predict_tool_wear() {
 /// Completion removes the block locally; a server rollback is mined afresh after the delay.
 #[test]
 fn a_completion_predicts_the_break_and_a_rolled_back_block_is_mined_again() {
-    // A golden shovel removes 0.8 of dirt per tick: two held ticks after the start.
+    // A golden shovel removes 0.8 of dirt per tick: the start tick and one more.
     let dirt = target([0, 3, 0], "minecraft:dirt", Some("minecraft:golden_shovel"));
     let completion = [
         (ContinueDestroy, [0, 3, 0], 1),
@@ -539,7 +562,6 @@ fn a_completion_predicts_the_break_and_a_rolled_back_block_is_mined_again() {
     ];
     let mut machine = DestroyMachine::default();
     assert_eq!(held(&mut machine, &dirt, Server).broken, None);
-    assert!(held(&mut machine, &dirt, Server).is_empty());
     let done = held(&mut machine, &dirt, Server);
     assert_eq!(kinds(&done), completion);
     assert_eq!(done.broken, Some([0, 3, 0]));
@@ -652,6 +674,7 @@ fn a_held_instant_destroy_repeats_after_the_delay_or_per_block_travelled() {
     let flying = TickMotion {
         on_ground: false,
         moved: 0.3,
+        ..STILL
     };
     let ahead = instant([0, -2, 0]);
     let steps = (0..4)
@@ -885,8 +908,8 @@ fn a_worn_tool_completion_carries_the_mine_block_request_on_its_tick() {
                 .contains(&"PerformItemStackRequest")
         })
         .collect::<Vec<_>>();
-    // Start, crack, then completion with the first allocated id.
-    assert_eq!(requests, [false, false, true]);
+    // Start, completion with the first allocated id, then the post-break delay.
+    assert_eq!(requests, [false, true, false]);
     assert_eq!(ids.next(), Some(-9), "only the completion allocates an id");
     assert_eq!(
         broken,

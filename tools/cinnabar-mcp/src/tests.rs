@@ -41,6 +41,7 @@ fn tools_list_names_every_tool() {
             "import_skin",
             "import_cape",
             "chat",
+            "clear_messages",
             "camera_path",
             "test_cape",
             "sign_in_fixture",
@@ -210,6 +211,8 @@ fn tool_arguments_become_commands_with_resolved_paths() {
     let (command, _) =
         commands::command("camera_path", &json!({ "release": true }), repo, &control).unwrap();
     assert_eq!(command, Command::CameraRelease);
+    let (command, _) = commands::command("clear_messages", &json!({}), repo, &control).unwrap();
+    assert_eq!(command, Command::ClearMessages);
     assert!(commands::command("camera_path", &json!({ "keyframes": [] }), repo, &control).is_err());
     assert!(commands::command("input", &json!({ "jumpp": true }), repo, &control).is_err());
 }

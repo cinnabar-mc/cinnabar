@@ -13,8 +13,37 @@ use {
     super::*,
     launcher::install_layout::InstallLayout,
     launcher::menu::auth::AuthState,
-    launcher::menu::{MenuAction, MenuDialog},
+    launcher::menu::{CatalogFriend, MenuAction, MenuDialog},
 };
+
+/// Only the service an error names failed; the others' lists are current, even when empty.
+#[test]
+fn a_catalog_error_fails_and_keeps_only_the_worlds_of_its_own_service() {
+    let world = || CatalogFriend {
+        gamertag: "River".into(),
+        world_name: "Arena".into(),
+        xuid: "1".into(),
+        members: 1,
+        max_members: 8,
+    };
+    let mut menu = MenuRuntime::new(true, 2, "Player".into());
+    menu.apply_catalog(CatalogFile {
+        friends: vec![world()],
+        ..Default::default()
+    });
+    for (error, status, listed) in [
+        ("Friends: unavailable", FeedStatus::Failed, 1),
+        ("Realms: unavailable", FeedStatus::Ready, 0),
+    ] {
+        menu.apply_catalog(CatalogFile {
+            errors: vec![error.into()],
+            ..Default::default()
+        });
+        let view = menu.view();
+        assert_eq!(view.social.worlds_status, status, "{error}");
+        assert_eq!(view.friends.len(), listed, "{error}");
+    }
+}
 
 #[test]
 fn new_core_prompts_take_primary_focus_and_repeats_keep_cancel_selected() {

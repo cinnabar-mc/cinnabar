@@ -2,7 +2,7 @@
 //!
 //! Defaults and the presets up to Quality never show a caution on any device.
 
-use render_api::{VrrPreference, VsyncMode, far_terrain::FarTerrainMode};
+use render_api::{VrrPreference, far_terrain::FarTerrainMode};
 
 use super::restart::RendererState;
 use super::{SettingId, SettingsOptions};
@@ -45,7 +45,6 @@ pub const VSYNC_REPLACES_VRR: &str = "No effect while VSync is on.";
 pub const VRR_CAP: &str =
     "Caps FPS just below refresh rate. Use only with a G-SYNC or FreeSync display.";
 pub const NEEDS_CLOUDS: &str = "No effect while clouds are off.";
-pub const NO_TEARING_ON_WINDOWS: &str = "May limit FPS on some PCs. Off gives the lowest latency.";
 /// Shown while frames are held at the refresh rate with VSync off.
 pub const REFRESH_CAP: &str =
     "Your display or graphics driver appears to limit FPS to the refresh rate even with VSync off.";
@@ -188,13 +187,6 @@ impl SettingsOptions {
                         REFRESH_CAP_ON_VULKAN,
                     ),
                     (held, Info, REFRESH_CAP),
-                    (
-                        session.vsync.forced.is_none()
-                            && self.vsync() == VsyncMode::OffNoTearing
-                            && self.platform() == Platform::Windows,
-                        Info,
-                        NO_TEARING_ON_WINDOWS,
-                    ),
                 ]
             }
             SettingId::RecordNetworkSession => &[(

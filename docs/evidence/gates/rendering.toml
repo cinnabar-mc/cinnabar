@@ -166,6 +166,13 @@ summary = "Weather fog's mixed-biome rain and snow counters wait for positional 
 closes_when = "Positional temperature feeds the counters in native order."
 
 [[gap]]
+id = "rendering-custom-block-culling"
+kind = "unverified"
+paths = ["crates/block-overlay/src/compiler/culling.rs", "crates/meshing/src/chunk/build.rs"]
+summary = "Authored neighbor culling, including the built-in full block and cross models, lacks paired retail captures."
+closes_when = "Matching packs produce the same visible faces under rotation and for each neighbor condition."
+
+[[gap]]
 id = "rendering-dynamic-light"
 kind = "provisional"
 gate = "P2.7-ATMOSPHERE"
@@ -174,12 +181,26 @@ summary = "Vanilla dynamic light is a lightmap prototype: its 2-8 block curve is
 closes_when = "A version-matched reference sets the curve, and texture contrast, source blending and cost pass."
 
 [[gap]]
+id = "rendering-custom-geometry-uv-lock"
+kind = "unverified"
+paths = ["crates/block-overlay/src/compiler/uv_lock.rs", "crates/protocol/src/world/custom_blocks.rs"]
+summary = "Custom block UV locking and wrapped rectangles lack paired retail captures."
+closes_when = "Matching packs keep the same texture orientation and repeat sampling across rotations in both clients."
+
+[[gap]]
 id = "rendering-filtered-lightmap"
 kind = "unverified"
 gate = "P2.7-ATMOSPHERE"
 paths = ["crates/render/src/lighting.wesl", "crates/render/src/lightmap_texture.rs"]
 summary = "Hardware lightmap filtering lacks matched retail captures and target GPU timings on DX12, Vulkan and Metal."
 closes_when = "Paired day, night and torchlight views confirm the filtered colours and record opaque terrain and actor GPU times on each backend."
+
+[[gap]]
+id = "rendering-custom-geometry-transforms"
+kind = "unverified"
+paths = ["crates/block-overlay/src/compiler", "crates/pack-compiler/src/block_geometry.rs", "crates/protocol/src/world/custom_blocks.rs"]
+summary = "Custom geometry pivots, inherited inflation and mirroring lack paired retail captures."
+closes_when = "Matching packs produce the same rendered bounds and texture orientation in both clients."
 
 [[gap]]
 id = "rendering-lighting-transfer"
@@ -295,11 +316,19 @@ summary = "Drawing a uniform ocean section as one sheet has no A/B frame timing 
 closes_when = "A matched ocean scene records the saving."
 
 [[gap]]
+id = "rendering-water-sheet-batches"
+kind = "unmeasured"
+gate = "P5.7-PARITY-PERF"
+paths = ["crates/render/src/chunk/transparent/batching/sheets.rs"]
+summary = "Instanced ocean tiles lack RX 570 frame and submission timings during steady views, turns and streaming."
+closes_when = "Matched runs compare draw counts, uploads and frame times against separate sheet draws."
+
+[[gap]]
 id = "rendering-water-sheet-comparison"
 kind = "unverified"
 gate = "P5.7-PARITY-PERF"
-paths = ["crates/render/src/chunk/water_sheet.rs", "crates/render/src/liquid.wesl"]
-summary = "Ocean sections drawn as one sheet have no version-matched retail comparison."
+paths = ["crates/render/src/chunk/water_sheet.rs", "crates/render/src/liquid.wesl", "crates/render/src/chunk/transparent/batching/sheets.rs"]
+summary = "Single and batched ocean sheets have no version-matched retail comparison."
 closes_when = "Matched views above, below and across the surface agree with retail."
 
 # Far-from-spawn drawing and debug shapes
@@ -513,6 +542,14 @@ summary = "Displayed cadence, input latency, reconfiguration stalls, macOS autom
 closes_when = "Displayed-frame captures on reference hardware pass."
 
 [[gap]]
+id = "rendering-reflex"
+kind = "unmeasured"
+gate = "P5.7-PARITY-PERF"
+paths = ["crates/render/src/input_pacing/reflex.rs", "app/src/frame_pacing.rs"]
+summary = "NVIDIA Reflex pacing, marker timing and recovery after surface replacement lack DX12 and Vulkan hardware captures."
+closes_when = "Displayed runs compare input latency, frame intervals and driver markers with Reflex off, on and boosted, including FPS caps, VRR and resize."
+
+[[gap]]
 id = "rendering-refresh-hold-detection"
 kind = "unverified"
 gate = "P5.7-PARITY-PERF"
@@ -699,6 +736,13 @@ kind = "unverified"
 paths = ["docs/android.md", "crates/render/src/shader_safety.rs"]
 summary = "Proprietary Adreno 619, 735 and 740 drivers still stop shortly after the first menu frame; neither the device lock nor SPIR-V 1.3 without OpCopyLogical is confirmed on a phone."
 closes_when = "An affected phone starts, or a reduced failing shader is filed."
+
+[[gap]]
+id = "rendering-adreno-model-corners"
+kind = "unverified"
+paths = ["crates/render/src/model.wesl"]
+summary = "That Adreno 825 compiles `corner * 3 / 2` as `corner` is inferred from two phone captures, and the replacement address has not run on that phone."
+closes_when = "The reporting Adreno 825 draws stairs, slabs and cacti whole on Vulkan and GLES."
 
 [[gap]]
 id = "rendering-adreno-biome-buffer"

@@ -4,6 +4,7 @@ use std::{collections::HashSet, path::Path, sync::Mutex, time::Instant};
 
 use bridge::{self, BridgeError, FeaturedServer, Friend, Home, Realm};
 use crossbeam_channel::{Receiver, Sender};
+use launcher::menu::{social::FeedStatus, view::MenuFriendCard};
 
 use super::artwork::{self, FeedArt};
 use super::{CATALOG_INTERVAL, FEED_INTERVAL, FEED_RETRY, Snapshot, publish_account, settle};
@@ -213,6 +214,46 @@ impl CatalogSchedule {
     }
 }
 
+/// Lists Realms and friends' worlds while a menu is open and the account is signed in.
+pub(super) fn poll_catalog(
+    socket_dir: &Path,
+    shared: &Mutex<Snapshot>,
+    stop: &Receiver<()>,
+    changes: &Receiver<()>,
+) {
+    let Some(runtime) = super::runtime() else {
+        return;
+    };
+    loop {
+        // Adopt all changes already present before starting this account's requests.
+        while changes.try_recv().is_ok() {}
+        let generation = {
+            let mut snapshot = shared.lock().unwrap_or_else(|poison| poison.into_inner());
+            (snapshot.signed_in() && snapshot.catalogs.begin(Instant::now()))
+                .then_some(snapshot.auth_generation)
+        };
+        if let Some(generation) = generation {
+            let feeds = CoreFeeds {
+                socket_dir,
+                art: None,
+            };
+            runtime.block_on(catalog_round(&feeds, shared, generation));
+        }
+        if !wait_catalog(stop, changes) {
+            return;
+        }
+    }
+}
+
+/// Waits for the next catalog poll, an identity change, or the link being dropped.
+pub(super) fn wait_catalog(stop: &Receiver<()>, changes: &Receiver<()>) -> bool {
+    crossbeam_channel::select! {
+        recv(stop) -> _ => false,
+        recv(changes) -> result => result.is_ok(),
+        default(CATALOG_INTERVAL) => true,
+    }
+}
+
 /// Requests the account's Realms and friends together; each publishes as soon as it arrives,
 /// and a failed list keeps its last value.
 pub(super) async fn catalog_round(
@@ -235,13 +276,44 @@ pub(super) async fn catalog_round(
             }
         },
         async {
-            if let Ok(friends) = source.friends().await {
-                publish_account(shared, generation, |snapshot| {
-                    snapshot.friends = Some(friends)
-                });
+            let friends = source.friends().await;
+            if let Err(error) = &friends {
+                let reason = failure_reason(error);
+                tracing::warn!(reason, "friends' worlds unavailable");
             }
+            publish_account(shared, generation, |snapshot| match friends {
+                Ok(friends) => {
+                    snapshot.friends = Some(friends);
+                    snapshot.friends_status = FeedStatus::Ready;
+                }
+                Err(_) => snapshot.friends_status = FeedStatus::Failed,
+            });
         },
     );
+}
+
+/// Why a request failed, without the local paths other errors carry; the core redacts its own.
+pub(super) fn failure_reason(error: &BridgeError) -> &str {
+    match error {
+        BridgeError::ControlRpc { message, .. } => message,
+        _ => "no valid reply from the launcher core",
+    }
+}
+
+/// The menu's card for a friend's joinable world.
+pub(super) fn friend_card(friend: &Friend) -> MenuFriendCard {
+    let members = if friend.max_members > 0 {
+        format!("{}/{} players", friend.members, friend.max_members)
+    } else {
+        format!("{} players", friend.members)
+    };
+    MenuFriendCard {
+        gamertag: friend.gamertag.clone(),
+        world_name: friend.world_name.clone(),
+        members,
+        xuid: friend.xuid.clone(),
+        max_members: friend.max_members,
+    }
 }
 
 #[cfg(test)]
@@ -435,6 +507,47 @@ mod tests {
         assert!(poll(catalog.as_mut()).is_ready());
         let snapshot = shared.lock().unwrap();
         assert_eq!(snapshot.realms.as_ref().unwrap()[0].target, "realm_id/7");
+    }
+
+    /// The Social drawer keeps joinable worlds listed through an outage and says it failed.
+    #[test]
+    fn a_failed_friends_request_keeps_the_last_worlds_until_an_answer_replaces_them() {
+        let world: Friend = serde_json::from_value(serde_json::json!({
+            "gamertag": "River", "world_name": "Arena", "xuid": "1",
+            "members": 1, "max_members": 8
+        }))
+        .unwrap();
+        let shared = Mutex::new(Snapshot::default());
+        shared.lock().unwrap().friends = Some(vec![world.clone()]);
+        let round = |fail, generation| {
+            let feeds = GatedFeeds {
+                fail,
+                ..Default::default()
+            };
+            feeds.realms.notify_one();
+            feeds.friends.notify_one();
+            assert!(poll(pin!(catalog_round(&feeds, &shared, generation))).is_ready());
+            let snapshot = shared.lock().unwrap();
+            (snapshot.friends_status, snapshot.friends.clone())
+        };
+        assert_eq!(round(true, 0), (FeedStatus::Failed, Some(vec![world])));
+        assert_eq!(round(false, 0), (FeedStatus::Ready, Some(Vec::new())));
+        shared.lock().unwrap().retire_account_data();
+        assert_eq!(round(true, 0), (FeedStatus::Loading, None));
+    }
+
+    #[test]
+    fn a_logged_failure_leaves_out_local_paths() {
+        let error = BridgeError::InvalidEndpoint {
+            path: "/home/player/control.sock".into(),
+            reason: "not private".into(),
+        };
+        assert!(!failure_reason(&error).contains("player"));
+        let refused = BridgeError::ControlRpc {
+            code: -32000,
+            message: "Service unavailable".into(),
+        };
+        assert_eq!(failure_reason(&refused), "Service unavailable");
     }
 
     /// Play must not poll account services, and opening menus often must not add requests.

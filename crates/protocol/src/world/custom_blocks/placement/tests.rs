@@ -281,7 +281,7 @@ fn late_permutations_retain_placement_and_transformation() {
             "components",
             compound([
                 ("minecraft:on_player_placing", compound([])),
-                ("minecraft:transformation", compound([("RY", Nbt::Int(-1))])),
+                ("minecraft:transformation", compound([("RY", Nbt::Int(3))])),
             ]),
         ),
     ]));

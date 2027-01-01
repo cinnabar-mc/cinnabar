@@ -7,26 +7,31 @@ use {
 };
 
 impl MenuRuntime {
+    /// The sign-in state screens show, which placeholder accounts present as signed in.
+    pub(super) fn presented_auth(&self) -> std::borrow::Cow<'_, AuthState> {
+        if self.account.presentation_accounts {
+            std::borrow::Cow::Borrowed(&AuthState::Authenticated)
+        } else {
+            self.current_auth()
+        }
+    }
+
     /// Presents current interaction state while retaining each owner's published list storage.
     pub fn view(&self) -> MenuView {
         #[cfg(feature = "developer-control")]
         if let Some(view) = self.fixture_view() {
             return view;
         }
-        let auth_state = self.current_auth().into_owned();
+        let auth_state = self.current_auth();
         let catalog_loading = self.external.is_none()
             && (matches!(
-                &auth_state,
+                auth_state.as_ref(),
                 AuthState::Checking
                     | AuthState::AwaitingCode { .. }
                     | AuthState::AwaitingXboxSignup { .. }
-            ) || (auth_state == AuthState::Authenticated
+            ) || (*auth_state == AuthState::Authenticated
                 && (!self.catalog.catalog_started || self.catalog.catalog.is_running())));
-        let auth_state = if self.account.presentation_accounts {
-            AuthState::Authenticated
-        } else {
-            auth_state
-        };
+        let auth_state = self.presented_auth().into_owned();
         MenuView {
             updates: launcher_host::lifecycle::update::view(),
             visible: self.nav.visible,
@@ -86,6 +91,7 @@ impl MenuRuntime {
             featured: self.catalog.featured.clone(),
             realms: self.catalog.realms.clone(),
             friends: self.catalog.friends.clone(),
+            social: std::sync::Arc::clone(&self.catalog.social.state),
             lan_worlds: self.catalog.lan_worlds.clone(),
             featured_icon: None,
             realm_icon: None,

@@ -124,72 +124,160 @@ fn divergent_fragments_keep_explicit_gradients_before_rejection() {
     }
 }
 
+type Callee = naga::Handle<naga::Function>;
+
+/// Visits calls in nested control flow without following calls into other functions.
+fn visit_calls(
+    block: &naga::Block,
+    visit: &mut impl FnMut(Callee, &[naga::Handle<naga::Expression>]),
+) {
+    for statement in block.iter() {
+        match statement {
+            naga::Statement::Call {
+                function,
+                arguments,
+                ..
+            } => visit(*function, arguments),
+            naga::Statement::Block(inner) => visit_calls(inner, visit),
+            naga::Statement::If { accept, reject, .. } => {
+                visit_calls(accept, visit);
+                visit_calls(reject, visit);
+            }
+            naga::Statement::Switch { cases, .. } => {
+                for case in cases {
+                    visit_calls(&case.body, visit);
+                }
+            }
+            naga::Statement::Loop {
+                body, continuing, ..
+            } => {
+                visit_calls(body, visit);
+                visit_calls(continuing, visit);
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Every function of `module`, entry points included.
+fn all_functions(module: &naga::Module) -> impl Iterator<Item = &naga::Function> {
+    let entries = module.entry_points.iter().map(|entry| &entry.function);
+    module
+        .functions
+        .iter()
+        .map(|(_, function)| function)
+        .chain(entries)
+}
+
 /// Lists calls that pass a function's own matrix parameter on to another function.
 ///
 /// Built-in shaders avoid this valid pattern for Adreno compiler compatibility.
 fn forwarded_matrix_arguments(module: &naga::Module) -> Vec<String> {
-    /// Visits calls in nested control flow without following calls into other functions.
-    fn visit(
+    let mut found = Vec::new();
+    for function in all_functions(module) {
+        visit_calls(&function.body, &mut |callee, arguments| {
+            for argument in arguments {
+                let naga::Expression::FunctionArgument(index) = function.expressions[*argument]
+                else {
+                    continue;
+                };
+                let parameter = &function.arguments[index as usize];
+                if matches!(
+                    module.types[parameter.ty].inner,
+                    naga::TypeInner::Matrix { .. }
+                ) {
+                    found.push(format!(
+                        "{} forwards {} to {}",
+                        function.name.as_deref().unwrap_or("?"),
+                        parameter.name.as_deref().unwrap_or("?"),
+                        module.functions[callee].name.as_deref().unwrap_or("?"),
+                    ));
+                }
+            }
+        });
+    }
+    found
+}
+
+/// Lists functions that divide a product by a constant its own constant factor is no multiple
+/// of, such as `index * 3u / 2u`, following a dividend passed as an argument to its callers.
+///
+/// Terrain shaders avoid this valid pattern: an Adreno 825 appears to fold the two constants.
+fn divided_products(module: &naga::Module) -> Vec<String> {
+    use naga::{BinaryOperator, Expression, Literal};
+    /// The value of an unsigned literal.
+    fn literal(function: &naga::Function, handle: naga::Handle<Expression>) -> Option<u32> {
+        match function.expressions[handle] {
+            Expression::Literal(Literal::U32(value)) => Some(value),
+            _ => None,
+        }
+    }
+    /// Whether `dividend` is a product, here or in a caller, that `divisor` does not divide.
+    fn uneven(
         module: &naga::Module,
         function: &naga::Function,
-        block: &naga::Block,
-        found: &mut Vec<String>,
-    ) {
-        for statement in block.iter() {
-            match statement {
-                naga::Statement::Call {
-                    function: callee,
-                    arguments,
-                    ..
-                } => {
-                    for argument in arguments {
-                        let naga::Expression::FunctionArgument(index) =
-                            function.expressions[*argument]
-                        else {
-                            continue;
-                        };
-                        let parameter = &function.arguments[index as usize];
-                        if matches!(
-                            module.types[parameter.ty].inner,
-                            naga::TypeInner::Matrix { .. }
-                        ) {
-                            found.push(format!(
-                                "{} forwards {} to {}",
-                                function.name.as_deref().unwrap_or("?"),
-                                parameter.name.as_deref().unwrap_or("?"),
-                                module.functions[*callee].name.as_deref().unwrap_or("?"),
-                            ));
-                        }
-                    }
+        dividend: naga::Handle<Expression>,
+        divisor: u32,
+    ) -> bool {
+        match function.expressions[dividend] {
+            Expression::Binary {
+                op: BinaryOperator::Multiply,
+                left,
+                right,
+            } => literal(function, left)
+                .or_else(|| literal(function, right))
+                .is_some_and(|factor| !factor.is_multiple_of(divisor)),
+            Expression::FunctionArgument(index) => {
+                let mut found = false;
+                for caller in all_functions(module) {
+                    visit_calls(&caller.body, &mut |callee, arguments| {
+                        found |= std::ptr::eq(&module.functions[callee], function)
+                            && uneven(module, caller, arguments[index as usize], divisor);
+                    });
                 }
-                naga::Statement::Block(inner) => visit(module, function, inner, found),
-                naga::Statement::If { accept, reject, .. } => {
-                    visit(module, function, accept, found);
-                    visit(module, function, reject, found);
-                }
-                naga::Statement::Switch { cases, .. } => {
-                    for case in cases {
-                        visit(module, function, &case.body, found);
-                    }
-                }
-                naga::Statement::Loop {
-                    body, continuing, ..
-                } => {
-                    visit(module, function, body, found);
-                    visit(module, function, continuing, found);
-                }
-                _ => {}
+                found
             }
+            _ => false,
         }
     }
     let mut found = Vec::new();
-    for (_, function) in module.functions.iter() {
-        visit(module, function, &function.body, &mut found);
-    }
-    for entry in &module.entry_points {
-        visit(module, &entry.function, &entry.function.body, &mut found);
+    for function in all_functions(module) {
+        for (_, expression) in function.expressions.iter() {
+            let Expression::Binary { op, left, right } = *expression else {
+                continue;
+            };
+            let divisor = match (op, literal(function, right)) {
+                (BinaryOperator::Divide, Some(divisor)) => divisor,
+                (BinaryOperator::ShiftRight, Some(shift)) => 1 << shift,
+                _ => continue,
+            };
+            if uneven(module, function, left, divisor) {
+                found.push(function.name.clone().unwrap_or_default());
+            }
+        }
     }
     found
+}
+
+#[test]
+fn terrain_shaders_never_divide_an_uneven_index_product() {
+    let witness = "fn half(index: u32) -> u32 { return index / 2u; }
+        fn even(index: u32) -> u32 { return half(index * 2u); }";
+    let parse = |source: &str| naga::front::wgsl::parse_str(source).expect("shader parses");
+    assert_eq!(divided_products(&parse(witness)), Vec::<String>::new());
+    let uneven = format!("{witness} fn uneven(index: u32) -> u32 {{ return half(index * 3u); }}");
+    assert_eq!(divided_products(&parse(&uneven)), ["half"]);
+    for (name, source) in [
+        ("chunk.wesl", include_str!("../../src/chunk.wesl")),
+        ("model.wesl", include_str!("../../src/model.wesl")),
+        ("liquid.wesl", include_str!("../../src/liquid.wesl")),
+    ] {
+        for definitions in [&[][..], &["PACKED_TERRAIN"][..], &["TERRAIN_UNITS"][..]] {
+            let module = parse(&shader_source::standalone(source, definitions));
+            let found = divided_products(&module);
+            assert_eq!(found, Vec::<String>::new(), "{name} {definitions:?}");
+        }
+    }
 }
 
 #[test]

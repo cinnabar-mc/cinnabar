@@ -65,11 +65,18 @@ fn watch_refresh_cap(
     });
 }
 
-fn publish_to_menu(watch: Res<RefreshCapWatch>, menu: Option<ResMut<MenuRuntime>>) {
-    if let Some(mut menu) = menu
-        && menu.held_at_refresh() != watch.held()
-    {
+fn publish_to_menu(
+    watch: Res<RefreshCapWatch>,
+    reflex: Option<Res<render::ReflexPacing>>,
+    menu: Option<ResMut<MenuRuntime>>,
+) {
+    let Some(mut menu) = menu else { return };
+    if menu.held_at_refresh() != watch.held() {
         menu.set_held_at_refresh(watch.held());
+    }
+    let available = reflex.is_some_and(|reflex| reflex.available());
+    if menu.reflex_available() != available {
+        menu.set_reflex_available(available);
     }
 }
 

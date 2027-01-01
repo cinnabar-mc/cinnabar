@@ -1,6 +1,9 @@
 use {
     super::super::MenuRuntime,
-    launcher::menu::{MenuAction, MenuField, MenuScreen},
+    launcher::menu::auth::AuthState,
+    launcher::menu::view::MenuRealmCard,
+    launcher::menu::{MenuAction, MenuField, MenuFriendCard, MenuScreen},
+    launcher_host::account_control::{AccountControl, AccountEvent},
 };
 
 #[test]
@@ -32,6 +35,122 @@ fn chat_settings_back_returns_to_the_world_without_pause() {
     menu.activate(MenuAction::AddBack);
     assert!(menu.is_visible());
     assert_eq!(menu.screen(), MenuScreen::Home);
+}
+
+#[test]
+fn social_privacy_returns_through_the_drawer_to_pause() {
+    use launcher::menu::settings_sections::SettingSection;
+    let mut menu = MenuRuntime::new(false, 2, "Player".into());
+    menu.open_pause();
+    menu.activate(MenuAction::Navigate(MenuScreen::Friends));
+    assert_eq!(menu.screen(), MenuScreen::Friends);
+    assert!(menu.over_world());
+    menu.activate(MenuAction::SocialSettings);
+    assert_eq!(menu.settings_section(), Some(SettingSection::Discord));
+    menu.activate(MenuAction::AddBack);
+    assert_eq!(menu.screen(), MenuScreen::Friends);
+    menu.activate(MenuAction::AddBack);
+    assert_eq!(menu.screen(), MenuScreen::Pause);
+}
+
+#[test]
+fn a_social_join_still_targets_the_painted_friend_after_catalog_reordering() {
+    let mut menu = join_from(MenuScreen::Play);
+    menu.account.control_auth = Some(AuthState::Authenticated);
+    menu.open_pause();
+    menu.activate(MenuAction::Navigate(MenuScreen::Friends));
+    let cards = [("2", "Alex"), ("1", "River"), ("+2", "Invalid")]
+        .into_iter()
+        .map(|(xuid, gamertag)| launcher::menu::MenuFriendCard {
+            xuid: xuid.into(),
+            gamertag: gamertag.into(),
+            world_name: "Arena".into(),
+            members: String::new(),
+            max_members: 0,
+        })
+        .collect::<Vec<_>>();
+    menu.catalog.friends.replace(cards.clone());
+    let join = menu
+        .focus_actions()
+        .into_iter()
+        .find(|action| matches!(action, MenuAction::JoinSocialFriend(_)))
+        .unwrap();
+    menu.catalog.friends.replace(Vec::new());
+    menu.activate(join);
+    assert!(menu.take_join_intent().is_none());
+    menu.catalog
+        .friends
+        .replace(cards.into_iter().rev().collect());
+    menu.activate(join);
+    assert_eq!(
+        menu.take_join_intent().unwrap().address,
+        format!("{}2", launcher::menu::FRIEND_ADDRESS_PREFIX),
+    );
+}
+
+/// A core that stops reporting friends once its sign-in expires, leaving the menu's list cached.
+struct ExpiringAccount {
+    signed_in: bool,
+}
+
+impl AccountControl for ExpiringAccount {
+    fn account_status(&mut self) -> Option<AuthState> {
+        Some(if self.signed_in {
+            AuthState::Authenticated
+        } else {
+            AuthState::Failed("Sign in again.".into())
+        })
+    }
+    fn realms(&mut self) -> Option<Vec<MenuRealmCard>> {
+        None
+    }
+    fn friends(&mut self) -> Option<Vec<MenuFriendCard>> {
+        self.signed_in.then(|| {
+            vec![MenuFriendCard {
+                xuid: "2".into(),
+                gamertag: "Alex".into(),
+                world_name: "Arena".into(),
+                members: String::new(),
+                max_members: 0,
+            }]
+        })
+    }
+    fn sign_out(&mut self) -> bool {
+        false
+    }
+    fn poll_event(&mut self) -> Option<AccountEvent> {
+        None
+    }
+}
+
+/// Joining a cached friend after the sign-in expires must not drop the world being played.
+#[test]
+fn an_expired_sign_in_hides_cached_friends_and_refuses_their_joins() {
+    let mut menu = join_from(MenuScreen::Play);
+    menu.open_pause();
+    menu.activate(MenuAction::Navigate(MenuScreen::Friends));
+    let mut account = ExpiringAccount { signed_in: true };
+    menu.sync_account_control(&mut account);
+    let join = MenuAction::JoinSocialFriend(2);
+    assert_eq!(menu.view().joinable_friend_worlds().count(), 1);
+    assert!(menu.focus_actions().contains(&join));
+
+    account.signed_in = false;
+    menu.sync_account_control(&mut account);
+    assert_eq!(menu.catalog.friends.len(), 1, "the list stays cached");
+    assert_eq!(menu.view().joinable_friend_worlds().count(), 0);
+    assert!(!menu.focus_actions().contains(&join));
+    menu.activate(join);
+    assert!(!menu.is_connecting());
+    assert!(menu.take_join_intent().is_none());
+    assert!(!menu.take_disconnect_request());
+    assert_eq!(menu.screen(), MenuScreen::Friends);
+    assert!(menu.over_world());
+
+    account.signed_in = true;
+    menu.sync_account_control(&mut account);
+    menu.activate(join);
+    assert!(menu.is_connecting(), "signing in again restores the join");
 }
 
 #[test]

@@ -176,6 +176,7 @@ fn action_button_drag_past_deadzone_keeps_button_held_and_emits_look_deltas() {
     for hit_id in [touch::ATTACK, touch::USE, touch::JUMP, touch::SNEAK] {
         let mut state = TouchControlState::default();
         assert!(state.begin(1, [0.2, 0.8], 1, Some(region(hit_id))));
+        state.follow_fingers();
 
         // Drag well past the deadzone (and beyond the button bounds).
         let first_drag = 0.05;
@@ -206,6 +207,7 @@ fn action_button_drag_past_deadzone_keeps_button_held_and_emits_look_deltas() {
     let mut router = SemanticInputRouter::default();
     state.begin(1, [0.2, 0.8], 1, Some(region(touch::ATTACK)));
     state.move_to(1, [0.26, 0.76], 2);
+    state.follow_fingers();
     router
         .route(DeviceFrame {
             touches: state.sample(),
@@ -223,6 +225,7 @@ fn action_button_micro_movement_within_deadzone_emits_no_look_delta() {
     state.begin(1, [0.2, 0.8], 1, Some(region(touch::ATTACK)));
     state.move_to(1, [0.2 + ACTION_BUTTON_DRAG_DEADZONE * 0.5, 0.8], 2);
     state.move_to(1, [0.2, 0.8 + ACTION_BUTTON_DRAG_DEADZONE * 0.9], 3);
+    state.follow_fingers();
     let samples = state.sample();
     assert_eq!(samples.len(), 1);
     assert_eq!(samples[0].hit_id, Some(touch::ATTACK));
@@ -259,6 +262,7 @@ fn ending_or_canceling_action_button_releases_button_and_look_stream() {
         let mut router = SemanticInputRouter::default();
         state.begin(1, [0.2, 0.8], 1, Some(region(touch::USE)));
         state.move_to(1, [0.28, 0.8], 2);
+        state.follow_fingers();
         router
             .route(DeviceFrame {
                 touches: state.sample(),
@@ -301,8 +305,11 @@ fn only_a_short_tap_routes_a_lifted_action_button() {
     let tap = state.end(1).unwrap();
     assert_eq!(tap.hit_id, Some(touch::ATTACK));
     assert_eq!(tap.delta, [0.0; 2]);
+    assert_eq!(state.follow_fingers(), [touch::ATTACK]);
+    assert!(state.follow_fingers().is_empty());
 
     assert!(state.begin(1, [0.2, 0.8], 3, attack));
+    assert_eq!(state.follow_fingers(), [touch::ATTACK]);
     assert_eq!(state.sample()[0].hit_id, Some(touch::ATTACK));
     assert_eq!(state.end(1), None);
 }
@@ -471,10 +478,15 @@ fn route_stick(offset: [f32; 2], sprint_button: bool) -> crate::ActionSnapshot {
     ];
     assert!(state.move_to(1, position, 2));
     let sample = state.sample().remove(0);
+    let sprint_steering = if sprint_button {
+        TouchSprintSteering::ForwardAndBackward
+    } else {
+        TouchSprintSteering::Off
+    };
     let mut router = crate::SemanticInputRouter::default();
     router
         .route(crate::DeviceFrame {
-            touches: vec![state.shape_stick(sample, viewport, sprint_button)],
+            touches: vec![state.shape_stick(sample, viewport, sprint_steering)],
             ..Default::default()
         })
         .unwrap();
@@ -566,12 +578,195 @@ fn shaping_leaves_the_drawn_deflection_and_other_controls_alone() {
     let samples = state.sample();
     approximately(samples[0].delta, [0.1, 0.0]);
     let viewport = [1000.0, 500.0];
+    let sprint_steering = TouchSprintSteering::ForwardAndBackward;
     assert_eq!(
-        state.shape_stick(samples[0].clone(), viewport, true).delta,
+        state
+            .shape_stick(samples[0].clone(), viewport, sprint_steering)
+            .delta,
         [0.0; 2]
     );
     assert_eq!(
-        state.shape_stick(samples[1].clone(), viewport, true),
+        state.shape_stick(samples[1].clone(), viewport, sprint_steering),
         samples[1]
     );
+}
+
+/// Runs one frame, returning the buttons newly pressed and the finger holding each control.
+fn frame(state: &mut TouchControlState) -> (Vec<u16>, Vec<(u64, u16)>) {
+    let pressed = state.follow_fingers();
+    let held = state
+        .sample()
+        .into_iter()
+        .map(|sample| (sample.contact_id, sample.hit_id.unwrap()))
+        .collect();
+    (pressed, held)
+}
+
+/// Two thumbs taking turns on one button: the button ignores the second until the first lifts,
+/// stays up for that frame, then the second presses it.
+#[test]
+fn attack_and_use_pass_between_fingers_with_one_frame_up() {
+    for hit_id in [touch::ATTACK, touch::USE] {
+        let mut state = TouchControlState::default();
+        let button = Some(region(hit_id));
+        state.begin(9, [0.2, 0.8], 1, button);
+        assert_eq!(frame(&mut state), (vec![hit_id], vec![(9, hit_id)]));
+        for (holder, next) in [(9, 4), (4, 7), (7, 5)] {
+            state.begin(next, [0.2, 0.8], 1, button);
+            for _ in 0..2 {
+                assert_eq!(frame(&mut state), (vec![], vec![(holder, hit_id)]));
+            }
+            assert_eq!(state.end(holder), None);
+            assert_eq!(frame(&mut state), (vec![], vec![]), "the button comes up");
+            assert_eq!(frame(&mut state), (vec![hit_id], vec![(next, hit_id)]));
+        }
+    }
+}
+
+/// A button keeps its finger wherever it slides, and a waiting finger that slid off the button
+/// neither holds nor takes it.
+#[test]
+fn a_waiting_finger_takes_the_button_only_while_on_it() {
+    let mut state = TouchControlState::default();
+    let attack = Some(region(touch::ATTACK));
+    state.begin(1, [0.2, 0.8], 1, attack);
+    frame(&mut state);
+    state.move_to(1, [0.9, 0.1], 2);
+    state.begin(2, [0.2, 0.8], 3, attack);
+    assert_eq!(frame(&mut state).1, [(1, touch::ATTACK)]);
+    state.move_to(2, [0.8, 0.2], 4);
+    assert_eq!(
+        frame(&mut state).1,
+        [(1, touch::ATTACK), (2, touch::BUTTON_LOOK)],
+        "a waiting finger still turns the camera"
+    );
+    state.release(1);
+    for _ in 0..3 {
+        assert_eq!(frame(&mut state), (vec![], vec![]));
+    }
+    state.move_to(2, [0.2, 0.8], 5);
+    assert_eq!(frame(&mut state).0, [touch::ATTACK]);
+}
+
+/// The lowest finger id takes a free button, and a tap that ended within its frame presses it
+/// once without letting another finger press before it has been up.
+#[test]
+fn a_tap_within_one_frame_presses_a_free_button_only() {
+    let mut state = TouchControlState::default();
+    let attack = Some(region(touch::ATTACK));
+    state.begin(1, [0.2, 0.8], 1, attack);
+    assert!(state.end(1).is_some());
+    state.begin(3, [0.2, 0.8], 2, attack);
+    state.begin(2, [0.2, 0.8], 3, attack);
+    assert_eq!(frame(&mut state), (vec![touch::ATTACK], vec![]));
+    assert_eq!(frame(&mut state), (vec![], vec![]));
+    let held = vec![(2, touch::ATTACK)];
+    assert_eq!(frame(&mut state), (vec![touch::ATTACK], held.clone()));
+    state.begin(4, [0.2, 0.8], 4, attack);
+    assert_eq!(state.end(4), None, "the button follows another finger");
+    assert_eq!(frame(&mut state), (vec![], held));
+}
+
+/// A tap on the frame a waiting finger takes the button does not delay it, whether the tap is
+/// another finger's or a waiting finger's own lift. A finger that has left the button does not
+/// block the tap.
+#[test]
+fn a_tap_does_not_delay_a_waiting_finger() {
+    for hit_id in [touch::ATTACK, touch::USE] {
+        let button = Some(region(hit_id));
+        let mut handed_over = TouchControlState::default();
+        handed_over.begin(1, [0.2, 0.8], 1, button);
+        frame(&mut handed_over);
+        for id in [2, 4] {
+            handed_over.begin(id, [0.2, 0.8], id, button);
+        }
+        frame(&mut handed_over);
+        handed_over.end(1);
+        assert_eq!(frame(&mut handed_over), (vec![], vec![]));
+
+        let mut state = handed_over.clone();
+        state.begin(3, [0.2, 0.8], 5, button);
+        state.end(3);
+        assert_eq!(frame(&mut state), (vec![hit_id], vec![(2, hit_id)]));
+        assert_eq!(frame(&mut state), (vec![], vec![(2, hit_id)]));
+
+        let mut state = handed_over.clone();
+        state.end(2);
+        assert_eq!(frame(&mut state), (vec![hit_id], vec![(4, hit_id)]));
+
+        let mut state = handed_over;
+        state.begin(3, [0.2, 0.8], 5, button);
+        assert!(state.end(3).is_some());
+        state.release(2);
+        state.move_to(4, [0.8, 0.2], 6);
+        assert_eq!(frame(&mut state).0, [hit_id]);
+        assert_eq!(frame(&mut state), (vec![], vec![]));
+    }
+}
+
+/// Fingers on a control that goes away cannot take it afterwards, whether or not they held it.
+#[test]
+fn releasing_a_control_cancels_its_waiting_fingers() {
+    let mut state = TouchControlState::default();
+    for id in [1, 2] {
+        state.begin(id, [0.2, 0.8], id, Some(region(touch::USE)));
+    }
+    state.begin(3, [0.2, 0.8], 3, Some(region(touch::JUMP)));
+    frame(&mut state);
+    state.release_controls(|hit_id| hit_id == touch::USE);
+    for _ in 0..2 {
+        assert_eq!(frame(&mut state), (vec![], vec![(3, touch::JUMP)]));
+    }
+}
+
+/// A finger that lands and slides off within the frame presses a free button, but a finger still
+/// on the button takes it first.
+#[test]
+fn a_finger_on_the_button_takes_it_before_one_that_slid_off() {
+    let attack = Some(region(touch::ATTACK));
+    let mut state = TouchControlState::default();
+    state.begin(9, [0.2, 0.8], 1, attack);
+    frame(&mut state);
+    state.begin(4, [0.2, 0.8], 2, attack);
+    state.end(9);
+    frame(&mut state);
+    state.begin(2, [0.2, 0.8], 3, attack);
+    state.move_to(2, [0.8, 0.2], 4);
+    let (pressed, held) = frame(&mut state);
+    assert_eq!(pressed, [touch::ATTACK]);
+    assert!(held.contains(&(4, touch::ATTACK)), "{held:?}");
+
+    let mut state = TouchControlState::default();
+    state.begin(2, [0.2, 0.8], 1, attack);
+    state.move_to(2, [0.8, 0.2], 2);
+    assert_eq!(
+        frame(&mut state),
+        (vec![touch::ATTACK], vec![(2, touch::ATTACK)])
+    );
+}
+
+/// The finger holding the button and one waiting on it both turn the camera.
+#[test]
+fn a_waiting_finger_adds_to_the_holding_fingers_look() {
+    use crate::{Action, DeviceFrame, SemanticInputRouter};
+
+    let attack = Some(region(touch::ATTACK));
+    let mut state = TouchControlState::default();
+    state.begin(1, [0.2, 0.8], 1, attack);
+    frame(&mut state);
+    state.begin(2, [0.2, 0.8], 2, attack);
+    frame(&mut state);
+    state.move_to(1, [0.3, 0.8], 3);
+    state.move_to(2, [0.2, 0.7], 4);
+    state.follow_fingers();
+    let mut router = SemanticInputRouter::default();
+    router
+        .route(DeviceFrame {
+            touches: state.sample(),
+            ..DeviceFrame::default()
+        })
+        .unwrap();
+    let snapshot = router.finalize().unwrap();
+    assert!(snapshot.phases[Action::Attack as usize].held);
+    assert!(snapshot.look_delta[0] > 0.0 && snapshot.look_delta[1] < 0.0);
 }

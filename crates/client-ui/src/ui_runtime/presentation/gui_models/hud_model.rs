@@ -631,8 +631,8 @@ impl HudModel {
 #[cfg(test)]
 mod tests;
 
-/// The HUD's doll, an open screen's, a dialogue's portrait and the emote wheel's performers.
-const SKINNED_MODELS: usize = 3 + launcher::menu::settings_options::EMOTE_SLOT_COUNT;
+/// The HUD's doll, an open screen's, a dialogue's portrait and the shown emotes' performers.
+const SKINNED_MODELS: usize = 3 + ui_screens::emote_screen::EMOTE_PREVIEW_COUNT;
 pub(in crate::ui_runtime::presentation) type SkinnedModels<'a> =
     [&'a std::sync::Mutex<HudModel>; SKINNED_MODELS];
 

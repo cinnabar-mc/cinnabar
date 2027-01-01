@@ -45,6 +45,20 @@ pub fn set_playing_local_world(menu: &mut MenuRuntime, id: Option<&str>) {
     menu.worlds.local_ui.world_id = id.map(str::to_owned);
 }
 
+/// Signs the menu in with pending world invites from `senders`, oldest last.
+pub fn set_world_invites(menu: &mut MenuRuntime, senders: &[&str]) {
+    menu.account.control_auth = Some(launcher::menu::auth::AuthState::Authenticated);
+    std::sync::Arc::make_mut(&mut menu.catalog.social.state).invites = (1..)
+        .zip(senders)
+        .map(|(id, sender)| launcher::menu::social::WorldInvite {
+            id,
+            gamertag: (*sender).to_owned(),
+            xuid: String::new(),
+            expires: None,
+        })
+        .collect();
+}
+
 /// Rebinds a physical control in an isolated input fixture.
 pub fn remap_control(
     menu: &mut MenuRuntime,

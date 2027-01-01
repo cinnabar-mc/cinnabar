@@ -31,6 +31,19 @@ impl NavigationFocus {
             .find_map(|(painted, actions)| (*painted == screen).then_some(actions.as_slice()))
     }
 
+    /// Drops controls that left `screen` from its painted order, which the next paint replaces.
+    pub(in crate::menu) fn forget_painted(
+        &mut self,
+        screen: MenuScreen,
+        gone: impl Fn(MenuAction) -> bool,
+    ) {
+        for (painted, actions) in &mut self.painted {
+            if *painted == screen {
+                actions.retain(|action| !gone(*action));
+            }
+        }
+    }
+
     /// Newer explicit input updates the outstanding request before its validation.
     pub(in crate::menu) fn record_input(&mut self, action: Option<MenuAction>) {
         if self.pending {
@@ -188,7 +201,9 @@ impl MenuRuntime {
     /// The local-world forms opened from the Worlds tab keep their own order.
     pub(in crate::menu) fn uses_painted_focus(&self) -> bool {
         match self.nav.screen {
-            MenuScreen::Home | MenuScreen::Replays | MenuScreen::Pause => true,
+            MenuScreen::Home | MenuScreen::Replays | MenuScreen::Pause | MenuScreen::Friends => {
+                true
+            }
             MenuScreen::Play => self.local_focus_actions().is_none(),
             screen => play_tab(screen),
         }

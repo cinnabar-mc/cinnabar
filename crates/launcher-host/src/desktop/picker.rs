@@ -2,7 +2,10 @@
 use std::path::{Path, PathBuf};
 mod picked;
 pub use picked::PickedFile;
-#[cfg(any(not(any(windows, target_os = "android", target_os = "macos")), test))]
+#[cfg(any(
+    not(any(windows, target_os = "android", target_os = "ios", target_os = "macos")),
+    test
+))]
 use std::process::Command;
 
 /// What one import dialog asks for.
@@ -73,17 +76,17 @@ fn save_dialog(filter: &Filter, default_name: &str) -> Result<Option<PathBuf>, S
             },
         )
     }
-    // The document picker only opens files.
-    #[cfg(target_os = "android")]
+    // The document pickers only open files.
+    #[cfg(any(target_os = "android", target_os = "ios"))]
     {
         let _ = (filter, default_name);
-        Err("Saving files is not available on Android.".to_owned())
+        Err("Saving files is not available on this device.".to_owned())
     }
     #[cfg(target_os = "macos")]
     {
         Ok(super::macos::pick_save(filter.title, default_name))
     }
-    #[cfg(not(any(windows, target_os = "android", target_os = "macos")))]
+    #[cfg(not(any(windows, target_os = "android", target_os = "ios", target_os = "macos")))]
     {
         run_tools(save_tool_commands(filter, default_name), filter)
             .map(|output| output_path(&output))
@@ -91,7 +94,10 @@ fn save_dialog(filter: &Filter, default_name: &str) -> Result<Option<PathBuf>, S
 }
 
 /// Shares filters and fallback tools while preserving each caller's selection mode.
-#[cfg_attr(target_os = "android", allow(clippy::needless_return))]
+#[cfg_attr(
+    any(target_os = "android", target_os = "ios"),
+    allow(clippy::needless_return)
+)]
 fn choose(
     filter: &Filter,
     multiple: bool,
@@ -153,11 +159,22 @@ fn choose(
             group_limit,
         )
     });
+    #[cfg(target_os = "ios")]
+    return super::ios::pick_files(multiple)
+        .ok_or_else(|| unavailable("Files could not open", filter))
+        .and_then(|paths| {
+            selected(
+                filter,
+                paths.into_iter().map(PickedFile::temporary).collect(),
+                // Files can't gray out what we don't take, so a wrong pick is said and not skipped.
+                Some(group_limit.unwrap_or(usize::MAX)),
+            )
+        });
     #[cfg(target_os = "macos")]
     let paths = super::macos::pick_files(filter.title, multiple);
-    #[cfg(not(any(windows, target_os = "android", target_os = "macos")))]
+    #[cfg(not(any(windows, target_os = "android", target_os = "ios", target_os = "macos")))]
     let paths = output_paths(&run_tools(tool_commands(filter, multiple), filter)?);
-    #[cfg(not(any(windows, target_os = "android")))]
+    #[cfg(not(any(windows, target_os = "android", target_os = "ios")))]
     selected(filter, paths, group_limit)
         .map(|paths| paths.into_iter().map(PickedFile::from).collect())
 }
@@ -181,11 +198,6 @@ fn selected<T: AsRef<Path>>(
     group_limit: Option<usize>,
 ) -> Result<Vec<T>, String> {
     let picked = paths.len();
-    if let Some(limit) = group_limit
-        && picked > limit
-    {
-        return Err(format!("Choose at most {limit} files."));
-    }
     paths.retain(|path| accepts(filter, path.as_ref()));
     if paths.len() != picked && (paths.is_empty() || group_limit.is_some()) {
         let kinds = filter
@@ -196,11 +208,19 @@ fn selected<T: AsRef<Path>>(
             .join(", ");
         return Err(format!("Choose a {kinds} file."));
     }
+    if let Some(limit) = group_limit
+        && picked > limit
+    {
+        return Err(format!("Choose at most {limit} files."));
+    }
     Ok(paths)
 }
 
 /// Derives the Windows and Linux filters from the selected import extensions.
-#[cfg(any(not(any(target_os = "android", target_os = "macos")), test))]
+#[cfg(any(
+    not(any(target_os = "android", target_os = "ios", target_os = "macos")),
+    test
+))]
 fn patterns(filter: &Filter) -> Vec<String> {
     filter
         .extensions
@@ -217,7 +237,7 @@ fn windows_filter(filter: &Filter) -> String {
 
 /// The output of the first picker tool that launches; a launched tool's failure counts as
 /// cancellation, which outputs nothing.
-#[cfg(not(any(windows, target_os = "android", target_os = "macos")))]
+#[cfg(not(any(windows, target_os = "android", target_os = "ios", target_os = "macos")))]
 fn run_tools(commands: Vec<Command>, filter: &Filter) -> Result<Vec<u8>, String> {
     let mut launch_error = None;
     for mut command in commands {
@@ -236,6 +256,8 @@ fn run_tools(commands: Vec<Command>, filter: &Filter) -> Result<Vec<u8>, String>
 fn unavailable(reason: &str, filter: &Filter) -> String {
     let hint = if cfg!(target_os = "android") {
         "Enable a document picker and try importing again."
+    } else if cfg!(target_os = "ios") {
+        "Return to the game and try importing again."
     } else {
         filter.unavailable_hint
     };
@@ -243,7 +265,10 @@ fn unavailable(reason: &str, filter: &Filter) -> String {
 }
 
 /// Reads one selected path per line, preserving spaces and ignoring empty output lines.
-#[cfg(any(not(any(windows, target_os = "android", target_os = "macos")), test))]
+#[cfg(any(
+    not(any(windows, target_os = "android", target_os = "ios", target_os = "macos")),
+    test
+))]
 fn output_paths(output: &[u8]) -> Vec<PathBuf> {
     String::from_utf8_lossy(output)
         .lines()
@@ -254,7 +279,10 @@ fn output_paths(output: &[u8]) -> Vec<PathBuf> {
 
 /// Reads a Save tool's one path. The tool adds only the final newline; any other is in the path.
 /// Unix keeps the path's exact bytes, which need not be UTF-8.
-#[cfg(any(not(any(windows, target_os = "android", target_os = "macos")), test))]
+#[cfg(any(
+    not(any(windows, target_os = "android", target_os = "ios", target_os = "macos")),
+    test
+))]
 fn output_path(output: &[u8]) -> Option<PathBuf> {
     let path = output.strip_suffix(b"\n").unwrap_or(output);
     if path.is_empty() {
@@ -268,7 +296,10 @@ fn output_path(output: &[u8]) -> Option<PathBuf> {
 }
 
 /// Save dialog tools in fallback order.
-#[cfg(any(not(any(windows, target_os = "android", target_os = "macos")), test))]
+#[cfg(any(
+    not(any(windows, target_os = "android", target_os = "ios", target_os = "macos")),
+    test
+))]
 fn save_tool_commands(filter: &Filter, default_name: &str) -> Vec<Command> {
     let (title, name) = (filter.title, filter.name);
     let patterns = patterns(filter).join(" ");
@@ -293,7 +324,10 @@ fn save_tool_commands(filter: &Filter, default_name: &str) -> Vec<Command> {
 }
 
 /// Picker tools in fallback order; Linux reaches these only when the portal is unavailable.
-#[cfg(any(not(any(windows, target_os = "android", target_os = "macos")), test))]
+#[cfg(any(
+    not(any(windows, target_os = "android", target_os = "ios", target_os = "macos")),
+    test
+))]
 fn tool_commands(filter: &Filter, multiple: bool) -> Vec<Command> {
     let (title, name) = (filter.title, filter.name);
     let patterns = patterns(filter).join(" ");
@@ -544,7 +578,10 @@ mod tests {
         );
     }
 
-    #[cfg(all(unix, not(any(target_os = "android", target_os = "macos"))))]
+    #[cfg(all(
+        unix,
+        not(any(target_os = "android", target_os = "ios", target_os = "macos"))
+    ))]
     #[test]
     fn a_missing_tool_falls_through_and_a_cancelled_one_stops() {
         let shell = |script: &str| {

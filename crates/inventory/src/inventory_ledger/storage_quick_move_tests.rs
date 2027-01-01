@@ -1,4 +1,4 @@
-//! Chest returns use the combined player inventory's slot order.
+//! Shift-click routing between chest slots, the hotbar and the main inventory.
 
 use super::*;
 
@@ -41,6 +41,16 @@ fn chest_return_names_the_remainder_after_each_partial_merge() {
 
 /// Opens a chest with an identified source stack and known player slots.
 fn chest(slots: &[(usize, NetworkItemStack)], source: NetworkItemStack) -> PlayerInventoryLedger {
+    let mut storage = vec![NetworkItemStack::default(); SMALL_STORAGE_SLOT_COUNT];
+    storage[2] = source;
+    chest_with_contents(slots, storage)
+}
+
+/// Opens a chest-style menu with confirmed player and storage contents.
+fn chest_with_contents(
+    slots: &[(usize, NetworkItemStack)],
+    storage: Vec<NetworkItemStack>,
+) -> PlayerInventoryLedger {
     let mut ledger = known_ledger(slots);
     ledger.apply(&InventoryEvent::Open(ContainerOpenEvent {
         container: ContainerIdentity::window(7),
@@ -48,8 +58,6 @@ fn chest(slots: &[(usize, NetworkItemStack)], source: NetworkItemStack) -> Playe
         position: [1, 64, 1],
         runtime_entity_id: -1,
     }));
-    let mut storage = vec![NetworkItemStack::default(); SMALL_STORAGE_SLOT_COUNT];
-    storage[2] = source;
     ledger.apply(&InventoryEvent::Content(InventoryContentEvent {
         container: ContainerIdentity {
             window_id: Some(7),
@@ -60,6 +68,96 @@ fn chest(slots: &[(usize, NetworkItemStack)], source: NetworkItemStack) -> Playe
         storage_item: NetworkItemStack::default(),
     }));
     ledger
+}
+
+#[test]
+fn full_shop_quick_move_stays_between_hotbar_and_main_inventory() {
+    check_full_shop_quick_move(chest_with_contents);
+}
+
+#[test]
+fn full_virtual_shop_quick_move_stays_between_hotbar_and_main_inventory() {
+    check_full_shop_quick_move(|slots, shop| {
+        let mut ledger = known_ledger(slots);
+        ledger.apply(&InventoryEvent::VirtualOpen(
+            protocol::VirtualContainerOpenEvent {
+                container: ContainerIdentity::window(7),
+                session_id: 1,
+                title: "Shop".into(),
+                slots: shop.into(),
+            },
+        ));
+        ledger
+    });
+}
+
+/// Checks both transfer directions and the request sent while the shop is full.
+fn check_full_shop_quick_move(
+    open_shop: impl Fn(&[(usize, NetworkItemStack)], Vec<NetworkItemStack>) -> PlayerInventoryLedger,
+) {
+    let main = protocol::HOTBAR_SLOT_COUNT;
+    for (from, to) in [(0, main), (main, 0)] {
+        let mut shop: Vec<_> = (0..SMALL_STORAGE_SLOT_COUNT)
+            .map(|slot| stack(8, 100 + slot as i32, 1))
+            .collect();
+        shop[0] = stack(6, 100, 64);
+        let mut ledger = open_shop(&[(usize::from(from), stack(6, 10, 3))], shop.clone());
+
+        ledger
+            .begin_quick_move(InventoryTarget::Player(from))
+            .unwrap();
+
+        let request = ledger.newest_request().unwrap();
+        let [
+            StackRequestAction::Place {
+                source,
+                destination,
+                amount: 3,
+            },
+        ] = request.actions.as_slice()
+        else {
+            panic!("expected a single player transfer");
+        };
+        assert_eq!(source.container, StackRequestContainer::PlayerInventory);
+        assert_eq!(
+            destination.container,
+            StackRequestContainer::PlayerInventory
+        );
+        assert_eq!((source.slot, destination.slot), (from.into(), to.into()));
+        assert!(ledger.displayed_stack(from).is_none());
+        assert_eq!(ledger.displayed_stack(to).unwrap().count, 3);
+        for (slot, item) in shop.iter().enumerate() {
+            assert_eq!(ledger.storage_stack(slot as u16), Some(item));
+        }
+    }
+}
+
+#[test]
+fn quick_move_prefers_chest_space_over_a_partial_player_stack() {
+    let main = protocol::HOTBAR_SLOT_COUNT;
+    let mut ledger = chest(
+        &[(0, stack(6, 10, 3)), (main.into(), stack(6, 11, 60))],
+        stack(6, 100, 63),
+    );
+    ledger.begin_quick_move(InventoryTarget::Player(0)).unwrap();
+    assert!(ledger.displayed_stack(0).is_none());
+    assert_eq!(ledger.storage_stack(2).unwrap().count, 64);
+    assert_eq!(ledger.storage_stack(0).unwrap().count, 2);
+    assert_eq!(ledger.displayed_stack(main).unwrap().count, 60);
+}
+
+#[test]
+fn full_shop_quick_move_needs_room_in_the_other_player_section() {
+    let slots: Vec<_> = (0..PLAYER_INVENTORY_SLOT_COUNT)
+        .map(|slot| (slot, stack(6, 10 + slot as i32, 64)))
+        .collect();
+    let mut ledger = chest_with_contents(&slots, vec![stack(8, 100, 1); SMALL_STORAGE_SLOT_COUNT]);
+    assert_eq!(
+        ledger.begin_quick_move(InventoryTarget::Player(0)),
+        Err(InventoryGestureError::InvalidRequest)
+    );
+    assert!(ledger.newest_request().is_none());
+    assert_eq!(ledger.displayed_stack(0), Some(&slots[0].1));
 }
 
 /// Reads the actual ordered request amounts and destination slots.
@@ -388,6 +486,20 @@ fn chest_return_merges_across_both_sections_before_using_empty_hotbar() {
     assert_eq!(ledger.displayed_stack(5).unwrap().count, 64);
     assert_eq!(ledger.displayed_stack(main).unwrap().count, 64);
     assert_eq!(ledger.displayed_stack(0).unwrap().count, 5);
+}
+
+/// Identical stacks may share one server ID. Taking one from a chest must still fill the stack the
+/// player holds, not a new slot.
+#[test]
+fn chest_return_merges_stacks_sharing_a_server_id() {
+    let mut ledger = chest(&[(4, stack(6, 100, 2))], stack(6, 100, 1));
+    ledger
+        .begin_quick_move(InventoryTarget::Storage(2))
+        .unwrap();
+    assert_eq!(placements(&ledger), [(1, 4)]);
+    assert_eq!(ledger.displayed_stack(4).unwrap().count, 3);
+    assert!(ledger.displayed_stack(0).is_none());
+    assert!(ledger.storage_stack(2).is_none());
 }
 
 /// Differently facing blocks of one item must fill the partial stack, not a new slot.

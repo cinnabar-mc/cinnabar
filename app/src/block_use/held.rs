@@ -131,8 +131,7 @@ pub(super) fn maintain_block_use(
         runtime.clear_press();
         return;
     }
-    // An attack in the same frame is handled first: the use waits until melee resolves it,
-    // and an actor hit then holds the use off for the post-attack window.
+    // An attack in the same frame resolves before the use.
     if (!has_ordered_input && context.input.phase(Action::Attack).pressed)
         || context.melee.press_pending()
     {
@@ -158,15 +157,15 @@ pub(super) fn maintain_block_use(
     let Some(state) = movement.build_action_state() else {
         return;
     };
-    let tick = state.tick.saturating_add(1);
-    let clock = RepeatClock::for_state(context.time.elapsed(), &state, game_mode);
-    if context
-        .melee
-        .blocks_use_at(u64::try_from(clock.now.as_millis()).unwrap_or(u64::MAX))
+    if context.suppress_after_attack(&mut runtime, true)
+        || (runtime.press_pending()
+            && pick.is_none()
+            && context.suppress_after_attack(&mut runtime, false))
     {
-        runtime.clear_press();
         return;
     }
+    let tick = state.tick.saturating_add(1);
+    let clock = RepeatClock::for_state(context.time.elapsed(), &state, game_mode);
     let picks = if runtime.press_pending() {
         pick.into_iter().collect::<Vec<_>>()
     } else {
@@ -174,6 +173,7 @@ pub(super) fn maintain_block_use(
     };
     for pick in picks {
         let Some((trigger, due)) = runtime.due(use_phase.held, tick, clock) else {
+            context.suppress_after_attack(&mut runtime, false);
             break;
         };
         if trigger == ItemUseTrigger::SimulationTick && !simulates_tick {
@@ -210,7 +210,9 @@ pub(super) fn maintain_block_use(
             trigger,
             &state,
         ) else {
-            runtime.record(trigger, due, tick, LocalUse::Nothing, false, clock);
+            if !context.suppress_after_attack(&mut runtime, false) {
+                runtime.record(trigger, due, tick, LocalUse::Nothing, false, clock);
+            }
             continue;
         };
         let mut attempt =

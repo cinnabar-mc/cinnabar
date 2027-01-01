@@ -472,7 +472,7 @@ pub struct MenuView {
     pub name: String,
     pub address: String,
     pub port: String,
-    /// The friends drawer's editable gamertag filter.
+    /// The Social drawer's editable gamertag and world filter.
     pub friend_query: String,
     /// Transient text filtering settings across categories.
     pub settings_query: String,
@@ -519,6 +519,8 @@ pub struct MenuView {
     pub featured: MenuList<MenuServerCard>,
     pub realms: MenuList<MenuRealmCard>,
     pub friends: MenuList<MenuFriendCard>,
+    /// The Social drawer's Xbox friends and how its lists' requests stand.
+    pub social: std::sync::Arc<super::social::SocialState>,
     /// Worlds on the local network, listed after friends' worlds.
     pub lan_worlds: MenuList<MenuLanCard>,
     pub featured_icon: Option<IconRef>,
@@ -712,7 +714,7 @@ impl MenuView {
             .filter(|_| self.input_owner() == MenuInputOwner::JoinRequest)
     }
 
-    /// Whether Settings lists `section`: Server only over a world, Game only in the host's world.
+    /// Whether this platform and session offer the section in Settings and search.
     pub fn settings_section_shown(
         &self,
         section: super::settings_sections::SettingSection,
@@ -721,6 +723,7 @@ impl MenuView {
         match section {
             SettingSection::Server => self.over_world,
             SettingSection::Game => self.world_settings.is_some(),
+            SettingSection::Mods => crate::mods::supported(self.settings_options.platform()),
             _ => true,
         }
     }
@@ -809,6 +812,7 @@ impl MenuView {
             featured: MenuList::default(),
             realms: MenuList::default(),
             friends: MenuList::default(),
+            social: Default::default(),
             lan_worlds: MenuList::default(),
             featured_icon: None,
             realm_icon: None,

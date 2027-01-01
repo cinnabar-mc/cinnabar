@@ -24,6 +24,7 @@ mod settings_values;
 pub use settings_screens::settings;
 mod shader_options;
 mod shader_pack;
+mod social_drawer;
 mod social_settings;
 mod touch_editor;
 #[cfg(feature = "test-support")]
@@ -185,6 +186,7 @@ pub fn states() -> impl Iterator<Item = &'static State> {
         .chain(updates::STATES)
         .chain(shader_pack::STATES)
         .chain(audio_output::STATES)
+        .chain(social_drawer::STATES)
         .chain(social_settings::STATES)
         .chain(settings_transfer::STATES)
         .chain(settings_screens::SEARCH_STATES)

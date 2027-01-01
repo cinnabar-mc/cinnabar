@@ -296,6 +296,7 @@ fn flight_frame(
         toggle_sprint: false,
         always_sprint: false,
         fly_up_slow: Default::default(),
+        keyboard_look: Default::default(),
         fly_down_slow: Default::default(),
         touch_auto_jump: false,
         toggle_sneak: true,
@@ -323,7 +324,7 @@ fn touch_crouch_does_not_toggle_in_flight() {
     let mut effects = super::super::LocalMovementEffectTimeline::default();
     let mut speed = super::super::LocalMovementSpeedAuthority::default();
     // The first tick takes off.
-    for (index, down) in [(1, false), (2, true), (3, false)] {
+    for (index, down) in [(1, false), (2, true), (3, false), (4, true)] {
         let mut frame = flight_frame(index, 0.0, false, down, true);
         frame.input_mode = protocol::PlayerInputMode::Touch;
         frame.sneak.pressed = down;
@@ -335,9 +336,16 @@ fn touch_crouch_does_not_toggle_in_flight() {
             &mut speed,
             &VersionedFloor(1),
         ));
-        assert_eq!(physics.mode(), MovementMode::Flying);
+        let stopping = index == 4;
+        assert_eq!(physics.mode() == MovementMode::Flying, !stopping);
         let flags = ticker.pending_snapshots().last().unwrap().flags;
+        assert_eq!(has(flags, PlayerInputFlags::STOP_FLYING), stopping);
         assert_eq!(has(flags, PlayerInputFlags::DESCEND), down, "frame {index}");
+        assert_eq!(
+            has(flags, PlayerInputFlags::CHANGE_HEIGHT),
+            down,
+            "frame {index}"
+        );
         assert!(!has(flags, PlayerInputFlags::SNEAK_TOGGLE_DOWN));
         assert_eq!(locals.latched_buttons(), (false, false));
     }

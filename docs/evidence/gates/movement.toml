@@ -219,11 +219,19 @@ summary = "Movement speed attributes above 32 are ignored to bound collision que
 closes_when = "Vanilla's limit is confirmed and applied."
 
 [[gap]]
+id = "movement-custom-physics-comparison"
+kind = "unverified"
+gate = "P3-MOVEMENT"
+paths = ["crates/sim/src/world/flow.rs", "crates/sim/src/simulator.rs", "crates/gameplay/src/movement/collision_registries.rs"]
+summary = "Custom climb and sneak flags and liquid face masks lack paired retail movement traces."
+closes_when = "Hashed and sequential sessions match retail positions and input packets for each permutation."
+
+[[gap]]
 id = "movement-custom-liquid-detection"
 kind = "defect"
 gate = "P3-MOVEMENT"
-paths = ["crates/sim/src/world/current.rs"]
-summary = "Water currents ignore a custom block's minecraft:liquid_detection and assume red_shrub lets water past."
+paths = ["crates/sim/src/world/flow.rs"]
+summary = "Custom liquid detection handles inbound face masks but lacks containment and touch reactions, and currents assume red_shrub lets water past."
 closes_when = "Both follow their native property."
 
 [[gap]]
@@ -404,6 +412,14 @@ closes_when = "A retail stall capture sets the policy."
 
 # Local presentation and camera
 [[gap]]
+id = "movement-full-keyboard"
+kind = "unverified"
+gate = "P3.4-INPUT-CAMERA"
+paths = ["app/src/movement/runtime_system.rs", "crates/input/src/keyboard_look.rs", "crates/gameplay/src/movement/physics/advance.rs"]
+summary = "Full keyboard turns and item cycling lack a matched retail packet comparison on a physical mobile keyboard, including turns in follow-orbit, during terrain waits and during server rotation easing."
+closes_when = "A paired capture confirms movement and equipment packet bodies, order and tick timing during holds, releases, camera locks, follow-orbit, terrain waits and server rotation easing."
+
+[[gap]]
 id = "movement-view-bobbing"
 kind = "unverified"
 gate = "P3.4-INPUT-CAMERA"
@@ -553,8 +569,16 @@ id = "movement-touch-press-stream"
 kind = "defect"
 gate = "P3.4-INPUT-CAMERA"
 paths = ["crates/input/src/touch_controls.rs"]
-summary = "A control pressed twice in one frame presses once, and a control passed between fingers stays held instead of releasing."
+summary = "A control pressed twice in one frame presses once, and any control but Attack and Use stays held when it passes between fingers."
 closes_when = "Touch has an ordered event stream like desktop."
+
+[[gap]]
+id = "movement-touch-slide-on"
+kind = "defect"
+gate = "P3.4-INPUT-CAMERA"
+paths = ["crates/input/src/touch_controls.rs"]
+summary = "A finger that starts outside Attack or Use and slides onto it does not press it."
+closes_when = "Such a finger presses the button once nothing else holds it."
 
 [[gap]]
 id = "movement-touch-eating"
@@ -566,11 +590,19 @@ closes_when = "All three match a retail phone."
 
 [[gap]]
 id = "movement-touch-flight-controls"
+kind = "unverified"
+gate = "P3.4-INPUT-CAMERA"
+paths = ["assets/touch-controls.json", "crates/gameplay/src/movement/locomotion.rs", "crates/gameplay/src/movement/encoding.rs"]
+summary = "Touch flight icons, descent flags and double-tap timing lack a matched retail run on a touchscreen."
+closes_when = "The icons, input packet bodies, order and tick offsets match retail through takeoff with Sneak held or latched, input suspension, landing, and double-tapping each flight control with and without terrain waits."
+
+[[gap]]
+id = "movement-touch-scaffolding"
 kind = "defect"
 gate = "P3.4-INPUT-CAMERA"
 paths = ["crates/input/src/touch_controls.rs"]
-summary = "The touch flight-height toggle and touch descend are missing, and in scaffolding the crouch button crouches instead of descending while held."
-closes_when = "All three controls work."
+summary = "In scaffolding the touch crouch button crouches instead of descending while held."
+closes_when = "Holding the touch button descends through scaffolding."
 
 [[gap]]
 id = "movement-touch-sprint-latch"
@@ -585,8 +617,8 @@ id = "movement-touch-stick-acceptance"
 kind = "unverified"
 gate = "P3.4-INPUT-CAMERA"
 paths = ["crates/input/src/touch_controls.rs", "crates/gameplay/src/movement/frame.rs", "crates/gameplay/src/movement/encoding.rs"]
-summary = "Stick movement and sprint steering lack a retail phone packet comparison. Known differences: the stick cannot float to the finger; a new drag's first moving frame is already steered, where vanilla's is not; finger positions keep fractions of a pixel, where vanilla reads whole pixels; the sprint button does not steer while Always Sprint is on; and the packet encoder normalizes the main vector again, which can change its last bit."
-closes_when = "Matched drags on a retail phone send the same vectors and flags."
+summary = "Stick movement and sprint steering lack a retail phone packet comparison. The stick cannot float to the finger, steering can start a frame early on a new drag, finger positions retain subpixel precision, and a second normalization in the packet encoder can change the main vector's last bit."
+closes_when = "Matched drags on a retail phone, including light backward drags, send the same vectors and flags."
 
 [[gap]]
 id = "movement-touch-control-modes"
@@ -957,3 +989,11 @@ gate = "P3-MOVEMENT"
 paths = ["crates/sim/src/world/moving_block.rs"]
 summary = "Landing on slime while a piston pushes it sideways follows the native code without a matched retail recording."
 closes_when = "A retail recording of such landings in every direction matches this revision."
+
+[[gap]]
+id = "movement-custom-block-pivots"
+kind = "unverified"
+gate = "P3-MOVEMENT"
+paths = ["crates/protocol/src/world/custom_blocks.rs", "crates/gameplay/src/movement/collision_registries.rs"]
+summary = "Pivoted custom collision and selection boxes lack paired retail traces."
+closes_when = "Hashed and sequential sessions match retail collision and selection for pivoted boxes."

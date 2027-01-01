@@ -45,6 +45,21 @@ pub enum Action {
     PickItem,
     FlyUpSlow,
     FlyDownSlow,
+    LookUpSlight,
+    LookDownSlight,
+    LookUpRight,
+    LookUpStep,
+    LookUpLeft,
+    LookRightStep,
+    LookCenter,
+    LookLeftStep,
+    LookDownRight,
+    LookDownStep,
+    LookDownLeft,
+    LookUpSmooth,
+    LookDownSmooth,
+    LookLeftSmooth,
+    LookRightSmooth,
 }
 
 impl Action {
@@ -92,6 +107,21 @@ impl Action {
             Self::PickItem => "pick-item",
             Self::FlyUpSlow => "fly-up-slow",
             Self::FlyDownSlow => "fly-down-slow",
+            Self::LookUpSlight => "look-up-slight",
+            Self::LookDownSlight => "look-down-slight",
+            Self::LookUpRight => "look-up-right",
+            Self::LookUpStep => "look-up-step",
+            Self::LookUpLeft => "look-up-left",
+            Self::LookRightStep => "look-right-step",
+            Self::LookCenter => "look-center",
+            Self::LookLeftStep => "look-left-step",
+            Self::LookDownRight => "look-down-right",
+            Self::LookDownStep => "look-down-step",
+            Self::LookDownLeft => "look-down-left",
+            Self::LookUpSmooth => "look-up-smooth",
+            Self::LookDownSmooth => "look-down-smooth",
+            Self::LookLeftSmooth => "look-left-smooth",
+            Self::LookRightSmooth => "look-right-smooth",
         }
     }
 
@@ -102,7 +132,7 @@ impl Action {
             .find(|action| action.binding_name() == name)
     }
 
-    pub const COUNT: usize = 41;
+    pub const COUNT: usize = Self::LookRightSmooth as usize + 1;
 
     pub(crate) const ALL: [Self; Self::COUNT] = [
         Self::MoveForward,
@@ -146,6 +176,21 @@ impl Action {
         Self::PickItem,
         Self::FlyUpSlow,
         Self::FlyDownSlow,
+        Self::LookUpSlight,
+        Self::LookDownSlight,
+        Self::LookUpRight,
+        Self::LookUpStep,
+        Self::LookUpLeft,
+        Self::LookRightStep,
+        Self::LookCenter,
+        Self::LookLeftStep,
+        Self::LookDownRight,
+        Self::LookDownStep,
+        Self::LookDownLeft,
+        Self::LookUpSmooth,
+        Self::LookDownSmooth,
+        Self::LookLeftSmooth,
+        Self::LookRightSmooth,
     ];
 
     pub(crate) const fn is_ui_preview(self) -> bool {

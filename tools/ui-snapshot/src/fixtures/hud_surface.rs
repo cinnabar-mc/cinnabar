@@ -193,3 +193,41 @@ pub(crate) fn camera(aspect: f32) -> [f32; 16] {
         0.,
     ]
 }
+
+/// A grid of original player images, with one image binding per player.
+pub(super) fn heads() -> Fixture {
+    let mut controls = Vec::new();
+    let mut bindings = serde_json::Map::new();
+    for i in 0..100 {
+        let name = format!("#face{i}");
+        bindings.insert(name.clone(), json!({"player_head":i+1}));
+        controls.push(json!({(format!("face{i}")):{
+            "type":"image","size":[32,32],"texture":"",
+            "anchor_from":"top_left","anchor_to":"top_left",
+            "offset":[4+36*(i%10),4+36*(i/10)],
+            "bindings":[{"binding_name":name,"binding_name_override":"#texture"}]
+        }}));
+    }
+    let document = json!({"namespace":"faces","root":{"type":"panel",
+        "size":["100%","100%"],"controls":controls}})
+    .to_string();
+    let surface: Surface = serde_json::from_value(json!({"screen":"faces.root",
+        "document":document,"bindings":bindings}))
+    .unwrap();
+    surface.validate_hud().unwrap();
+    Fixture::HudSurface(Box::new(surface))
+}
+
+/// Changes the face colour for each player while retaining the original hat and eyes.
+pub(crate) fn skins() -> Vec<render_api::StandardSkin> {
+    (0..100u8)
+        .map(|i| {
+            super::roster::head_skin([
+                45 + 20 * (i % 10),
+                65 + 18 * (i / 10),
+                190 - (i % 10) * 10,
+                255,
+            ])
+        })
+        .collect()
+}

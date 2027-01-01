@@ -2,11 +2,9 @@ package catalog
 
 import (
 	"context"
-	"fmt"
 	"sync"
 
 	"github.com/hashimthearab/rust-mcbe/core/authcache"
-	"github.com/sandertv/gophertunnel/minecraft/service"
 	"github.com/sandertv/gophertunnel/minecraft/service/gatherings"
 )
 
@@ -24,11 +22,7 @@ func (c *ExperienceCounts) Counts(ctx context.Context, account *authcache.Accoun
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.client == nil {
-		discovery, err := service.Default(ctx)
-		if err != nil {
-			return nil, fmt.Errorf("discover services: %w", err)
-		}
-		client, err := gatheringsClient(discovery, account)
+		client, err := GatheringsClient(ctx, account)
 		if err != nil {
 			return nil, err
 		}

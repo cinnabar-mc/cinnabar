@@ -87,8 +87,9 @@ A clip holds up to 30 seconds of camera movement and a nearby terrain snapshot f
 it was saved, with base block artwork. Coordinates are relative, and chat, player names and
 other session data are excluded. Camera keyframes last for the current editing session.
 
-Export uses an FFmpeg with the `libx264` encoder on `PATH` and saves a silent 30 fps H.264 video
-in the `replays` directory, at 1280×720 or 720×1280. Export in free camera mode holds the
+Export requires FFmpeg with the `libx264` encoder. Cinnabar looks on `PATH` first, then checks
+the standard Homebrew folders on macOS. It saves a silent 30 fps H.264 video in the
+`replays` directory at 1280×720 or 720×1280. Export in free camera mode holds the
 current shot. `cinnabar --replay <file.cnbrreplay>` opens a clip directly, and
 `--replay-export landscape` or `--replay-export portrait` exports its recorded view and exits.
 Give a size and rate for more, up to 1080p at 60 fps: `--replay-export 1080x1920@60`.
@@ -145,6 +146,9 @@ your change affects:
 ```sh
 cargo run -p devtool --locked -- verify-affected --base origin/main
 ```
+
+The `Review record` check stays red until a maintainer reviews your latest commit. That is expected,
+and you don't need to do anything about it.
 
 Contributor rules are in [AGENTS.md](AGENTS.md) and [docs/agents/](docs/agents/).
 

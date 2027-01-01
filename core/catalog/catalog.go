@@ -4,22 +4,27 @@
 package catalog
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/df-mc/go-xsapi/v2"
+	"github.com/df-mc/go-xsapi/v2/social"
 	"github.com/google/uuid"
 	"github.com/hashimthearab/rust-mcbe/core/authcache"
 	"github.com/hashimthearab/rust-mcbe/core/internal/bridgecontract"
+	"github.com/hashimthearab/rust-mcbe/core/internal/redact"
 	"github.com/sandertv/gophertunnel/minecraft/p2p"
 	"github.com/sandertv/gophertunnel/minecraft/realms"
 	"github.com/sandertv/gophertunnel/minecraft/service"
@@ -266,46 +271,142 @@ func XboxClient(ctx context.Context, account *authcache.Account) (*xsapi.Client,
 	return client, nil
 }
 
+// FriendWorldKind orders the destinations competing for one player's card.
+type FriendWorldKind int
+
+const (
+	FriendP2P FriendWorldKind = iota
+	FriendExperience
+	FriendRealm
+)
+
+// Destination is the bridge contract's FriendDestination for the kind.
+func (k FriendWorldKind) Destination() string {
+	switch k {
+	case FriendRealm:
+		return bridgecontract.FriendDestinationRealm
+	case FriendExperience:
+		return bridgecontract.FriendDestinationExperience
+	default:
+		return bridgecontract.FriendDestinationWorld
+	}
+}
+
+// FriendWorld pairs a card with the activity bound to the caller's Xbox client.
+type FriendWorld struct {
+	Card  Friend
+	World *p2p.World
+	Kind  FriendWorldKind
+}
+
+// fetchFriends keeps only the fields that outlive the Xbox client.
 func fetchFriends(ctx context.Context, client *xsapi.Client) ([]Friend, error) {
+	worlds, err := FriendWorlds(ctx, client)
+	if err != nil {
+		return nil, err
+	}
+	cards := make([]Friend, len(worlds))
+	for i, world := range worlds {
+		cards[i] = world.Card
+	}
+	return cards, nil
+}
+
+// FriendWorlds returns one live destination per XUID, keeping the first activity on ties.
+func FriendWorlds(ctx context.Context, client *xsapi.Client) ([]FriendWorld, error) {
 	worlds, err := p2p.NewClient(client).Worlds(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("search friend worlds: %w", err)
 	}
-	currentXUID := client.UserInfo().XUID
-	result := make([]Friend, 0, len(worlds))
-	for _, world := range worlds {
-		if !FriendWorldListed(world, currentXUID) {
+	if len(worlds) == 0 {
+		return nil, nil
+	}
+	users, err := client.Social().People(ctx, social.PeopleListFriends, social.PeopleListConfig{Undecorated: true})
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		client.Log().Warn("Xbox friends unavailable, excluding friends-only worlds", "error", redact.Error(err))
+	}
+	friends := make(map[string]string, len(users))
+	for _, user := range users {
+		if user.XUID != "" {
+			friends[user.XUID] = friendName(user)
+		}
+	}
+	self := client.UserInfo().XUID
+	var result []FriendWorld
+	index := make(map[string]int)
+	for i := range worlds {
+		dest, ok := friendDestination(&worlds[i], self, friends)
+		if !ok {
 			continue
 		}
-		connection, err := world.Connection()
-		if err != nil {
-			continue
+		xuid := dest.Card.XUID
+		if previous, found := index[xuid]; !found {
+			index[xuid] = len(result)
+			result = append(result, dest)
+		} else if dest.Kind > result[previous].Kind {
+			result[previous] = dest
 		}
-		handleID := ""
-		if id := world.HandleID(); id != uuid.Nil {
-			handleID = id.String()
-		}
-		result = append(result, Friend{
-			Gamertag:   world.HostName,
-			XUID:       world.OwnerID,
-			WorldName:  world.WorldName,
-			Members:    world.MemberCount,
-			MaxMembers: world.MaxMemberCount,
-			HandleID:   handleID,
-			Address:    connection.Address(),
-		})
 	}
 	return result, nil
 }
 
-// FriendWorldListed reports whether the friends tab lists world for the player self, by the game's
-// rule. The activity query returns only sessions of people the player follows, so every host counts
-// as a friend. Friends' Realm and experience sessions are left out: joining them is not implemented.
-func FriendWorldListed(world p2p.World, self string) bool {
-	if world.OwnerID == "" || world.RealmID != 0 || world.ExperienceWorldID != uuid.Nil || world.FriendID != "" {
-		return false
+// friendDestination checks broadcast access against the host, even when a member owns the activity.
+func friendDestination(world *p2p.World, self string, friends map[string]string) (FriendWorld, bool) {
+	kind := FriendP2P
+	switch {
+	case world.RealmID != 0:
+		if world.RealmID < 1 || world.RealmID > math.MaxInt32 || strings.TrimSpace(world.WorldName) == "" {
+			return FriendWorld{}, false
+		}
+		kind = FriendRealm
+	case world.ExperienceID != uuid.Nil:
+		kind = FriendExperience
+	case world.ExperienceWorldID != uuid.Nil || world.FriendID != "":
+		return FriendWorld{}, false
 	}
-	return world.Listed(self, false, func(string) bool { return true })
+	isFriend := func(host string) bool {
+		_, ok := friends[host]
+		return ok
+	}
+	if !world.Listed(self, kind == FriendExperience, isFriend) {
+		return FriendWorld{}, false
+	}
+	card := Friend{
+		XUID: world.OwnerID, Gamertag: world.HostName, WorldName: world.WorldName,
+		Members: world.MemberCount, MaxMembers: world.MaxMemberCount,
+	}
+	if kind == FriendExperience {
+		card.WorldName = displayName(world.WorldName, "Featured Experience")
+	}
+	if id := world.HandleID(); id != uuid.Nil {
+		card.HandleID = id.String()
+	}
+	if kind == FriendP2P {
+		connection, err := world.Connection()
+		if err != nil || card.HandleID == "" {
+			return FriendWorld{}, false
+		}
+		card.Address = connection.Address()
+	} else {
+		card.XUID = cmp.Or(world.OwnerXUID(), world.OwnerID)
+		if card.XUID != world.OwnerID {
+			card.Gamertag = ""
+		}
+		card.Gamertag = displayName(friends[card.XUID], card.Gamertag)
+	}
+	// The control channel round-trips the XUID as an unsigned integer.
+	id, err := strconv.ParseUint(card.XUID, 10, 64)
+	if err != nil || id == 0 {
+		return FriendWorld{}, false
+	}
+	card.XUID = strconv.FormatUint(id, 10)
+	if card.XUID == self {
+		return FriendWorld{}, false
+	}
+	return FriendWorld{Card: card, World: world, Kind: kind}, true
 }
 
 func displayName(values ...string) string {

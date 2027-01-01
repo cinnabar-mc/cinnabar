@@ -184,6 +184,53 @@ fn account_pictures_are_queued_when_the_picker_opens() {
     );
 }
 
+/// The atlas keeps a bounded number of pictures, so the drawer's first rows must come first.
+#[test]
+fn social_queues_gamerpics_in_drawer_order_only_while_signed_in() {
+    let mut view = launcher::menu::MenuView::new(true, "Player".into());
+    view.screen = launcher::menu::MenuScreen::Friends;
+    view.auth_state = launcher::menu::auth::AuthState::Authenticated;
+    view.friends = vec![launcher::menu::MenuFriendCard {
+        gamertag: "Host".into(),
+        world_name: "Arena".into(),
+        members: String::new(),
+        xuid: "3".into(),
+        max_members: 0,
+    }]
+    .into();
+    let social = Arc::make_mut(&mut view.social);
+    // A sender is usually also a listed friend, whose picture still takes one place.
+    social.invites = ["5", "stranger"]
+        .map(|xuid| launcher::menu::social::WorldInvite {
+            id: 1,
+            gamertag: "Sender".into(),
+            xuid: xuid.into(),
+            expires: None,
+        })
+        .into();
+    social.people = [
+        ("1", false, "offline.png"),
+        ("2", true, "online.png"),
+        ("3", true, "host.png"),
+        ("4", true, ""),
+        ("5", false, "sender.png"),
+    ]
+    .map(|(xuid, online, picture)| launcher::menu::invite::Friend {
+        xuid: xuid.into(),
+        gamertag: xuid.into(),
+        online,
+        picture_path: picture.into(),
+    })
+    .into();
+    assert_eq!(
+        view_paths(&view),
+        ["sender.png", "host.png", "online.png", "offline.png"]
+            .map(|path| (path.to_owned(), THUMBNAIL_SIDE))
+    );
+    view.auth_state = launcher::menu::auth::AuthState::Failed("Sign in again.".into());
+    assert!(view_paths(&view).is_empty());
+}
+
 #[test]
 fn profile_replacement_atlas_preserves_the_portrait_fallback() {
     let path = std::env::temp_dir().join(format!(

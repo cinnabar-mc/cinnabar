@@ -153,6 +153,7 @@ impl<P: Send + 'static> NetworkChannels<P> {
             NetworkControlEvent::Bootstrap {
                 session_generation,
                 identity: session.identity().clone(),
+                friend_destination: session.friend_destination(),
                 world: bootstrap,
                 player_rotation: game_data.player_rotation,
                 environment: game_data.environment,

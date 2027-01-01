@@ -5,6 +5,9 @@ pub const MAX_BINDINGS: usize = 128;
 /// Vanilla's mouse sensitivity option default; the option spans `0.0..=1.0`.
 pub const DEFAULT_LOOK_SENSITIVITY: f32 = 0.5;
 
+/// Fraction of a 45-degree turn per tick with the default smooth look keys.
+pub const DEFAULT_KEYBOARD_SENSITIVITY: f32 = 0.1;
+
 /// How far a controller stick rests from its centre before it counts as pushed.
 pub const DEFAULT_GAMEPAD_DEADZONE: f32 = 0.15;
 
@@ -73,6 +76,7 @@ pub struct ControlSettings {
     pub mouse_sensitivity: f32,
     /// Vanilla controller sensitivity option value, applied by the camera like the mouse's.
     pub gamepad_look_sensitivity: f32,
+    pub keyboard_look_sensitivity: f32,
     pub touch_look_sensitivity: f32,
     pub invert_mouse_y: bool,
     pub invert_gamepad_y: bool,
@@ -158,6 +162,7 @@ impl ControlSettings {
     ) -> Result<Self, BindingError> {
         let settings = Self {
             bindings: bindings.into_boxed_slice(),
+            keyboard_look_sensitivity: DEFAULT_KEYBOARD_SENSITIVITY,
             mouse_sensitivity,
             gamepad_look_sensitivity,
             touch_look_sensitivity,
@@ -181,7 +186,11 @@ impl ControlSettings {
                 maximum: MAX_BINDINGS,
             });
         }
-        let options = [self.mouse_sensitivity, self.gamepad_look_sensitivity];
+        let options = [
+            self.mouse_sensitivity,
+            self.gamepad_look_sensitivity,
+            self.keyboard_look_sensitivity,
+        ];
         if !self.touch_look_sensitivity.is_finite()
             || options.iter().any(|value| !value.is_finite())
         {

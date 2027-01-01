@@ -17,6 +17,7 @@ mod data_driven;
 mod edit_selection;
 #[cfg(feature = "test-support")]
 mod form_overlap;
+mod menu_icons;
 #[cfg(feature = "test-support")]
 mod menu_keyboard;
 #[cfg(feature = "test-support")]
@@ -245,7 +246,8 @@ fn png_fixture(
         | Fixture::ArmorTrims { .. } => false,
     };
     let parity_form = matches!(&fixture, Fixture::ServerFormParity);
-    let mut carriers = if parity_form {
+    let heads = matches!(&fixture, Fixture::HudSurface(surface) if surface.bindings.values().any(|value| value.player_head().is_some()));
+    let mut carriers = if parity_form || heads {
         parity::assets(capture.calibration_font)?
     } else if capture.calibration_font {
         carriers::load_with_font(dir, parity::font(true)?)?
@@ -376,15 +378,31 @@ fn png_fixture(
             unreachable!("touch editor uses the complete presentation path")
         }
         Fixture::HudSurface(surface) => {
-            let mut engine = json_engine(&carriers)?;
+            let mut engine = if heads {
+                engine_with_catalog(&carriers, json_ui::Catalog::default())
+            } else {
+                json_engine(&carriers)?
+            };
+            let skins = heads.then(crate::fixtures::hud_surface::skins);
             let surface = Arc::new(*surface);
             let mut ui = mod_ui::ModUi::default();
             ui.set_hud_surfaces(std::iter::once(mod_ui::PublishedHudSurface {
                 owner: mod_ui::PanelUiOwner::Environment(0),
                 revision: 1,
                 surface: &surface,
-                authority: Default::default(),
+                authority: mod_ui::ActorAuthority {
+                    players: heads,
+                    entities: false,
+                },
             }));
+            if let Some(skins) = skins {
+                let images: Vec<_> = skins
+                    .iter()
+                    .map(render_model::actor::skin_portrait::extract)
+                    .collect();
+                ui.set_player_heads(|id| images.get(id.checked_sub(1)? as usize)?.as_ref());
+                ui.prepare_player_heads(&engine);
+            }
             // The first paint lays out the root the projection then measures against.
             for _ in 0..2 {
                 frame.nodes.clear();
@@ -493,7 +511,7 @@ fn png_fixture(
                 rgba: logo.into_raw().into(),
             });
             cosmetic_icons(&mut artwork, &mut carriers.pages, seconds);
-            menu_icons(&view, &mut artwork, &mut carriers.pages)?;
+            menu_icons::install(&view, &mut artwork, &mut carriers.pages)?;
             let character_page = (view.screen == launcher::menu::MenuScreen::Home)
                 .then(|| character::texture(dir, &mut carriers.pages))
                 .transpose()?;
@@ -804,6 +822,11 @@ fn json_engine(carriers: &carriers::Carriers) -> Result<FormEngine, Error> {
             .map(|file| (&*file.path, &*file.bytes)),
     )
     .map_err(|error| error.to_string())?;
+    Ok(engine_with_catalog(carriers, catalog))
+}
+
+/// Uses the same atlas for carrier-backed and standalone surface catalogs.
+fn engine_with_catalog(carriers: &carriers::Carriers, catalog: json_ui::Catalog) -> FormEngine {
     let mut engine = FormEngine::new(
         Arc::clone(&carriers.ui),
         catalog,
@@ -817,7 +840,7 @@ fn json_engine(carriers: &carriers::Carriers) -> Result<FormEngine, Error> {
             .with_image_work(ImageWork::inline()),
         (carriers.pages.len() + ui_engine::pages::SERVER_UI_PAGE) as u16,
     );
-    Ok(engine)
+    engine
 }
 
 /// Loads only a custom panel's referenced pack images through the shared atlas input path.
@@ -907,53 +930,6 @@ fn add_server_pages(engine: &mut FormEngine, pages: &mut Vec<Page>) {
             }
         }));
     }
-}
-
-/// Gives each inline menu thumbnail its own page, as the client's artwork worker does.
-fn menu_icons(
-    view: &launcher::menu::MenuView,
-    artwork: &mut HashMap<String, ui::IconRef>,
-    pages: &mut Vec<Page>,
-) -> Result<(), Error> {
-    let icons = view
-        .mods
-        .library
-        .installed
-        .iter()
-        .filter_map(|item| Some((item.icon_key()?, item.metadata.icon.as_ref()?)))
-        .chain(
-            view.storage
-                .cached
-                .iter()
-                .filter_map(|item| Some((item.icon_key(), item.icon.as_ref()?))),
-        );
-    let decoded =
-        icons.map(|(key, png)| image::load_from_memory(png).map(|image| (key, image.into_rgba8())));
-    let avatars = view.feeds.server_avatars.values().flatten().map(|path| {
-        let image = image::RgbaImage::from_pixel(256, 256, image::Rgba([40, 183, 155, 255]));
-        Ok((path.clone(), image))
-    });
-    for result in decoded.chain(avatars) {
-        let (key, image) = result.map_err(|error| error.to_string())?;
-        let (width, height) = image.dimensions();
-        let page = u16::try_from(pages.len()).map_err(|error| error.to_string())?;
-        artwork.insert(
-            key,
-            ui::IconRef {
-                color_mask: None,
-                page,
-                uv: [0, 0, width as u16, height as u16],
-                glint: false,
-            },
-        );
-        pages.push(Page {
-            repeat_content: None,
-            width,
-            height,
-            rgba: image.into_raw().into(),
-        });
-    }
-    Ok(())
 }
 
 /// Attaches the atlas to the sprite and nine-slice painters with the client's artwork look.

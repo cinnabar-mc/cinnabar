@@ -152,6 +152,9 @@ Enable **Auto-jump** under **Settings > Touch** to jump onto one-block ledges wh
 walking with the joystick or D-pad. It defaults to off. Crouch to approach a ledge
 without jumping.
 
+Tap the eye to the left of the gem at the top of the screen to cycle through first person,
+third person from behind and third person from the front.
+
 The stick moves, dragging elsewhere turns, and separate fingers hold jump, sneak, sprint,
 attack and use; use also opens a held book. The top-right buttons open pause and the inventory,
 and tapping a hotbar slot selects it. Screens without touch handling of their own, such as the
@@ -161,8 +164,10 @@ outside the inventory. Swipe Settings content or drag its scrollbar to scroll. T
 still activates it; a swipe does not. Settings > Touch adjusts look sensitivity and explains
 the on-screen controls. A hardware keyboard and mouse also drive gameplay.
 
-For frame drops, open **Settings > General** and scroll to **Advanced**. Tap **Copy** beside
-**Copy performance report**, then paste the result into your bug report.
+For frame drops during play, tap the gem beside chat and choose **Copy Performance Report**.
+Check chat for the result, or look for a notification if chat is hidden. Paste the report into
+your bug report.
+You can also tap **Copy** beside **Copy performance report** in **Settings > General > Advanced**.
 
 In **Settings > Touch**, choose Survival, PvP or Bridging for the two-, three- or
 four-finger starting layouts. **Edit layout** saves your changes to the active slot.
@@ -176,9 +181,9 @@ and newer. The game world still fills the screen.
 Import buttons for resource packs, mods, skins and capes open Android's document picker.
 For custom geometry, select the skin PNG and its matching JSON together or choose one `.mcpack`.
 
-Launcher text fields, including server addresses and the People drawer, and the in-game chat
-request the on-screen keyboard; tap the chat draft to reopen it after dismissing it. People
-search filters friends currently playing; it does not search Xbox users. The Back gesture or
+Launcher text fields, including server addresses and the Social drawer, and the in-game chat
+request the on-screen keyboard; tap the chat draft to reopen it after dismissing it. Social
+search filters your friends and their worlds; it does not find other Xbox users. The Back gesture or
 button closes chat, inventories and other game screens and goes back in menus, like a mouse's
 Back button.
 
@@ -253,9 +258,9 @@ and does not require Minecraft assets or a server download.
 
 Typing sign or book text still needs a hardware keyboard. Featured servers need only
 sign-in, whose code you enter on another device.
-The touch utility menu's emote wheel and player list are untested on a device.
-These stay keyboard, mouse or controller only: dropping the held item from the hotbar, pick
-block, perspective, and mod or server Experience key bindings. Also missing are Back during
+The perspective button and the utility menu's emote wheel and player list are untested on a device.
+Dropping the held item from the hotbar, pick block and mod or server Experience key bindings
+still require a keyboard, mouse or controller. Also missing are Back during
 gameplay, clipboard access in text fields, opening links, Microsoft sign-in while the app is in the background,
 touch scrolling in forms and menus outside Settings,
 and the native touch layouts, remapping and control customization. Device performance, audio

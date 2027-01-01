@@ -150,9 +150,39 @@ bindings! {
     // Vanilla 1.26.70 defaults to F and the controller's X.
     SwapOffhand => "key.swapOffhand", None, Some(DeviceRow::Extra(12, Some(PhysicalControl::KeyboardUsage(0x09)))), Some(DeviceRow::Extra(7, Some(PhysicalControl::GamepadButton(3)))),
         None, true, None;
-    CycleItemLeft => "key.cycleItemLeft", Some(Action::HotbarPrevious), None, Some(DeviceRow::Action(6)),
+    LookUpSlight => "key.lookUpSlight", Some(Action::LookUpSlight), Some(DeviceRow::Extra(13, Some(PhysicalControl::KeyboardUsage(0x56)))), None,
         None, false, None;
-    CycleItemRight => "key.cycleItemRight", Some(Action::HotbarNext), None, Some(DeviceRow::Action(7)),
+    LookDownSlight => "key.lookDownSlight", Some(Action::LookDownSlight), Some(DeviceRow::Extra(14, Some(PhysicalControl::KeyboardUsage(0x57)))), None,
+        None, false, None;
+    LookUpRight => "key.lookUpRight", Some(Action::LookUpRight), Some(DeviceRow::Extra(15, Some(PhysicalControl::KeyboardUsage(0x61)))), None,
+        None, false, None;
+    LookUp => "key.lookUp", Some(Action::LookUpStep), Some(DeviceRow::Extra(16, Some(PhysicalControl::KeyboardUsage(0x60)))), None,
+        None, false, None;
+    LookUpLeft => "key.lookUpLeft", Some(Action::LookUpLeft), Some(DeviceRow::Extra(17, Some(PhysicalControl::KeyboardUsage(0x5f)))), None,
+        None, false, None;
+    LookRight => "key.lookRight", Some(Action::LookRightStep), Some(DeviceRow::Extra(18, Some(PhysicalControl::KeyboardUsage(0x5e)))), None,
+        None, false, None;
+    LookCenter => "key.lookCenter", Some(Action::LookCenter), Some(DeviceRow::Extra(19, Some(PhysicalControl::KeyboardUsage(0x5d)))), None,
+        None, false, None;
+    LookLeft => "key.lookLeft", Some(Action::LookLeftStep), Some(DeviceRow::Extra(20, Some(PhysicalControl::KeyboardUsage(0x5c)))), None,
+        None, false, None;
+    LookDownRight => "key.lookDownRight", Some(Action::LookDownRight), Some(DeviceRow::Extra(21, Some(PhysicalControl::KeyboardUsage(0x5b)))), None,
+        None, false, None;
+    LookDown => "key.lookDown", Some(Action::LookDownStep), Some(DeviceRow::Extra(22, Some(PhysicalControl::KeyboardUsage(0x5a)))), None,
+        None, false, None;
+    LookDownLeft => "key.lookDownLeft", Some(Action::LookDownLeft), Some(DeviceRow::Extra(23, Some(PhysicalControl::KeyboardUsage(0x59)))), None,
+        None, false, None;
+    LookUpSmooth => "key.lookUpSmooth", Some(Action::LookUpSmooth), Some(DeviceRow::Extra(24, Some(PhysicalControl::KeyboardUsage(0x52)))), None,
+        None, false, None;
+    LookDownSmooth => "key.lookDownSmooth", Some(Action::LookDownSmooth), Some(DeviceRow::Extra(25, Some(PhysicalControl::KeyboardUsage(0x51)))), None,
+        None, false, None;
+    LookLeftSmooth => "key.lookLeftSmooth", Some(Action::LookLeftSmooth), Some(DeviceRow::Extra(26, Some(PhysicalControl::KeyboardUsage(0x50)))), None,
+        None, false, None;
+    LookRightSmooth => "key.lookRightSmooth", Some(Action::LookRightSmooth), Some(DeviceRow::Extra(27, Some(PhysicalControl::KeyboardUsage(0x4f)))), None,
+        None, false, None;
+    CycleItemLeft => "key.cycleItemLeft", Some(Action::HotbarPrevious), Some(DeviceRow::Extra(28, Some(PhysicalControl::KeyboardUsage(0x4b)))), Some(DeviceRow::Action(6)),
+        None, false, None;
+    CycleItemRight => "key.cycleItemRight", Some(Action::HotbarNext), Some(DeviceRow::Extra(29, Some(PhysicalControl::KeyboardUsage(0x4e)))), Some(DeviceRow::Action(7)),
         None, false, None;
     FlyDownSlow => "key.flyDownSlow", Some(Action::FlyDownSlow), None, Some(DeviceRow::Extra(5, Some(PhysicalControl::GamepadButton(9)))),
         None, false, None;
@@ -257,7 +287,16 @@ const fn keyboard_extras() -> [(&'static str, PhysicalControl); extra_count(fals
     result
 }
 
-pub const EXTRA_KEYS: &[(&str, PhysicalControl)] = &keyboard_extras();
+/// The ordinary layout is also the layout imported from keyboard type 0.
+pub const EXTRA_KEYS: &[(&str, PhysicalControl)] = ALL_KEYBOARD_EXTRAS
+    .split_at(BindingId::LookUpSlight.row(false).unwrap() - KEY_BINDINGS.len())
+    .0;
+/// The additional full keyboard controls follow the common rows so stored indices stay stable.
+pub(super) const ALL_KEYBOARD_EXTRAS: &[(&str, PhysicalControl)] = &keyboard_extras();
+const _: () = assert!(
+    BindingId::CycleItemRight.row(false).unwrap() + 1
+        == KEY_BINDINGS.len() + ALL_KEYBOARD_EXTRAS.len()
+);
 
 /// Counts actions whose defaults yield to legacy saved layouts.
 const fn late_count() -> usize {

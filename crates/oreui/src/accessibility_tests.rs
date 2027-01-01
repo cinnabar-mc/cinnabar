@@ -25,8 +25,8 @@ use crate::{
     test_support::option_index,
 };
 
-struct Painted {
-    nodes: Vec<UiNode>,
+pub(super) struct Painted {
+    pub(super) nodes: Vec<UiNode>,
     hits: Vec<(MenuAction, UiRect)>,
 }
 
@@ -37,15 +37,20 @@ fn extra_large_friends_keeps_close_and_scrolled_friends_reachable_in_small_windo
             for enabled in [0, 1] {
                 let mut view = MenuView::new(true, "Fixture".into());
                 view.screen = MenuScreen::Friends;
+                view.auth_state = launcher::menu::auth::AuthState::Authenticated;
+                view.hosting = true;
                 view.friends = (0..32)
                     .map(|index| launcher::menu::MenuFriendCard {
                         gamertag: format!("Fixture {index}"),
                         world_name: "World".into(),
                         members: String::new(),
-                        xuid: format!("fixture-{index}"),
+                        xuid: (index + 1).to_string(),
                         max_members: 0,
                     })
                     .collect();
+                let social = Arc::make_mut(&mut view.social);
+                social.worlds_status = launcher::menu::social::FeedStatus::Ready;
+                social.set_people(Some(Vec::new()));
                 Arc::make_mut(&mut view.settings_options)
                     .set(option_index(EXTRA_LARGE_UI), enabled);
                 let metrics = TextMetrics::for_viewport(
@@ -57,8 +62,11 @@ fn extra_large_friends_keeps_close_and_scrolled_friends_reachable_in_small_windo
                 let mut scrolls = MenuScrolls::default();
                 let frame = paint_with_scrolls(&mut screen, &view, metrics, size, &mut scrolls);
                 for action in [
-                    MenuAction::Navigate(MenuScreen::Home),
-                    MenuAction::PlayFriend(0),
+                    MenuAction::AddBack,
+                    MenuAction::SocialSettings,
+                    MenuAction::Invite(launcher::menu::invite::Action::Open),
+                    MenuAction::SearchFriends,
+                    MenuAction::JoinSocialFriend(1),
                 ] {
                     let bounds = frame
                         .hits
@@ -80,10 +88,20 @@ fn extra_large_friends_keeps_close_and_scrolled_friends_reachable_in_small_windo
                 let delta = -list.max;
                 scrolls.set_areas(areas);
                 assert!(scrolls.wheel(point, delta, true));
+                view.focused_action = Some(MenuAction::SearchFriends);
                 let frame = paint_with_scrolls(&mut screen, &view, metrics, size, &mut scrolls);
+                let areas = screen.take_paint().unwrap().scrolls;
+                let list = areas
+                    .iter()
+                    .find(|area| area.key == "friends_list")
+                    .unwrap();
+                assert_eq!(
+                    list.offset, list.max,
+                    "fixed controls preserve the list position"
+                );
                 assert!(
                     frame.hits.iter().any(|(action, bounds)| {
-                        *action == MenuAction::PlayFriend(view.friends.len() - 1)
+                        *action == MenuAction::JoinSocialFriend(view.friends.len() as u64)
                             && bounds.width() > 0.0
                             && bounds.height() > 0.0
                     }),
@@ -341,7 +359,7 @@ fn paint(
 }
 
 /// Paints a route with the offsets produced by actual scrolling of its previous frame.
-fn paint_with_scrolls(
+pub(super) fn paint_with_scrolls(
     screen: &mut OreUiScreen,
     view: &MenuView,
     metrics: TextMetrics,

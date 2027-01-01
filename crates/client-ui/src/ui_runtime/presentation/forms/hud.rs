@@ -58,7 +58,10 @@ fn popups_allowed(mode: Option<protocol::PlayerGameMode>) -> bool {
 /// Resolves the HUD screens of `catalog` under every HUD placement on the calling thread, and
 /// returns the textures their controls name.
 pub(in crate::ui_runtime::presentation) fn prepare(catalog: &Arc<Catalog>) -> BTreeSet<String> {
-    let base = hud_context(&ui_screens::menu_screens::retail_context());
+    let base = ui_screens::settings_chat::with_message_width(
+        hud_context(&ui_screens::menu_screens::retail_context()),
+        1.0,
+    );
     ui_screens::hud::prepared::prepare(
         catalog,
         ui_screens::hud_placement::HudPlacement::ALL
@@ -120,7 +123,12 @@ impl UiPresentationRuntime {
             return true;
         };
         let placement = self.hud_placement();
-        let context = self.screens.hud.context(renderer.context(), placement);
+        let options = self.screens.chat.settings.options();
+        let context = self.screens.hud.context(
+            renderer.context(),
+            placement,
+            options.chat_message_max_width(),
+        );
         renderer
             .scene_settings(Reference::HudHudScreen.as_str(), &context)
             .renders(false)
@@ -159,7 +167,12 @@ impl UiPresentationRuntime {
         let hidden = self.screens.mod_ui.hidden_hud_elements();
         self.screens.hud.hidden = hidden;
         let placement = self.hud_placement();
-        let context = self.screens.hud.context(renderer.context(), placement);
+        let options = self.screens.chat.settings.options();
+        let context = self.screens.hud.context(
+            renderer.context(),
+            placement,
+            options.chat_message_max_width(),
+        );
         let reference = if crosshair {
             Reference::HudCrosshairHudCrosshairScreen.as_str()
         } else {
@@ -174,7 +187,6 @@ impl UiPresentationRuntime {
         let frame = &self.hud.hud_frame;
         let clock = &self.time.clock;
         let catalog = renderer.catalog();
-        let options = self.screens.chat.settings.options();
         let mut sidebar_shown = false;
         let mut position_shown = false;
         let model = if crosshair {

@@ -12,6 +12,35 @@ pub(super) enum QuarantinedControl {
 }
 
 impl QuarantinedControl {
+    /// Whether this is a stick axis that only moves or turns the player.
+    pub(super) fn is_gameplay_stick(self, settings: &ControlSettings) -> bool {
+        use Action::{
+            LookDown, LookLeft, LookRight, LookUp, MoveBackward, MoveForward, MoveLeft, MoveRight,
+        };
+
+        let Self::ControllerAxis {
+            axis: stick @ 0..=3,
+            ..
+        } = self
+        else {
+            return false;
+        };
+        settings
+            .bindings()
+            .iter()
+            .filter(|binding| {
+                matches!(binding.chord.control, PhysicalControl::GamepadAxis { axis, .. } if axis == stick)
+            })
+            .all(|binding| {
+                binding.context == InputContext::Gameplay
+                    && matches!(
+                        binding.action,
+                        MoveForward | MoveBackward | MoveLeft | MoveRight
+                            | LookUp | LookDown | LookLeft | LookRight
+                    )
+            })
+    }
+
     /// Names a desktop key or button; other controls are not consumed one at a time.
     pub(super) fn desktop(control: PhysicalControl) -> Option<Self> {
         match control {

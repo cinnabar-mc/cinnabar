@@ -223,6 +223,42 @@ const BUCKETS: [(&str, i32); 4] = [
     ("minecraft:powder_snow_bucket", 303),
 ];
 
+#[test]
+fn post_attack_bucket_fill_still_waits_after_an_actor_hit() {
+    use gameplay::melee::{ActorHit, Crosshair};
+
+    let (mut world, mut captured) = bucket_fixture(EMPTY_BUCKET_IDENTIFIER, 0);
+    let source = water_cell(&world);
+    let empty_bucket = predicted_item(&world);
+    assert!(!attack_use_order_tests::admit_attack(
+        &mut world,
+        Crosshair::Actor(ActorHit {
+            runtime_id: 99,
+            distance: 1.0,
+            point: [4.5, 2.5, 7.5],
+        }),
+        PlayerInputMode::Mouse,
+    ));
+    assert!(captured.drain().iter().any(protocol::is_actor_attack));
+
+    world.run_system_cached(produce_block_use).unwrap();
+    assert!(transaction_targets(&mut captured).is_empty());
+    assert_eq!(water_cell(&world), source);
+    assert_eq!(predicted_item(&world), empty_bucket);
+
+    let mut router = crate::semantic_controls::SemanticInputRuntime::default();
+    hold(&mut world, &mut router, vec![], vec![]);
+    world.run_system_cached(produce_block_use).unwrap();
+    world
+        .resource_mut::<Time<Real>>()
+        .advance_by(Duration::from_millis(201));
+    hold(&mut world, &mut router, vec![], vec![2]);
+    world.run_system_cached(produce_block_use).unwrap();
+    assert_eq!(transaction_targets(&mut captured), [[4, 2, 6]]);
+    assert_ne!(water_cell(&world), source);
+    assert_ne!(predicted_item(&world), empty_bucket);
+}
+
 /// The held item after every locally committed use.
 fn predicted_item(world: &World) -> i32 {
     let player = world.resource::<client_state::PlayerRuntime>();

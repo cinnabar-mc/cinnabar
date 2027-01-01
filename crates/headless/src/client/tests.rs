@@ -161,6 +161,7 @@ fn joining(mode: NetworkIdMode) -> Result<(Session, impl Sized)> {
         .try_send(NetworkControlEvent::Bootstrap {
             session_generation: simulation_clock::identity::SessionGeneration::new(1),
             identity: Default::default(),
+            friend_destination: None,
             world: protocol::WorldBootstrap {
                 dimension: 0,
                 local_player_runtime_id: 1,

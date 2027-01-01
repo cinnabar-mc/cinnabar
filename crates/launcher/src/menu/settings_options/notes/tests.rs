@@ -3,7 +3,10 @@ use crate::menu::settings_options::{
     SETTINGS_OPTIONS,
     video_presets::{DetectedHardware, VideoPreset},
 };
-use render_api::HardwareTier::{self, High, Low, Mid};
+use render_api::{
+    HardwareTier::{self, High, Low, Mid},
+    VsyncMode,
+};
 
 const PLATFORMS: [Platform; 5] = [
     Platform::Windows,
@@ -284,7 +287,6 @@ fn simple_values_explain_their_cost_or_why_they_do_nothing() {
         },
         ..plain
     };
-    let no_tearing = VsyncMode::OffNoTearing as i32;
     let [auto, on, off] = FarTerrainMode::ALL.map(FarTerrainMode::index);
     for (id, value, session, expected) in [
         (SettingId::Msaa, 4, plain, None),
@@ -338,22 +340,11 @@ fn simple_values_explain_their_cost_or_why_they_do_nothing() {
         ),
         (
             SettingId::Vsync,
-            no_tearing,
-            plain,
-            Some((Info, NO_TEARING_ON_WINDOWS)),
-        ),
-        (
-            SettingId::Vsync,
-            no_tearing,
+            0,
             vsync(None, true),
             Some((Info, REFRESH_CAP)),
         ),
-        (
-            SettingId::Vsync,
-            no_tearing,
-            vsync(Some(false), false),
-            None,
-        ),
+        (SettingId::Vsync, 0, plain, None),
         (SettingId::Vsync, 1, vsync(None, true), None),
         (
             SettingId::Vsync,

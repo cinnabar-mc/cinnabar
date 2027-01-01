@@ -54,10 +54,12 @@ mod settings_values;
 mod shader_pack_status;
 #[cfg(feature = "developer-control")]
 mod sign_in_fixture;
+mod social;
 mod touch_layout;
 pub mod video_settings;
 mod view;
 mod website_link;
+mod world_invites;
 mod worlds_tab;
 mod xbox_presence;
 
@@ -134,6 +136,8 @@ struct MenuCatalog {
     avatars: catalog_art::SavedAvatars,
     realms: MenuList<MenuRealmCard>,
     friends: MenuList<MenuFriendCard>,
+    social: social::SocialLists,
+    invite_notices: world_invites::InviteNotices,
     lan_worlds: MenuList<MenuLanCard>,
     catalog_message: Option<String>,
     catalog_started: bool,
@@ -268,7 +272,9 @@ impl MenuRuntime {
         self.nav.visible
             && match self.nav.screen {
                 MenuScreen::Pause | MenuScreen::Death | MenuScreen::Invite => false,
-                MenuScreen::Settings | MenuScreen::DressingRoom => !self.over_world(),
+                MenuScreen::Settings | MenuScreen::DressingRoom | MenuScreen::Friends => {
+                    !self.over_world()
+                }
                 _ => true,
             }
     }
@@ -490,6 +496,8 @@ impl MenuRuntime {
                     | MenuAction::PlayCatalog(_)
                     | MenuAction::PlayRealm(_)
                     | MenuAction::PlayFriend(_)
+                    | MenuAction::JoinSocialFriend(_)
+                    | MenuAction::JoinWorldInvite(_)
                     | MenuAction::PlayLocalWorld(_)
                     | MenuAction::LocalWorld(_)
             )
@@ -690,6 +698,21 @@ impl MenuRuntime {
                     }
                 }
             }
+            MenuAction::JoinSocialFriend(xuid) => {
+                let address = self
+                    .social_friend_worlds("")
+                    .find(|(listed, _)| *listed == xuid)
+                    .map(|(_, friend)| {
+                        format!("{}{}", launcher::menu::FRIEND_ADDRESS_PREFIX, friend.xuid)
+                    });
+                if self.nav.screen == MenuScreen::Friends
+                    && let Some(address) = address
+                {
+                    self.request_connect(address);
+                }
+            }
+            MenuAction::JoinWorldInvite(id) => self.join_world_invite(id),
+            MenuAction::DismissWorldInvite(id) => self.dismiss_world_invite(id),
             MenuAction::AddName
             | MenuAction::AddAddress
             | MenuAction::AddPort
@@ -731,6 +754,11 @@ impl MenuRuntime {
             }
             MenuAction::PauseSettings => {
                 self.enter(MenuScreen::Settings);
+            }
+            MenuAction::SocialSettings => {
+                use launcher::menu::settings_sections::SettingSection;
+                self.enter(MenuScreen::Settings);
+                self.activate_settings_section(SettingSection::Discord.definition().index);
             }
             MenuAction::EditSaved(index) => {
                 if let Some(server) = self.catalog.servers.get(index) {
@@ -785,7 +813,7 @@ impl MenuRuntime {
             }
             MenuAction::SignOut => self.account.sign_out_requested = true,
             MenuAction::SelectServer(row) => self.catalog.feeds.select(row),
-            MenuAction::ServerDetail(_) => {}
+            MenuAction::ServerDetail(_) | MenuAction::SocialFriend(_) => {}
             MenuAction::ServerList(action) => {
                 self.preferences.settings_dirty |=
                     std::sync::Arc::make_mut(&mut self.preferences.settings_options)

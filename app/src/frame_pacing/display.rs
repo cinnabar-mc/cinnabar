@@ -75,24 +75,18 @@ mod tests {
 
         let timing = timing_from_intervals(1.0 / 120.0, 1.0 / 48.0).unwrap();
         let context = FrameRateContext::Gameplay;
-        for intent in [PresentationIntent::LowLatency, PresentationIntent::TearFree] {
+        for (preference, expected) in [
+            (VrrPreference::Automatic, None),
+            (VrrPreference::On, FrameRate::from_hz(116)),
+        ] {
             assert_eq!(
                 frame_rate_target(
-                    intent,
+                    PresentationIntent::LowLatency,
                     FrameRateLimit::Unlimited,
-                    timing.with_vrr_preference(VrrPreference::Automatic),
+                    timing.with_vrr_preference(preference),
                     context,
                 ),
-                None,
-            );
-            assert_eq!(
-                frame_rate_target(
-                    intent,
-                    FrameRateLimit::Unlimited,
-                    timing.with_vrr_preference(VrrPreference::On),
-                    context,
-                ),
-                FrameRate::from_hz(116),
+                expected,
             );
         }
     }

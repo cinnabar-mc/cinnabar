@@ -70,6 +70,7 @@ copied! {
     "read-motion" => read_motion(),
     "read-vitals" => read_vitals(),
     "read-ping" => read_ping(),
+    "read-player-heads" => read_player_heads(runtime_ids: Vec<u64>),
     "read-actors" => read_actors(),
     "read-actors-limited" => read_actors_limited(limit: u32),
     "read-actor-bones" => read_actor_bones(runtime_ids: Vec<u64>, names: Vec<String>),

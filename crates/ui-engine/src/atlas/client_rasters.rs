@@ -2,10 +2,41 @@
 
 use super::*;
 
+/// Surface portraits have lower eviction priority than recently drawn native artwork.
+pub const SURFACE_HEADS: &str = "client-raster:surface-head/";
+
 /// Reserved texture for the host local player portrait, including its hat layer; it is its own namespace.
 pub const LOCAL_PLAYER_HEAD: &str = "client-raster:local-player-head";
 
 impl ServerAtlas {
+    /// Replaces the faces surfaces may draw; a paint makes the ones it draws resident. Images no
+    /// page can hold, or a batch past the shared budget, leave no earlier face behind.
+    pub fn set_surface_heads(&mut self, images: &BTreeMap<String, UiTexturePage>) {
+        let usable = |(key, image): &(&String, &UiTexturePage)| {
+            key.starts_with(SURFACE_HEADS) && fits_page(image)
+        };
+        let filtered;
+        let images = if images.iter().all(|entry| usable(&entry)) {
+            images
+        } else {
+            filtered = images
+                .iter()
+                .filter(usable)
+                .map(|(key, image)| (key.clone(), image.clone()))
+                .collect();
+            &filtered
+        };
+        if self.admits_client_rasters(
+            SURFACE_HEADS,
+            images.len(),
+            images.values().map(|p| p.pixels().len()).sum(),
+        ) {
+            self.set_client_rasters(SURFACE_HEADS, images);
+        } else {
+            self.set_client_rasters(SURFACE_HEADS, &BTreeMap::new());
+        }
+    }
+
     /// Updates the single host-owned local head without replacing other painters' rasters.
     pub fn set_local_player_head(&mut self, image: Option<&UiTexturePage>) {
         let previous = self.client_rasters.get(LOCAL_PLAYER_HEAD);
@@ -48,20 +79,9 @@ impl ServerAtlas {
                 images.len(),
                 images.values().map(|p| p.pixels().len()).sum(),
             )
-            || images.iter().any(|(key, image)| {
-                !key.starts_with("client-raster:")
-                    || image
-                        .dimensions()
-                        .into_iter()
-                        .any(|side| side == 0 || side > PAGE_SIDE)
-                    || image.pixels().len()
-                        != image
-                            .dimensions()
-                            .into_iter()
-                            .map(|v| v as usize)
-                            .product::<usize>()
-                            * 4
-            })
+            || images
+                .iter()
+                .any(|(key, image)| !key.starts_with("client-raster:") || !fits_page(image))
         {
             return;
         }
@@ -83,16 +103,22 @@ impl ServerAtlas {
             return;
         }
         self.revision.bump();
-        let metadata_changed = self
-            .client_rasters
-            .iter()
-            .filter(|(key, _)| key.starts_with(namespace))
-            .count()
-            != images.len()
+        // A binding names each surface portrait only while it is installed, so one arriving or
+        // leaving lays out again just the controls that draw it.
+        let arrivals_change_layout = namespace != SURFACE_HEADS;
+        let metadata_changed = arrivals_change_layout
+            && self
+                .client_rasters
+                .iter()
+                .filter(|(key, _)| key.starts_with(namespace))
+                .count()
+                != images.len()
             || images.iter().any(|(key, image)| {
                 self.client_rasters
                     .get(key)
-                    .is_none_or(|old| old.dimensions() != image.dimensions())
+                    .map_or(arrivals_change_layout, |old| {
+                        old.dimensions() != image.dimensions()
+                    })
             });
         let mut changed = Vec::new();
         for (key, old) in self
@@ -116,6 +142,12 @@ impl ServerAtlas {
                 changed.push(usize::from(slot.page));
             } else {
                 self.residency.resident.remove(key);
+                if let Some(page) = self.residency.pages.get_mut(usize::from(slot.page))
+                    && page.heads
+                {
+                    page.release(key, slot.rect);
+                    changed.push(usize::from(slot.page));
+                }
             }
         }
         changed.sort_unstable();
@@ -140,6 +172,14 @@ impl ServerAtlas {
     }
 }
 
+/// Whether `image` is RGBA texels that one atlas page can hold.
+fn fits_page(image: &UiTexturePage) -> bool {
+    let [width, height] = image.dimensions();
+    (1..=PAGE_SIDE).contains(&width)
+        && (1..=PAGE_SIDE).contains(&height)
+        && image.pixels().len() == width as usize * height as usize * 4
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -150,6 +190,151 @@ mod tests {
             "client-raster:test".into(),
             UiTexturePage::owned([8; 2], vec![color; 8 * 8 * 4].into()).unwrap(),
         )])
+    }
+
+    /// Installs `heads` and requires them as the surface drawing them does.
+    fn paint(atlas: &mut ServerAtlas, heads: &BTreeMap<String, UiTexturePage>) {
+        atlas.set_surface_heads(heads);
+        atlas.require(heads.keys().map(String::as_str));
+    }
+
+    /// One-colour surface portraits of `side` texels, named by their index.
+    fn faces(indexes: std::ops::Range<usize>, side: u32) -> BTreeMap<String, UiTexturePage> {
+        let pixels = vec![200; (side * side * 4) as usize];
+        let face = UiTexturePage::owned([side; 2], pixels.into()).unwrap();
+        indexes
+            .map(|index| (format!("{SURFACE_HEADS}{index}"), face.clone()))
+            .collect()
+    }
+
+    #[test]
+    fn surface_heads_share_no_page_with_other_images_and_leave_no_texels() {
+        let mut atlas = ServerAtlas::new(&[], None, 4);
+        atlas.set_local_player_head(images(50).values().next());
+        atlas.set_client_rasters("client-raster:test", &images(20));
+        atlas.require([LOCAL_PLAYER_HEAD]);
+        paint(&mut atlas, &faces(0..1, 8));
+        atlas.require(["client-raster:test"]);
+        let head = atlas.placement(&format!("{SURFACE_HEADS}0")).unwrap();
+        for other in [LOCAL_PLAYER_HEAD, "client-raster:test"] {
+            assert_ne!(atlas.placement(other).unwrap().page, head.page);
+        }
+        atlas.take_dirty();
+        atlas.set_surface_heads(&BTreeMap::new());
+        assert!(atlas.take_dirty());
+        assert!(atlas.images()[usize::from(head.page)].is_blank());
+        // Departed players' places are used again, so a changing roster needs no more pages.
+        for index in 0..64 {
+            paint(&mut atlas, &faces(index..index + 1, 200));
+            let key = format!("{SURFACE_HEADS}{index}");
+            assert!(atlas.placement(&key).is_some());
+        }
+        assert!(atlas.images().len() <= 3);
+    }
+
+    #[test]
+    fn surface_heads_give_up_their_pages_when_other_images_need_them() {
+        let mut atlas = ServerAtlas::new(&[], None, 2);
+        let heads = faces(0..2, 200);
+        let roster: BTreeMap<_, _> = faces(0..2, 200)
+            .into_values()
+            .enumerate()
+            .map(|(index, image)| (format!("client-raster:roster/{index}"), image))
+            .collect();
+        let placed = |atlas: &ServerAtlas, images: &BTreeMap<String, UiTexturePage>| {
+            let resident = |key: &&String| atlas.placement(key).is_some();
+            images.keys().filter(resident).count()
+        };
+        let frame = |atlas: &mut ServerAtlas, roster: &BTreeMap<String, UiTexturePage>| {
+            atlas.begin_frame();
+            paint(atlas, &heads);
+            atlas.set_client_rasters("client-raster:roster/", roster);
+            atlas.require(roster.keys().map(String::as_str));
+            (
+                placed(atlas, &heads),
+                placed(atlas, roster),
+                atlas.completions_waiting(),
+            )
+        };
+        assert_eq!(frame(&mut atlas, &BTreeMap::new()), (2, 0, false));
+        assert_eq!(frame(&mut atlas, &roster), (2, 0, true));
+        assert_eq!(frame(&mut atlas, &roster), (0, 2, false));
+        assert_eq!(frame(&mut atlas, &roster), (0, 2, false));
+        assert_eq!(frame(&mut atlas, &BTreeMap::new()), (0, 0, true));
+        assert_eq!(frame(&mut atlas, &BTreeMap::new()), (2, 0, false));
+    }
+
+    #[test]
+    fn yielding_two_portrait_pages_clears_the_page_no_native_image_reuses() {
+        let mut atlas = ServerAtlas::new(&[], None, 2);
+        atlas.begin_frame();
+        paint(&mut atlas, &faces(0..2, PAGE_SIDE));
+        assert_eq!(atlas.images().len(), 2);
+        atlas.set_local_player_head(images(50).values().next());
+        atlas.require([LOCAL_PLAYER_HEAD]);
+        assert!(atlas.placement(LOCAL_PLAYER_HEAD).is_none());
+        atlas.take_dirty();
+        atlas.begin_frame();
+        assert!(atlas.take_dirty());
+        assert!(atlas.images().iter().all(UiTexturePage::is_blank));
+        atlas.require([LOCAL_PLAYER_HEAD]);
+        let used = usize::from(atlas.placement(LOCAL_PLAYER_HEAD).unwrap().page);
+        atlas.set_surface_heads(&BTreeMap::new());
+        assert!(!atlas.images()[used].is_blank());
+        assert!(atlas.images()[1 - used].is_blank());
+    }
+
+    #[test]
+    fn an_unusable_replacement_removes_only_that_surface_head() {
+        let mut atlas = ServerAtlas::new(&[], None, 2);
+        let mut heads = faces(0..2, 8);
+        paint(&mut atlas, &heads);
+        let replaced = format!("{SURFACE_HEADS}0");
+        heads.extend(faces(0..1, PAGE_SIDE + 1));
+        paint(&mut atlas, &heads);
+        assert!(atlas.placement(&replaced).is_none());
+        assert!(atlas.placement(&format!("{SURFACE_HEADS}1")).is_some());
+        heads.extend(faces(0..1, 8));
+        paint(&mut atlas, &heads);
+        assert!(atlas.placement(&replaced).is_some());
+    }
+
+    #[test]
+    fn surface_heads_arriving_or_leaving_keep_the_metadata_other_layouts_read() {
+        let mut atlas = ServerAtlas::new(&[], None, 2);
+        paint(&mut atlas, &faces(0..1, 8));
+        let revision = atlas.metadata_revision();
+        for indexes in [0..2, 1..2, 0..0] {
+            paint(&mut atlas, &faces(indexes, 8));
+            assert_eq!(atlas.metadata_revision(), revision);
+        }
+    }
+
+    #[test]
+    fn player_heads_wait_for_an_idle_page_before_replacing_native_art() {
+        let mut atlas = ServerAtlas::new(&[], None, 1);
+        let full = UiTexturePage::owned(
+            [PAGE_SIDE; 2],
+            vec![255; (PAGE_SIDE * PAGE_SIDE * 4) as usize].into(),
+        )
+        .unwrap();
+        atlas.begin_frame();
+        atlas.set_local_player_head(Some(&full));
+        atlas.require([LOCAL_PLAYER_HEAD]);
+        let heads = BTreeMap::from([(format!("{SURFACE_HEADS}1"), full)]);
+        atlas.begin_frame();
+        paint(&mut atlas, &heads);
+        assert!(atlas.placement(LOCAL_PLAYER_HEAD).is_some());
+        assert!(atlas.placement(&format!("{SURFACE_HEADS}1")).is_none());
+        atlas.begin_frame();
+        paint(&mut atlas, &heads);
+        assert!(atlas.placement(&format!("{SURFACE_HEADS}1")).is_some());
+        atlas.take_dirty();
+        atlas.begin_frame();
+        paint(&mut atlas, &heads);
+        assert!(!atlas.take_dirty());
+        atlas.set_surface_heads(&BTreeMap::new());
+        assert!(atlas.placement(&format!("{SURFACE_HEADS}1")).is_none());
     }
 
     #[test]

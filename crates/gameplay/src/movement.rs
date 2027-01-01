@@ -76,7 +76,7 @@ pub use outbox::{
 };
 pub(crate) use physics::Edit;
 pub use physics::{
-    LocalPhysicsController, LocalPhysicsFrame, MAX_LOCAL_PHYSICS_TICKS_PER_FRAME,
+    KeyboardCamera, LocalPhysicsController, LocalPhysicsFrame, MAX_LOCAL_PHYSICS_TICKS_PER_FRAME,
     MovementEffectSource, PhysicsCorrectionMode, PhysicsCorrectionOutcome, PhysicsMotionSample,
     PhysicsMovementSample, PhysicsSampleContext, physics_movement_input, player_pose_eye_drop,
 };
@@ -114,6 +114,8 @@ struct QueuedPhysicsSample {
     displacement: [f32; 3],
     world_identity: WorldCollisionIdentity,
     evidence: PhysicsTickSampleEvidence,
+    /// Effects in force before this tick, retained even if interaction admission waits a frame.
+    mining_effects: Option<MiningEffects>,
     mining: Option<crate::mining::QueuedMiningInteraction>,
 }
 
@@ -411,7 +413,7 @@ impl MovementTicker {
         &mut self,
         completed: PhysicsMovementSample,
     ) -> Result<(), PhysicsAuthorityFault> {
-        self.enqueue_completed_physics_at(completed, None, None)
+        self.enqueue_completed_physics_at(completed, None, None, None)
     }
 
     /// Retains the frame's sampling time and the aim it reports with the completed tick through
@@ -421,6 +423,7 @@ impl MovementTicker {
         completed: PhysicsMovementSample,
         sampled_at: Option<Duration>,
         interaction_aim: Option<[f32; 3]>,
+        mining_effects: Option<MiningEffects>,
     ) -> Result<(), PhysicsAuthorityFault> {
         if !self.accepting_physics_admissions() {
             return Err(PhysicsAuthorityFault::Unauthorized);
@@ -484,6 +487,7 @@ impl MovementTicker {
             displacement: completed.movement,
             world_identity: completed.world_identity,
             evidence,
+            mining_effects,
             mining: None,
         });
         Ok(())

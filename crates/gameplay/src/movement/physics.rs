@@ -137,6 +137,20 @@ fn item_use_factor(modifier: f64) -> f64 {
     }
 }
 
+/// A camera rig that supplies its own aim for a keyboard turn.
+pub trait KeyboardCamera {
+    /// Computes the turn in Bedrock `[yaw, pitch]` without changing the rig. A server
+    /// rotation step, when present, supplies the aim before the keyboard turn.
+    fn preview_turn(
+        &self,
+        look: semantic_input::KeyboardLook,
+        eased: Option<[f32; 2]>,
+    ) -> Option<[f32; 2]>;
+
+    /// Publishes a previewed aim when its tick completes.
+    fn commit_turn(&mut self, aim: [f32; 2]);
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct PhysicsSampleContext {
     /// Allow an automatic ground jump on a reachable ledge during this tick.
@@ -145,6 +159,8 @@ pub struct PhysicsSampleContext {
     pub movement_speed_attribute: Option<client_world::MovementSpeedAttribute>,
     /// A captured held-use modifier applied only through its release-facing tick.
     pub release_use_modifier: Option<(u64, f64)>,
+    /// Keyboard rotations applied to the current aim separately for each fixed tick.
+    pub keyboard_look: semantic_input::KeyboardLook,
     pub pitch: f32,
     pub head_yaw: f32,
     pub camera_orientation: [f32; 3],

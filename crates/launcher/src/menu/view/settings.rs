@@ -39,6 +39,7 @@ pub struct RendererView {
     pub launch: Option<RendererState>,
     /// The loaded shader pack draws Far Terrain.
     pub pack_far_terrain: bool,
+    pub reflex_available: bool,
     /// The change the player put off, whose bar stays hidden.
     pub answered: Option<u64>,
     /// The launch environment turns packet recording off whatever its setting says.
@@ -116,10 +117,20 @@ impl MenuView {
     pub fn setting_available(&self, id: SettingId) -> bool {
         use crate::graphics_backend::Platform;
         let platform = self.settings_options.platform();
+        if id == SettingId::SmoothRotationSpeed {
+            return self.settings_options.full_keyboard();
+        }
+        if id == SettingId::Reflex {
+            return self.settings.renderer.reflex_available;
+        }
         if id == SettingId::BorderlessFullscreen && platform != Platform::Macos {
             return false;
         }
         if id == SettingId::GraphicsApi && platform.backends().len() < 2 {
+            return false;
+        }
+        // iOS surfaces offer only FIFO, so neither choice would do anything.
+        if matches!(id, SettingId::Vsync | SettingId::Vrr) && platform == Platform::Ios {
             return false;
         }
         // The browser build has no pacing or GPU timing to drive it.
@@ -133,6 +144,7 @@ impl MenuView {
                 SettingPanel::Touch => self.touch_available,
                 SettingPanel::Replays => self.replays.available,
                 SettingPanel::Updates => self.updates.active && !self.updates.managed,
+                SettingPanel::ModUpdates => self.settings_section_shown(SettingSection::Mods),
                 _ => true,
             })
     }
@@ -299,6 +311,29 @@ mod tests {
     }
 
     #[test]
+    fn ios_omits_mod_management_and_its_update_preferences() {
+        use crate::graphics_backend::Platform;
+        let mut view = MenuView::new(true, "Player".into());
+        for (platform, offered) in [
+            (Platform::Ios, false),
+            (Platform::Android, true),
+            (Platform::Macos, true),
+            (Platform::Windows, true),
+            (Platform::Linux, true),
+        ] {
+            std::sync::Arc::make_mut(&mut view.settings_options).set_platform(platform);
+            assert_eq!(
+                view.settings_section_shown(SettingSection::Mods),
+                offered,
+                "{platform:?}"
+            );
+            for id in [SettingId::ModUpdateChecks, SettingId::ModAutoUpdate] {
+                assert_eq!(view.setting_available(id), offered, "{id:?} {platform:?}");
+            }
+        }
+    }
+
+    #[test]
     fn modified_counts_follow_edits_and_resets() {
         let mut view = MenuView::new(true, "Steve".into());
         assert_eq!(view.modified_total(), 0);
@@ -317,7 +352,8 @@ mod tests {
         assert_eq!(view.modified_total(), 3 + mappings);
         view.vsync.forced = Some(true);
         let options = std::sync::Arc::make_mut(&mut view.settings_options);
-        options.set(SettingId::Vsync.index(), 2);
+        let default = render_api::VsyncMode::DEFAULT.enabled();
+        options.set(SettingId::Vsync.index(), i32::from(!default));
         assert_eq!(
             view.modified_in(SettingsGroup::VIDEO),
             2,
@@ -327,6 +363,31 @@ mod tests {
             .reset(Reset::Settings(SettingsGroup::VIDEO));
         assert_eq!(view.modified_in(SettingsGroup::VIDEO), 1, "fullscreen");
         assert_eq!(view.modified_total(), 2 + mappings);
+    }
+
+    /// A hidden row's saved choice must not linger in the Modified count.
+    #[test]
+    fn vsync_and_vrr_are_unavailable_only_on_ios() {
+        use crate::graphics_backend::Platform;
+        let mut view = MenuView::new(true, "Steve".into());
+        let default = render_api::VsyncMode::DEFAULT.enabled();
+        for (platform, offered) in [
+            (Platform::Windows, true),
+            (Platform::Linux, true),
+            (Platform::Android, true),
+            (Platform::Macos, true),
+            (Platform::Ios, false),
+        ] {
+            let options = std::sync::Arc::make_mut(&mut view.settings_options);
+            options.set_platform(platform);
+            options.set(SettingId::Vsync.index(), i32::from(!default));
+            options.set(SettingId::Vrr.index(), render_api::VrrPreference::On as i32);
+            for id in [SettingId::Vsync, SettingId::Vrr] {
+                assert_eq!(view.setting_available(id), offered, "{id:?} {platform:?}");
+            }
+            let modified = if offered { 2 } else { 0 };
+            assert_eq!(view.modified_total(), modified, "{platform:?}");
+        }
     }
 
     #[test]

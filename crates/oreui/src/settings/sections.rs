@@ -7,9 +7,8 @@ use launcher::menu::settings_sections::SettingSection;
 use launcher::menu::{
     MenuAction, MenuField,
     settings_options::{
-        COMMAND_MACRO_COUNT, EXTRA_GAMEPAD, EXTRA_KEYS, GAMEPAD_BINDINGS, GAMEPAD_OFFSET,
-        KEY_BINDINGS, SettingsGroup, key_name, layout::SettingPanel, macro_message, macro_row,
-        macro_row_index, macro_title,
+        COMMAND_MACRO_COUNT, GAMEPAD_OFFSET, SettingsGroup, key_name, layout::SettingPanel,
+        macro_message, macro_row, macro_row_index, macro_title,
     },
     settings_support::{SupportAction, SupportDialog, SupportLink},
     settings_transfer::SettingsTransferAction,
@@ -352,28 +351,8 @@ fn controller(content: &mut Content<'_, '_>) -> Result<(), PaintError> {
     )
 }
 
-/// Uses the same device row indices for section controls and search links.
-pub(super) fn binding_rows(gamepad: bool) -> impl Iterator<Item = (usize, &'static str)> {
-    let (rows, extras, offset) = if gamepad {
-        (GAMEPAD_BINDINGS, EXTRA_GAMEPAD.len(), GAMEPAD_OFFSET)
-    } else {
-        (KEY_BINDINGS, EXTRA_KEYS.len(), 0)
-    };
-    rows.iter()
-        .map(|(_, label)| *label)
-        .chain((0..extras).map(move |i| {
-            if gamepad {
-                EXTRA_GAMEPAD[i].0
-            } else {
-                EXTRA_KEYS[i].0
-            }
-        }))
-        .enumerate()
-        .map(move |(i, label)| (offset + i, label))
-}
-
 fn bindings(content: &mut Content<'_, '_>, gamepad: bool) -> Result<(), PaintError> {
-    for (index, label) in binding_rows(gamepad) {
+    for (index, label) in content.view.settings_options.binding_labels(gamepad) {
         binding(content, index, label)?;
     }
     Ok(())
@@ -399,7 +378,7 @@ pub(super) fn binding(
         let mut value = control
             .map(|control| content.view.settings_options.key_name(control))
             .unwrap_or_else(|| content.word("controllerLayoutScreen.unassigned"));
-        if let Some(secondary) = content.view.settings_options.secondary_key_control(
+        for secondary in content.view.settings_options.alternate_keys(
             launcher::menu::settings_options::BindingId::from_name(key)
                 .expect("registered binding row"),
         ) {

@@ -17,6 +17,8 @@ pub(super) struct SampledEnvironment {
     pub movement: MovementEnvironment,
     /// New water contact seen by the resolved move's fall check.
     pub entered_water: bool,
+    /// The climbable feet block lets a sneaking player slide.
+    pub no_climb_hold: bool,
     pub friction: f64,
     pub identity: WorldCollisionIdentity,
     pub block_samples: usize,
@@ -39,6 +41,7 @@ impl SampledEnvironment {
         Self {
             movement: MovementEnvironment::default(),
             entered_water: false,
+            no_climb_hold: false,
             friction: DEFAULT_SURFACE_FRICTION,
             identity,
             block_samples: 0,
@@ -233,6 +236,7 @@ pub(super) fn sample(
     let mut identity: Option<WorldCollisionIdentity> = None;
     let mut movement = MovementEnvironment::default();
     let mut friction = DEFAULT_SURFACE_FRICTION;
+    let mut no_climb_hold = false;
     let mut stuck = StuckContact::default();
     let mut friction_surface = SurfaceResponse::None;
     let (mut feet_honey, mut feet_carpet, mut support_honey) = (false, false, false);
@@ -250,7 +254,9 @@ pub(super) fn sample(
         }
         // Climbing reads only the block at the feet cell, never body contact.
         if block == feet {
-            movement.on_climbable = cached.primary.flags.contains(BlockPhysicsFlags::CLIMBABLE);
+            let flags = cached.primary.flags;
+            movement.on_climbable = flags.contains(BlockPhysicsFlags::CLIMBABLE);
+            no_climb_hold = flags.contains(BlockPhysicsFlags::NO_CLIMB_HOLD);
         }
         let honey = cached.primary.surface_response == SurfaceResponse::Honey;
         feet_honey |= block == feet && honey;
@@ -310,6 +316,7 @@ pub(super) fn sample(
     Ok(SampledEnvironment {
         movement,
         entered_water: false,
+        no_climb_hold,
         friction,
         identity,
         block_samples,

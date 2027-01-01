@@ -96,6 +96,7 @@ impl MenuRuntime {
                 self.sign_out_locally();
             }
         }
+        self.expire_world_invites(std::time::SystemTime::now());
         if let Some(worlds) = local_worlds {
             self.sync_local_worlds(worlds, in_session);
         }

@@ -5,6 +5,7 @@ use crate::ui_runtime::presentation::retained_hud::{
     PresentedScoreboardCache, ScoreboardOwnerNameAuthority,
 };
 use json_ui::{HudBindings, hud_data_source};
+use semantic_input::{InputMode, PhysicalControl};
 use ui::{BoundedStat, ChatMessage, ChatMessageKind};
 
 mod offhand;
@@ -131,6 +132,25 @@ fn stack(count: u16) -> protocol::NetworkItemStack {
         nbt_digest: [0; 32],
         block_runtime_id: 0,
         extra_data: Arc::from([]),
+    }
+}
+
+#[test]
+fn inventory_prompt_follows_start_and_select_remaps() {
+    let mut fixture = Fixture::default();
+    let mut cache = SemanticHud::default();
+    fixture.runtime.set_input_mode(InputMode::GamePad);
+    fixture.check(&mut cache);
+
+    let row = BindingId::Inventory.row(true).unwrap();
+    for (button, texture) in [(7, "xbox_start_button"), (6, "xbox_select_button")] {
+        assert!(
+            fixture
+                .settings
+                .remap(row, PhysicalControl::GamepadButton(button))
+        );
+        assert!(fixture.check(&mut cache).hotbar);
+        assert_eq!(cache.model.gamepad.unwrap().inventory, Some(texture));
     }
 }
 
@@ -717,7 +737,7 @@ fn chat_membership_tracks_future_timestamps_settings_and_both_clock_directions()
     fixture.settings.set(SettingId::HideChat.index(), 0);
     fixture.settings.set(SettingId::ChatColor.index(), 2);
     assert!(fixture.check(&mut cache).chat);
-    fixture.settings.set(SettingId::ChatFontSize.index(), 15);
+    fixture.settings.set(SettingId::ChatFontSize.index(), 150);
     fixture.settings.set(SettingId::ChatLineSpacing.index(), 2);
     assert!(fixture.check(&mut cache).chat);
     assert_eq!(

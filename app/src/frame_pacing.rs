@@ -131,6 +131,7 @@ impl FramePacingRuntime {
         FramePacing {
             rate,
             precise: activity == WindowActivity::Focused,
+            reflex: render_api::ReflexMode::Off,
             display_sync: matches!(
                 present_mode,
                 PresentMode::Fifo | PresentMode::FifoRelaxed | PresentMode::AutoVsync
@@ -183,17 +184,21 @@ pub(crate) fn update_frame_pacing(
         profiler.set_frame_context(environment.shown());
     }
     let context = environment.context(runtime.ignore_window_state);
-    let next = runtime.pacing(
+    let video = &settings.user_settings_update().1.video;
+    let mut next = runtime.pacing(
         presentation.intent(),
         presentation.window_present_mode(),
         presentation.limit(),
-        environment
-            .display
-            .0
-            .with_vrr_preference(settings.user_settings_update().1.video.vrr),
+        environment.display.0.with_vrr_preference(video.vrr),
         focused,
         context,
     );
+    if !runtime.measuring()
+        && !runtime.occluded()
+        && primary.is_some_and(|(_, window)| window.visible && window.focused)
+    {
+        next.reflex = video.reflex;
+    }
     if *pacing != next {
         *pacing = next;
     }

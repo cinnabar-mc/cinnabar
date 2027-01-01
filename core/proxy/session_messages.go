@@ -46,6 +46,8 @@ type sessionHandoff struct {
 	StackRequired *bool           `json:"stack_required,omitempty"` // only a required stack suppresses globals
 	Packs         []sessionPack   `json:"packs"`                    // application order; uncached archives follow as PackData
 	TraceConn     int64           `json:"trace_conn,omitempty"`     // latency-trace ID both processes stamp on this connection
+	// FriendDestination is what a joined friend was playing, which decides who may follow the player.
+	FriendDestination string `json:"friend_destination,omitempty"`
 }
 
 // sessionIdentity is the upstream login's canonical player identity.

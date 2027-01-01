@@ -262,18 +262,21 @@ pub fn flush_player_auth_inputs_guarded<E>(
                     publisher.subscribe(),
                     movement_packet,
                 );
-                if let Some(action) = sample
-                    .mining
-                    .as_ref()
-                    .and_then(|mining| mining.creative_destroy)
-                {
-                    guard = guard.with_preceding_packet(protocol::creative_destroy_block_packet(
-                        action.local_runtime_id,
-                        action.position,
-                        action.face,
-                    ));
-                }
                 if let Some(mining) = &sample.mining {
+                    if let Some(actor) = mining.deferred_swing {
+                        guard = guard.with_preceding_packet(protocol::swing_arm_packet(
+                            actor,
+                            protocol::SwingSource::Mine,
+                        ));
+                    }
+                    if let Some(action) = mining.creative_destroy {
+                        guard =
+                            guard.with_preceding_packet(protocol::creative_destroy_block_packet(
+                                action.local_runtime_id,
+                                action.position,
+                                action.face,
+                            ));
+                    }
                     for request in &mining.requested_destroys {
                         // Requests were validated when attached; replay only changes position.
                         let packet = protocol::destroy_block_packet(request.clone())
@@ -407,7 +410,10 @@ impl MovementTicker {
             .map(|sample| {
                 let tick = sample.snapshot.tick;
                 let on_ground = sample.evidence.grounded_before_tick;
-                (tick, self.motion_before_tick(tick, on_ground))
+                (
+                    tick,
+                    self.motion_before_tick(tick, on_ground, sample.mining_effects),
+                )
             })
             .collect()
     }
@@ -421,6 +427,7 @@ impl MovementTicker {
         &self,
         tick: u64,
         on_ground: bool,
+        effects: Option<super::MiningEffects>,
     ) -> crate::survival_mining::TickMotion {
         let moved = tick
             .checked_sub(1)
@@ -430,6 +437,7 @@ impl MovementTicker {
             });
         crate::survival_mining::TickMotion {
             on_ground,
+            effects,
             moved: if moved.is_finite() { moved.sqrt() } else { 0.0 },
         }
     }
@@ -804,6 +812,19 @@ impl MovementTicker {
             .any(|sample| sample.snapshot.tick == tick && sample.mining.is_some())
     }
 
+    /// A rejected swing shares the retry and revocation lifetime of its mining input.
+    pub(crate) fn defer_mining_swing(&mut self, tick: u64, actor: u64) {
+        if let Some(mining) = self
+            .queues
+            .outbox
+            .iter_mut()
+            .find(|sample| sample.snapshot.tick == tick)
+            .and_then(|sample| sample.mining.as_mut())
+        {
+            mining.deferred_swing = Some(actor);
+        }
+    }
+
     /// Attaches one destroy tick to its exact unsent sample; it is committed from then on.
     pub fn attach_survival_mining(
         &mut self,
@@ -824,6 +845,7 @@ impl MovementTicker {
         let creative_destroy = payload.creative_destroy;
         let (interactions, mining_request) = payload.into_interactions(sample.snapshot.position);
         sample.mining = Some(crate::mining::QueuedMiningInteraction {
+            deferred_swing: None,
             creative_destroy,
             requested_breaks: false,
             requested_destroys: Vec::new(),

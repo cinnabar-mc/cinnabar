@@ -27,6 +27,7 @@ use launcher::menu::view::{
 };
 use launcher::menu::{
     auth::AuthState,
+    social::{FeedStatus, WorldInvite},
     view::{MenuFriendCard, MenuLanCard, MenuRealmCard, MenuServerCard},
 };
 
@@ -37,7 +38,7 @@ mod feeds;
 mod shared_players;
 mod website_link;
 pub use directory::Played;
-use feeds::{CatalogSchedule, CoreFeeds, catalog_round};
+use feeds::CatalogSchedule;
 pub use shared_players::SharedPlayerUpdates;
 mod invites;
 mod lan_worlds;
@@ -46,6 +47,7 @@ mod pings;
 pub mod profile_worker;
 mod realm_leave;
 mod realm_membership;
+mod world_invites;
 
 #[cfg(all(test, unix))]
 mod presence_polling_tests;
@@ -92,6 +94,8 @@ struct Snapshot {
     /// Prevents a catalog request started before acceptance from removing the new membership.
     realm_catalog_revision: u64,
     friends: Option<Vec<Friend>>,
+    /// How the latest request for `friends` ended.
+    friends_status: FeedStatus,
     /// Delivered once per fetch.
     featured: Option<Vec<FeaturedServer>>,
     player_counts_visible: bool,
@@ -113,10 +117,13 @@ struct Snapshot {
     answered_trust: Option<u64>,
     /// The menu is connecting, so the events worker polls faster.
     joining: bool,
-    /// The invite screen's friends list, delivered once per request.
+    /// The Xbox friends Social and the invite screen share, delivered once per answer and again
+    /// once missing gamerpics arrive.
     people: Option<Result<Vec<bridge::Person>, ()>>,
+    people_schedule: invites::PeopleSchedule,
     realm_membership: Option<RealmMembershipResponse>,
     realm_leave: Option<RealmLeaveResponse>,
+    world_invites: world_invites::Incoming,
 }
 
 impl Snapshot {
@@ -126,11 +133,14 @@ impl Snapshot {
         self.auth_generation = self.auth_generation.wrapping_add(1);
         self.realms = None;
         self.friends = None;
+        self.friends_status = FeedStatus::default();
         self.featured = None;
         self.profile = None;
         self.people = None;
+        self.people_schedule.retire();
         self.realm_membership = None;
         self.realm_leave = None;
+        self.world_invites.retire();
         self.home = None;
         self.catalogs.wake();
         if let Some(wake) = &self.profile_wake {
@@ -142,6 +152,12 @@ impl Snapshot {
         if let Some(wake) = &self.home_wake {
             let _ = wake.try_send(());
         }
+    }
+
+    fn signed_in(&self) -> bool {
+        self.account
+            .as_ref()
+            .is_some_and(|account| account.state == CoreAuth::SignedIn)
     }
 
     /// Advances the identity boundary when the core changes account or sign-in state.
@@ -163,9 +179,11 @@ pub struct LauncherAccount {
     sign_out: Sender<()>,
     profile_refresh: Sender<()>,
     message_reports: Sender<MessageEvent>,
-    invites: Sender<invites::Request>,
+    /// Friends to invite to the hosted world, with the account generation that picked them.
+    invites: Sender<(u64, Vec<String>)>,
     realm_membership: tokio::sync::mpsc::UnboundedSender<realm_membership::Request>,
     realm_leave: tokio::sync::mpsc::UnboundedSender<realm_leave::Request>,
+    invite_dismissals: Sender<world_invites::Dismissal>,
     cinnabar_rosters: Sender<cinnabar_players::Roster>,
     /// Dropping it stops the catalog and feed workers.
     _alive: Sender<()>,
@@ -183,11 +201,15 @@ impl LauncherAccount {
         let (home_wake, home_changes) = bounded(1);
         let (profile_refresh, profile_requests) = bounded(1);
         let (lan_wake, lan_changes) = bounded(1);
+        let (people_wake, people_changes) = bounded(1);
+        let (invites_wake, invites_changes) = bounded(1);
         let (report, reports) = bounded(1);
         let snapshot = Arc::new(Mutex::new(Snapshot {
             directory: directory::DirectoryState::reporting(report),
             lan_wake: Some(lan_wake),
             catalogs: CatalogSchedule::new(catalog_wake),
+            people_schedule: invites::PeopleSchedule::new(people_wake),
+            world_invites: world_invites::Incoming::new(invites_wake),
             feed_wake: Some(feed_wake.clone()),
             home_wake: Some(home_wake.clone()),
             profile_wake: Some(profile_refresh.clone()),
@@ -201,9 +223,16 @@ impl LauncherAccount {
             artwork.clone(),
             Arc::clone(&snapshot),
             stop.clone(),
+            people_changes,
         );
         let realm_membership = realm_membership::start(socket_dir.clone(), Arc::clone(&snapshot));
         let realm_leave = realm_leave::start(socket_dir.clone(), Arc::clone(&snapshot));
+        let invite_dismissals = world_invites::start(
+            socket_dir.clone(),
+            Arc::clone(&snapshot),
+            stop.clone(),
+            invites_changes,
+        );
         let cinnabar_rosters = cinnabar_players::start(socket_dir.clone(), Arc::clone(&snapshot));
         let shared = Arc::clone(&snapshot);
         let dir = socket_dir.clone();
@@ -211,7 +240,7 @@ impl LauncherAccount {
         let (shared, dir, until) = (Arc::clone(&snapshot), socket_dir.clone(), stop.clone());
         thread::spawn(move || pings::poll(&dir, &shared, &until));
         let (shared, dir, until) = (Arc::clone(&snapshot), socket_dir.clone(), stop.clone());
-        thread::spawn(move || poll_catalog(&dir, &shared, &until, &catalog_changes));
+        thread::spawn(move || feeds::poll_catalog(&dir, &shared, &until, &catalog_changes));
         let (shared, dir, until) = (Arc::clone(&snapshot), socket_dir.clone(), stop.clone());
         let (art, wake) = (artwork.clone(), feed_wake.clone());
         thread::spawn(move || {
@@ -243,6 +272,7 @@ impl LauncherAccount {
             invites,
             realm_membership,
             realm_leave,
+            invite_dismissals,
             cinnabar_rosters,
             _alive: alive,
             socket_dir,
@@ -378,15 +408,6 @@ fn wait(stop: &Receiver<()>, interval: Duration) -> bool {
     )
 }
 
-/// Waits for the next catalog poll, an identity change, or the link being dropped.
-fn wait_catalog(stop: &Receiver<()>, changes: &Receiver<()>) -> bool {
-    crossbeam_channel::select! {
-        recv(stop) -> _ => false,
-        recv(changes) -> result => result.is_ok(),
-        default(CATALOG_INTERVAL) => true,
-    }
-}
-
 /// Polls until `requests`, which asks for a sign-out, closes. `reports` ends a wait early.
 fn poll_events(
     socket_dir: &std::path::Path,
@@ -503,40 +524,6 @@ fn new_release<'a>(
     }
     *seen = Some(latest.clone());
     Some(latest)
-}
-
-fn poll_catalog(
-    socket_dir: &std::path::Path,
-    shared: &Mutex<Snapshot>,
-    stop: &Receiver<()>,
-    changes: &Receiver<()>,
-) {
-    let Some(runtime) = runtime() else {
-        return;
-    };
-    loop {
-        // Adopt all changes already present before starting this account's requests.
-        while changes.try_recv().is_ok() {}
-        let generation = {
-            let mut snapshot = shared.lock().unwrap_or_else(|poison| poison.into_inner());
-            let signed_in = snapshot
-                .account
-                .as_ref()
-                .is_some_and(|account| account.state == CoreAuth::SignedIn);
-            (signed_in && snapshot.catalogs.begin(Instant::now()))
-                .then_some(snapshot.auth_generation)
-        };
-        if let Some(generation) = generation {
-            let feeds = CoreFeeds {
-                socket_dir,
-                art: None,
-            };
-            runtime.block_on(catalog_round(&feeds, shared, generation));
-        }
-        if !wait_catalog(stop, changes) {
-            return;
-        }
-    }
 }
 
 /// A feed's value, or `None` after logging which feed failed; the core logs the
@@ -692,21 +679,6 @@ fn join_stage(progress: &ConnectProgress) -> JoinStage {
     }
 }
 
-fn friend_card(friend: &Friend) -> MenuFriendCard {
-    let members = if friend.max_members > 0 {
-        format!("{}/{} players", friend.members, friend.max_members)
-    } else {
-        format!("{} players", friend.members)
-    };
-    MenuFriendCard {
-        gamertag: friend.gamertag.clone(),
-        world_name: friend.world_name.clone(),
-        members,
-        xuid: friend.xuid.clone(),
-        max_members: friend.max_members,
-    }
-}
-
 impl AccountControl for LauncherAccount {
     fn set_player_counts_visible(&mut self, visible: bool) {
         self.with(|snapshot| {
@@ -813,8 +785,12 @@ impl AccountControl for LauncherAccount {
             snapshot
                 .friends
                 .as_ref()
-                .map(|friends| friends.iter().map(friend_card).collect())
+                .map(|friends| friends.iter().map(feeds::friend_card).collect())
         })
+    }
+
+    fn friend_worlds_status(&mut self) -> FeedStatus {
+        self.with(|snapshot| snapshot.friends_status)
     }
 
     fn set_lan_worlds_visible(&mut self, visible: bool) {
@@ -943,7 +919,11 @@ impl AccountControl for LauncherAccount {
     }
 
     fn request_people(&mut self) {
-        let _ = self.invites.send(invites::Request::People);
+        self.with(|snapshot| snapshot.people_schedule.ask());
+    }
+
+    fn set_people_shown(&mut self, shown: bool) {
+        self.with(|snapshot| snapshot.people_schedule.show(shown));
     }
 
     fn people(&mut self) -> Option<Result<Vec<launcher::menu::invite::Friend>, ()>> {
@@ -952,7 +932,15 @@ impl AccountControl for LauncherAccount {
     }
 
     fn send_invites(&mut self, xuids: Vec<String>) {
-        let _ = self.invites.send(invites::Request::Send(xuids));
+        let generation = auth_generation(&self.snapshot);
+        let _ = self.invites.send((generation, xuids));
+    }
+
+    fn world_invites(&mut self) -> Option<Vec<WorldInvite>> {
+        self.with(|snapshot| snapshot.world_invites.take())
+    }
+    fn dismiss_world_invite(&mut self, invite: &WorldInvite) {
+        self.dismiss_world_invite_control(invite);
     }
 }
 

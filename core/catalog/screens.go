@@ -71,12 +71,11 @@ func (p Profile) Partial() error { return p.partial }
 
 // JoinGathering joins the experience now and returns its typed server assignment.
 func JoinGathering(ctx context.Context, account *authcache.Account, id uuid.UUID) (*gatherings.Address, error) {
-	var address *gatherings.Address
-	err := withGatherings(ctx, account, func(client *gatherings.Client) (err error) {
-		address, err = client.JoinExperience(ctx, id)
-		return err
-	})
-	return address, err
+	client, err := GatheringsClient(ctx, account)
+	if err != nil {
+		return nil, err
+	}
+	return client.JoinExperience(ctx, id)
 }
 
 // AccountProfile returns the signed-in gamertag, XUID and gamerpic; a missing
@@ -153,29 +152,20 @@ func peopleCount(ctx context.Context, people *social.Client, list social.PeopleL
 	return len(users), err
 }
 
-// withGatherings hands run a gatherings client on the discovered endpoint and the account's token.
-func withGatherings(ctx context.Context, account *authcache.Account, run func(*gatherings.Client) error) error {
+// GatheringsClient returns the signed-in client for the discovered gatherings endpoint.
+func GatheringsClient(ctx context.Context, account *authcache.Account) (*gatherings.Client, error) {
 	if account == nil {
-		return errNoAccount
+		return nil, errNoAccount
 	}
 	discovery, err := service.Default(ctx)
 	if err != nil {
-		return fmt.Errorf("discover services: %w", err)
+		return nil, fmt.Errorf("discover services: %w", err)
 	}
-	client, err := gatheringsClient(discovery, account)
-	if err != nil {
-		return err
-	}
-	return run(client)
-}
-
-// gatheringsClient builds the gatherings client on discovery's endpoint; there is no fallback host.
-func gatheringsClient(discovery *service.Discovery, tokens service.TokenSource) (*gatherings.Client, error) {
 	env := new(gatherings.Environment)
 	if err := discovery.Environment(env); err != nil {
 		return nil, fmt.Errorf("resolve gatherings service: %w", err)
 	}
-	return env.New(tokens), nil
+	return env.New(account), nil
 }
 
 // FeaturedImages lists the artwork of servers.

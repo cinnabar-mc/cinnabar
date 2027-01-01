@@ -463,6 +463,7 @@ impl<'a> Lines<'a> {
             .map(|glyph| glyph.style)
             .unwrap_or_default();
         loop {
+            let end = self.glyphs.len();
             let last = self.last_character();
             let mut fits = true;
             for _ in 0..3 {
@@ -471,7 +472,12 @@ impl<'a> Lines<'a> {
                 fits &= !self.overflows(&candidate)?;
                 self.push(dot, style, candidate, usize::MAX)?;
             }
-            let Some(last) = last.filter(|_| !fits) else {
+            if fits {
+                return Ok(());
+            }
+            let Some(last) = last else {
+                // Even the marker must fit inside the label.
+                self.truncate(end);
                 return Ok(());
             };
             // A generated hyphen has no source and hides nothing.

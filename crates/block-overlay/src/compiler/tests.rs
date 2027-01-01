@@ -16,6 +16,7 @@ use crate::test_support::{
 mod alpha_masked_tint;
 mod capacity;
 mod connection;
+mod culling_rules;
 mod empty_geometry;
 mod flipbooks;
 mod hd_textures;
@@ -29,6 +30,7 @@ mod shared_catalog;
 mod texture_budget;
 mod texture_variations;
 mod top_rotation;
+mod uv_lock;
 mod vanilla_terrain;
 
 mod vanilla_fallback;
@@ -728,6 +730,40 @@ fn review_geometry_catalog_accepts_json_escaped_identifiers() {
 
 // A scaled or translated full block must draw at its transformed size, not as a whole cube.
 #[test]
+fn unused_pivots_keep_full_block_item_support_exact() {
+    let blocks = CustomBlocks {
+        blocks: vec![block(
+            "test:pivot",
+            1,
+            CustomBlockVisuals {
+                base: CustomVisualComponents {
+                    geometry: Some(super::FULL_BLOCK.into()),
+                    materials: materials("lucky"),
+                    transformation: Some(CustomTransformation {
+                        rotation_pivot: [0.25, 0.0, 0.0],
+                        scale_pivot: [0.0, 0.25, 0.0],
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+        )]
+        .into(),
+        ..Default::default()
+    };
+    let overlay = compile_block_overlay(
+        &view_with_geometry(GEOMETRY.as_bytes()),
+        &blocks,
+        false,
+        None,
+    )
+    .expect("overlay");
+    assert_eq!(overlay.overlay.visuals[0].kind, VisualKind::Cube);
+    assert_eq!(overlay.overlay.visuals[0].support, VisualSupport::Exact);
+}
+
+#[test]
 fn scaled_and_translated_full_blocks_draw_their_transformed_bounds() {
     let transformed = |scale: [f32; 3], translation: [f32; 3]| CustomVisualComponents {
         materials: materials("lucky"),
@@ -735,6 +771,7 @@ fn scaled_and_translated_full_blocks_draw_their_transformed_bounds() {
             rotation: [0, 1, 0],
             scale,
             translation,
+            ..Default::default()
         }),
         ..CustomVisualComponents::default()
     };
@@ -797,9 +834,8 @@ fn translated_full_block_keeps_its_overhanging_underside_above_an_opaque_cube() 
     let shifted = CustomVisualComponents {
         materials: materials("lucky"),
         transformation: Some(CustomTransformation {
-            rotation: [0; 3],
-            scale: [1.0; 3],
             translation: [0.25, 0.0, 0.0],
+            ..Default::default()
         }),
         ..CustomVisualComponents::default()
     };

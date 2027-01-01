@@ -3,11 +3,12 @@ use super::control_modes::{ControlModes, ControlObservation};
 use super::local_facts::LocalMovementFacts;
 use super::physics_authority_fault_for_frame;
 use super::{
-    LocalMovementEffectTimeline, LocalMovementSpeedAuthority, LocalPhysicsController, ModeIntent,
-    MovementTicker, PhysicsSampleContext, physics_movement_input,
+    KeyboardCamera, LocalMovementEffectTimeline, LocalMovementSpeedAuthority,
+    LocalPhysicsController, ModeIntent, MovementTicker, PhysicsSampleContext,
+    physics_movement_input,
 };
 use protocol::ClientInputLock;
-use semantic_input::ActionPhase;
+use semantic_input::{ActionPhase, TouchSprintSteering};
 use std::time::Duration;
 use tracing::debug;
 
@@ -71,6 +72,8 @@ pub struct PhysicsFrameInput {
     pub sneak: ActionPhase,
     pub fly_up_slow: ActionPhase,
     pub fly_down_slow: ActionPhase,
+    /// Held keyboard camera controls, independent of render-frame mouse motion.
+    pub keyboard_look: semantic_input::KeyboardLook,
     pub toggle_sprint: bool,
     pub always_sprint: bool,
     pub toggle_sneak: bool,
@@ -132,6 +135,8 @@ pub struct LocomotionState {
     controls: ControlModes,
     /// Last active device; suspended input keeps reporting it.
     input_mode: protocol::PlayerInputMode,
+    /// Last routed touch Sneak hold, retained when no input snapshot is available.
+    touch_sneak_held: bool,
     previous_blocker: Option<String>,
     /// A deferred press belongs to one session and one vehicle.
     pending_dismount: Option<PendingDismount>,
@@ -139,8 +144,7 @@ pub struct LocomotionState {
     /// produced; [`Self::decide_frame_ticks`] sets it once per frame, before anything that
     /// depends on whether a tick runs.
     holds_ticks: bool,
-    /// The last completed tick carried a sprint control's request, not Always Sprint's.
-    sprint_button_down: bool,
+    touch_sprint_steering: TouchSprintSteering,
     /// The client got the player off its mount and no controls were read since, so a sneak press
     /// still in the frame was the one that got off.
     got_off: bool,
@@ -215,23 +219,23 @@ impl LocomotionState {
     /// Clears input latches when local prediction is inactive.
     pub fn reset(&mut self) {
         self.controls.reset();
+        self.touch_sneak_held = false;
         self.pending_dismount = None;
         self.holds_ticks = false;
-        self.sprint_button_down = false;
+        self.touch_sprint_steering = TouchSprintSteering::Off;
         self.got_off = false;
     }
 
-    /// Whether the last completed tick had the sprint button down, which steers the touch stick
-    /// from the next frame on.
+    /// The last completed tick's stick steering can apply before a sprint starts.
     #[must_use]
-    pub const fn sprint_button_down(&self) -> bool {
-        self.sprint_button_down
+    pub const fn touch_sprint_steering(&self) -> TouchSprintSteering {
+        self.touch_sprint_steering
     }
 
     /// Leaves the state a tick with the sprint button down does.
     #[cfg(any(test, feature = "test-support"))]
     pub fn testing_press_sprint_button(&mut self) {
-        self.sprint_button_down = true;
+        self.touch_sprint_steering = TouchSprintSteering::ForwardAndBackward;
     }
 
     /// Only a dismount can hold ticks. A retired request also needs one pass to release them.
@@ -415,12 +419,35 @@ impl LocomotionState {
     /// Runs each fixed tick and admits its sample before any interaction producers run.
     pub fn advance(
         &mut self,
+        frame: PhysicsFrameInput,
+        physics: &mut LocalPhysicsController,
+        movement_ticker: &mut MovementTicker,
+        movement_effects: &mut LocalMovementEffectTimeline,
+        movement_speed: &mut LocalMovementSpeedAuthority,
+        world: &impl sim::CollisionWorld,
+    ) -> bool {
+        self.advance_with_keyboard_camera(
+            frame,
+            physics,
+            movement_ticker,
+            movement_effects,
+            movement_speed,
+            world,
+            None,
+        )
+    }
+
+    /// Runs the frame's ticks, routing any keyboard turns through the supplied camera rig.
+    #[allow(clippy::too_many_arguments)]
+    pub fn advance_with_keyboard_camera(
+        &mut self,
         mut frame: PhysicsFrameInput,
         physics: &mut LocalPhysicsController,
         movement_ticker: &mut MovementTicker,
         movement_effects: &mut LocalMovementEffectTimeline,
         movement_speed: &mut LocalMovementSpeedAuthority,
         world: &impl sim::CollisionWorld,
+        mut camera: Option<&mut dyn KeyboardCamera>,
     ) -> bool {
         movement_effects.begin_frame();
         self.observe_touch(&frame);
@@ -437,6 +464,7 @@ impl LocomotionState {
                 movement_effects,
                 movement_speed,
                 world,
+                &mut camera,
             ) {
                 SpanEnd::Failed => return false,
                 SpanEnd::RideEnded => {
@@ -456,10 +484,12 @@ impl LocomotionState {
             movement_effects,
             movement_speed,
             world,
+            &mut camera,
         ) != SpanEnd::Failed
     }
 
     /// Runs the ticks due in one uninterrupted part of a frame.
+    #[allow(clippy::too_many_arguments)]
     fn advance_span(
         &mut self,
         frame: PhysicsFrameInput,
@@ -468,6 +498,7 @@ impl LocomotionState {
         movement_effects: &mut LocalMovementEffectTimeline,
         movement_speed: &mut LocalMovementSpeedAuthority,
         world: &impl sim::CollisionWorld,
+        camera: &mut Option<&mut dyn KeyboardCamera>,
     ) -> SpanEnd {
         if frame.hold.is_none() && physics.ticks_due(frame.delta) > 0 {
             super::settle_server_writes(movement_ticker, physics, world);
@@ -503,6 +534,7 @@ impl LocomotionState {
         } = frame;
         if active {
             self.input_mode = input_mode;
+            self.touch_sneak_held = input_mode == protocol::PlayerInputMode::Touch && sneak.held;
         }
         let input_mode = self.input_mode;
         // Vanilla normalizes what the locks leave, so a locked side never shortens the other axis.
@@ -626,6 +658,13 @@ impl LocomotionState {
                 delta,
                 input,
                 PhysicsSampleContext {
+                    // The router has already quarantined stale controls. A new key in
+                    // the same frame as a binding change can still be held here.
+                    keyboard_look: if active {
+                        frame.keyboard_look
+                    } else {
+                        Default::default()
+                    },
                     touch_auto_jump: frame.touch_auto_jump
                         && frame.touch_steering
                         && !frame.resolved_movement
@@ -683,6 +722,8 @@ impl LocomotionState {
                         sprint_down: controlled.sprint_down,
                         kept_sprint: false,
                         sneak_down: input.sneaking,
+                        touch_descend_held: (input_mode == protocol::PlayerInputMode::Touch)
+                            .then_some(self.touch_sneak_held),
                         // A gamepad's sneak control is vanilla's toggle-sneak
                         // control under either sneak setting.
                         sneak_toggle_down: (controlled.sneak_toggles
@@ -702,10 +743,15 @@ impl LocomotionState {
                 },
                 world,
                 movement_effects,
+                camera,
             )
         };
         if let Some(sample) = frame.samples.last() {
-            self.sprint_button_down = sample.input.sprint_down && !always_sprint;
+            self.touch_sprint_steering = match (sample.input.sprint_down, always_sprint) {
+                (false, _) => TouchSprintSteering::Off,
+                (true, true) => TouchSprintSteering::Forward,
+                (true, false) => TouchSprintSteering::ForwardAndBackward,
+            };
             if let Some(mount) = facts.mount_runtime_id
                 && frame.ride_ended
             {
@@ -761,12 +807,16 @@ impl LocomotionState {
             physics.deactivate();
             return SpanEnd::Failed;
         }
+        // The effect history already ends at the last tick of this span, even while the
+        // outbox is still admitting its first tick.
+        let completed = frame.samples.last().map_or(0, |sample| sample.tick);
         for sample in frame.samples {
             let admitted = if withhold_input {
                 movement_ticker.withhold_respawn_input(sample)
             } else {
                 let aim = assisted_aim.take().or(interaction_aim);
-                movement_ticker.enqueue_completed_physics_at(sample, Some(now), aim)
+                let (before, _) = movement_effects.mining_tick(sample.tick, completed);
+                movement_ticker.enqueue_completed_physics_at(sample, Some(now), aim, Some(before))
             };
             if let Err(fault) = admitted {
                 debug!(?fault, "local Physics movement authority failed closed");

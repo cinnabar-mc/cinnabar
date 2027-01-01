@@ -19,7 +19,8 @@ also send `Session-Id` and, for messaging, `Accept-Language`.
 | Realms worlds | `GET bedrock.frontendlegacy.realms.minecraft-services.net/worlds` | XSTS(`https://pocket.realms.minecraft.net/`) | `realms_list.v1` |
 | Realms invites | `GET .../invites/count/pending` (bare integer) | XSTS(realms) | `home.v1` `realm_invites` |
 | Leave a joined Realm | `DELETE .../invites/<realm id>` (no body) | XSTS(realms) | `realm_leave.v1` |
-| Friend worlds | `sessiondirectory.xboxlive.com` activity handles | XSTS(`http://xboxlive.com`) | `friends_list.v1` |
+| Friend worlds | `sessiondirectory.xboxlive.com` activity handles and `GET peoplehub.xboxlive.com/users/me/people/friends` to check friends-only hosts | XSTS(xboxlive), XSTS(realms) for Realms, MCToken for Experiences | `friends_list.v1` lists cards. Joins recheck activities. Featured Experiences use `POST {gatherings}/api/v2.0/join/world/client` with a world ID. Without one, `POST {gatherings}/api/v2.0/join/experience` may assign a different world. |
+| World invites | `GET notificationinbox.xboxlive.com/users/<xuid>/inbox` for `GameInvites`; `POST .../inbox/subscriptions/batch` dismisses a notification | XSTS(xboxlive) | `world_invites.v1`, `dismiss_world_invite.v1`. Invites that name a Bedrock title are listed under opaque IDs, one per sender. A dismissal stays local while its notification still holds another player's invite. |
 | Profile | `peoplehub.xboxlive.com` (gamertag, gamerpic, gamerscore, presence), social friends/followers | XSTS(xboxlive) | `profile.v1` |
 | Persona head | `GET {persona}/api/v1.0/profile/xuid/<xuid>/image/head` (image bytes) | MCToken | `home.v1` `persona_head` |
 | Server rows | NetherNet `GET /v1/join` status (players, max, round trip) | none | `ping.v1` |

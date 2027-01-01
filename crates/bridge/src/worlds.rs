@@ -1,6 +1,6 @@
-//! The core's side of local worlds: where it routes the launcher's open world, and friend invites.
+//! The core's side of local worlds and Xbox world invites, both sent and received.
 
-use crate::contract::{Backend, GameMode, Transport, WorldState};
+use crate::contract::{Backend, GameMode, Transport, WorldInvite, WorldState};
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
@@ -83,6 +83,35 @@ pub async fn invite_to_world(socket_dir: &Path, xuid: &str) -> Result<(), Bridge
     Ok(())
 }
 
+#[derive(Deserialize)]
+struct WorldInvitesBody {
+    invites: Vec<WorldInvite>,
+}
+
+#[derive(Serialize)]
+struct DismissParams<'a> {
+    id: &'a str,
+}
+
+/// Lists the account's incoming Xbox world invites, newest first.
+pub async fn list_world_invites(socket_dir: &Path) -> Result<Vec<WorldInvite>, BridgeError> {
+    let body: WorldInvitesBody =
+        crate::account::call::<_, ()>(socket_dir, crate::contract::METHOD_WORLD_INVITES, None)
+            .await?;
+    Ok(body.invites)
+}
+
+/// Dismisses the incoming invite with this opaque ID, here and on Xbox.
+pub async fn dismiss_world_invite(socket_dir: &Path, id: &str) -> Result<(), BridgeError> {
+    crate::account::call::<Acknowledged, _>(
+        socket_dir,
+        crate::contract::METHOD_DISMISS_WORLD_INVITE,
+        Some(DismissParams { id }),
+    )
+    .await?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -151,6 +180,24 @@ mod tests {
         })
         .expect("encode");
         assert_eq!(invite, serde_json::json!({"xuid": "2535400000000001"}));
+    }
+
+    #[test]
+    fn incoming_invites_decode_and_dismiss_by_their_opaque_id() {
+        let reply = br#"{"jsonrpc":"2.0","id":1,"result":{"schema_version":1,"invites":[
+            {"id":"0123456789abcdef","gamertag":"Alex","xuid":"1","expires_at":60}]}}"#;
+        let body = crate::account::parse_response::<WorldInvitesBody>(reply).expect("decode");
+        let invite = &body.invites[0];
+        assert_eq!((invite.gamertag.as_str(), invite.expires_at), ("Alex", 60));
+        assert_eq!(
+            serde_json::to_value(DismissParams { id: &invite.id }).expect("encode"),
+            serde_json::json!({"id": "0123456789abcdef"})
+        );
+        let target = crate::ConnectTarget::WorldInvite(invite.id.clone());
+        assert_eq!(
+            serde_json::to_value(target).expect("encode"),
+            serde_json::json!({"kind": "world_invite", "value": "0123456789abcdef"})
+        );
     }
 
     #[test]

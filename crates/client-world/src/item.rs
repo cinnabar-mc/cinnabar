@@ -697,6 +697,16 @@ impl ItemStateStore {
             .map(|record| Arc::clone(&record.identifier))
     }
 
+    /// Borrows the target of an explicit block placer on this numeric registry entry.
+    pub(crate) fn item_block_placer(&self, network_id: i32) -> Option<&str> {
+        self.registry
+            .get(&network_id)?
+            .components
+            .as_ref()?
+            .block_placer
+            .as_deref()
+    }
+
     /// Whether an item that takes the interact button supplies its own interact text; `None`
     /// for an item that does not take it.
     pub(crate) fn interact_text(&self, network_id: i32) -> Option<bool> {

@@ -82,6 +82,12 @@ impl WorldAuthority {
         self.actors.player_list_portrait(uuid)
     }
 
+    /// Borrows the current head of a listed player once its portrait is ready.
+    pub fn actor_player_head(&self, runtime_id: u64) -> Option<&render_model::UiTexturePage> {
+        let (_, uuid) = self.actor_player_roster_identity(runtime_id)?;
+        self.player_list_portrait(uuid)?.page()
+    }
+
     /// Counts named players on the authoritative roster.
     pub fn player_count(&self) -> usize {
         self.actors.player_list_count()
@@ -127,6 +133,11 @@ impl WorldAuthority {
     /// The item identifier registered for a network id.
     pub fn item_identifier(&self, network_id: i32) -> Option<std::sync::Arc<str>> {
         self.actors.item_identifier(network_id)
+    }
+
+    /// The block identifier explicitly declared by this session's item registry entry.
+    pub fn item_block_placer(&self, network_id: i32) -> Option<&str> {
+        self.actors.item_block_placer(network_id)
     }
 
     /// A stack's registered identifier. Per-frame readers that need nothing else use this, since

@@ -2,9 +2,6 @@ package proxy
 
 import (
 	"context"
-	"crypto/ecdsa"
-	"crypto/elliptic"
-	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -22,42 +19,22 @@ import (
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
 	"github.com/df-mc/go-xsapi/v2"
-	"github.com/df-mc/go-xsapi/v2/xal/xasd"
-	"github.com/df-mc/go-xsapi/v2/xal/xasu"
-	"github.com/df-mc/go-xsapi/v2/xal/xsts"
 	"github.com/google/uuid"
+	"github.com/hashimthearab/rust-mcbe/core/authcache"
+	"github.com/hashimthearab/rust-mcbe/core/internal/bridgecontract"
+	"github.com/hashimthearab/rust-mcbe/core/internal/testxbox"
 	"github.com/sandertv/gophertunnel/minecraft/p2p"
+	"github.com/sandertv/gophertunnel/minecraft/protocol/login"
+	"github.com/sandertv/gophertunnel/minecraft/realms"
+	"github.com/sandertv/gophertunnel/minecraft/service/gatherings"
 )
 
-type friendTokens struct{ key *ecdsa.PrivateKey }
-
-// XSTSToken provides a synthetic identity used only by the local service fixture.
-func (friendTokens) XSTSToken(context.Context, string) (*xsts.Token, error) {
-	return &xsts.Token{Token: "fixture", NotAfter: time.Now().Add(time.Hour), DisplayClaims: xsts.DisplayClaims{UserInfo: []xsts.UserInfo{{UserInfo: xasu.UserInfo{UserHash: "fixture"}, XUID: "123"}}}}, nil
-}
-
-// DeviceToken refuses any unexpected authentication request.
-func (friendTokens) DeviceToken(context.Context) (*xasd.Token, error) {
-	return nil, errors.New("unexpected device authentication")
-}
-
-// ProofKey signs fixture NSAL requests without using account credentials.
-func (s friendTokens) ProofKey() *ecdsa.PrivateKey { return s.key }
-
-type friendTransport struct{ local *url.URL }
-
-// RoundTrip routes all Xbox HTTP and RTA traffic into the local fixture.
-func (s friendTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	clone := req.Clone(req.Context())
-	clone.URL.Scheme, clone.URL.Host = s.local.Scheme, s.local.Host
-	return http.DefaultTransport.RoundTrip(clone)
-}
-
 type friendService struct {
-	mu     sync.Mutex
-	events []string
-	world  p2p.World
-	fail   bool
+	mu      sync.Mutex
+	events  []string
+	worlds  []p2p.World
+	invites []testxbox.Invite
+	fail    bool
 }
 
 // record stores lifecycle events in service-observed order.
@@ -80,16 +57,19 @@ func (s *friendService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.serveRTA(w, r)
 		return
 	}
-	w.Header().Set("Content-Type", "application/json")
 	switch {
-	case strings.Contains(r.URL.Path, "/titles/"):
-		_, _ = io.WriteString(w, `{"EndPoints":[{"Protocol":"https","Host":"*.xboxlive.com","HostType":"wildcard","RelyingParty":"http://xboxlive.com","TokenType":"JWT"}]}`)
+	case strings.HasPrefix(r.URL.Path, "/users/me/people/friends"):
+		_, _ = io.WriteString(w, `{"people":[{"xuid":"456","gamertag":"Player"}]}`)
 	case r.URL.Path == "/handles/query":
 		if s.fail {
 			http.Error(w, "fixture failed", http.StatusBadRequest)
 			return
 		}
-		_ = json.NewEncoder(w).Encode(map[string]any{"results": []any{map[string]any{"id": uuid.New(), "relatedInfo": map[string]bool{"closed": false}, "customProperties": s.world}}})
+		testxbox.Activities(w, "456", s.worlds...)
+	case r.URL.Path == "/users/123/inbox":
+		testxbox.Inbox(w, r, s.invites)
+	case s.fail && strings.HasPrefix(r.URL.Path, "/handles/"):
+		http.Error(w, "fixture failed", http.StatusNotFound)
 	case r.URL.Path == "/handles" && r.Method == http.MethodPost:
 		w.WriteHeader(http.StatusCreated)
 	case r.Method == http.MethodPut:
@@ -107,7 +87,7 @@ func (s *friendService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		w.Header().Set("Content-Location", "/serviceconfigs/00000000-0000-0000-0000-000000000001/sessiontemplates/fixture/sessions/fixture")
 		w.Header().Set("ETag", `"fixture"`)
-		_ = json.NewEncoder(w).Encode(map[string]any{"properties": map[string]any{"custom": s.world}, "members": map[string]any{"me": map[string]any{"constants": map[string]any{"system": map[string]string{"xuid": "123"}}}}})
+		_ = json.NewEncoder(w).Encode(map[string]any{"properties": map[string]any{"custom": s.worlds[0]}, "members": map[string]any{"me": map[string]any{"constants": map[string]any{"system": map[string]string{"xuid": "123"}}}}})
 	default:
 		http.Error(w, "unexpected fixture request: "+r.URL.Path, http.StatusBadRequest)
 	}
@@ -141,25 +121,27 @@ func (s *friendService) serveRTA(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// friendTargets opens one Xbox client and checks that the resolver releases it.
+func friendTargets(t *testing.T, fixture *friendService) targetServices {
+	t.Helper()
+	xbl := testxbox.New(t, fixture)
+	t.Cleanup(func() {
+		request, _ := http.NewRequest(http.MethodGet, "https://sessiondirectory.xboxlive.com/closed", nil)
+		if _, err := xbl.HTTPClient().Do(request); !errors.Is(err, net.ErrClosed) {
+			t.Errorf("Xbox client still open: %v", err)
+		}
+	})
+	return targetServices{xbox: func(context.Context, *authcache.Account) (*xsapi.Client, error) { return xbl, nil }}
+}
+
 func TestFriendTargetRetainsXboxUntilAfterLeaving(t *testing.T) {
 	for _, fail := range []bool{false, true} {
 		t.Run(fmt.Sprint(fail), func(t *testing.T) {
-			service := &friendService{fail: fail, world: p2p.World{OwnerID: "456", HostName: "Host", MemberCount: 1, BroadcastSetting: p2p.BroadcastSettingFriendsOfFriends, TransportLayer: p2p.TransportLayerNetherNet, Joinability: p2p.JoinabilityFriends, Nonces: map[string]string{"123": "fixture-nonce"}, SupportedConnections: []p2p.Connection{{Type: p2p.ConnectionTypeSignalingOverJSONRPC, PlayerMessagingID: uuid.New(), NetherNetID: p2p.NetherNetID(uuid.NewString())}}}}
-			server := httptest.NewServer(service)
-			defer server.Close()
-			local, _ := url.Parse(server.URL)
-			key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-			if err != nil {
-				t.Fatal(err)
-			}
-			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			peer := testxbox.Peer()
+			service := &friendService{fail: fail, worlds: []p2p.World{peer}}
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 			defer cancel()
-			xbl, err := (xsapi.ClientConfig{RTAMode: xsapi.RTALazy, HTTPClient: &http.Client{Transport: friendTransport{local: local}}, Logger: slog.New(slog.DiscardHandler)}).New(ctx, friendTokens{key: key})
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer xbl.Close()
-			target, err := resolveFriendWorld(ctx, "456", xbl, nil, slog.New(slog.DiscardHandler))
+			target, err := friendTargets(t, service).resolveFriendTarget(ctx, "friend_xuid/456", nil, slog.New(slog.DiscardHandler), nil, nil)
 			if fail {
 				if err == nil {
 					t.Fatal("failed listing returned a target")
@@ -167,6 +149,14 @@ func TestFriendTargetRetainsXboxUntilAfterLeaving(t *testing.T) {
 			} else {
 				if err != nil {
 					t.Fatal(err)
+				}
+				var data login.ClientData
+				target.clientData(&data)
+				if data.Nonce != "fixture-nonce" || target.address != peer.SupportedConnections[0].Address() {
+					t.Errorf("wrong login nonce %q or address %q", data.Nonce, target.address)
+				}
+				if target.friendDestination != bridgecontract.FriendDestinationWorld {
+					t.Errorf("friend destination = %q", target.friendDestination)
 				}
 				if got := fmt.Sprint(service.observed()); got != "[subscribe join]" {
 					t.Fatalf("resolved lifecycle = %s", got)
@@ -178,9 +168,135 @@ func TestFriendTargetRetainsXboxUntilAfterLeaving(t *testing.T) {
 					t.Fatalf("closed lifecycle = %s", got)
 				}
 			}
-			request, _ := http.NewRequestWithContext(ctx, http.MethodGet, "https://sessiondirectory.xboxlive.com/closed", nil)
-			if _, err := xbl.HTTPClient().Do(request); !errors.Is(err, net.ErrClosed) {
-				t.Fatalf("Xbox client still open: %v", err)
+		})
+	}
+}
+
+func TestFriendRealmUsesMemberXUIDAndPreservesRealmErrors(t *testing.T) {
+	for _, status := range []int{http.StatusOK, http.StatusForbidden} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			realm := p2p.World{
+				OwnerID: "789", HostName: "Owner", RealmID: 42, WorldName: "Realm",
+				MemberCount: 2, BroadcastSetting: p2p.BroadcastSettingFriendsOfFriends,
+			}
+			experience := p2p.World{ExperienceID: uuid.New(), ExperienceWorldID: uuid.New(), FriendID: "playfab"}
+			fixture := &friendService{worlds: []p2p.World{testxbox.Peer(), experience, realm}}
+			server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				fixture.record(r.Method + " " + r.URL.Path)
+				w.WriteHeader(status)
+				_, _ = io.WriteString(w, `{"networkProtocol":"NETHERNET_JSONRPC","address":"121"}`)
+			}))
+			defer server.Close()
+			services := friendTargets(t, fixture)
+			services.realms = func(context.Context, *authcache.Account) (*realms.Client, error) {
+				return (&realms.Environment{ServiceURI: server.URL}).NewClient(testxbox.Tokens{}, server.Client())
+			}
+			var stage ConnectStage
+			ctx := withConnectProgress(t.Context(), func(p ConnectProgress) { stage = p.Stage })
+			target, err := services.resolveFriendTarget(ctx, "friend_xuid/456", nil, slog.Default(), nil, nil)
+			if stage != ConnectStageRealm || fmt.Sprint(fixture.observed()) != "[POST /worlds/42/join]" {
+				t.Fatalf("stage = %q, requests = %v, err = %v", stage, fixture.observed(), err)
+			}
+			if status == http.StatusForbidden {
+				var realmErr *realmJoinError
+				if target != nil || !errors.As(err, &realmErr) || !errors.Is(err, realms.ErrPlayerNotInRealm) {
+					t.Fatalf("Realm refusal = %v, target = %+v", err, target)
+				}
+				return
+			}
+			if err != nil || !target.realm || target.friendDestination != bridgecontract.FriendDestinationRealm || target.address != "121" || target.xbox != nil || target.friend != nil {
+				t.Fatalf("Realm target = %+v, err = %v", target, err)
+			}
+		})
+	}
+}
+
+func TestFriendExperienceUsesTheAdvertisedDestination(t *testing.T) {
+	const (
+		worldJoin      = "POST /api/v2.0/join/world/client"
+		friendJoin     = worldJoin + "?friendId=playfab"
+		experienceJoin = "POST /api/v2.0/join/experience"
+		jsonRPC        = `{"result":{"networkProtocol":"NETHERNET_JSONRPC","netherNetId":"888"}}`
+	)
+	experience := p2p.World{ExperienceID: uuid.New(), ExperienceWorldID: uuid.New(), FriendID: " playfab "}
+	noFriend, noWorld, idOnly := experience, experience, experience
+	noFriend.FriendID = ""
+	noWorld.ExperienceWorldID = uuid.Nil
+	idOnly.FriendID, idOnly.ExperienceWorldID = "", uuid.Nil
+	for _, tt := range []struct {
+		name                       string
+		activity                   p2p.World
+		request, response, address string
+	}{
+		{"HTTP", experience, friendJoin, `{"result":{"networkProtocol":"NETHERNET","ipV4Address":"localhost","port":19132,"netherNetId":"777"}}`, "localhost:19132"},
+		{"JSON-RPC", experience, friendJoin, jsonRPC, "888"},
+		{"no friend ID", noFriend, worldJoin, jsonRPC, "888"},
+		{"no world ID", noWorld, experienceJoin, jsonRPC, "888"},
+		{"experience only", idOnly, experienceJoin, jsonRPC, "888"},
+		{"missing", experience, friendJoin, `{"result":null}`, ""},
+		{"missing fallback assignment", idOnly, experienceJoin, `{"result":null}`, ""},
+		{"invalid ID", experience, friendJoin, `{"result":{"networkProtocol":"NETHERNET_JSONRPC","netherNetId":"bad"}}`, ""},
+		{"missing port", experience, friendJoin, `{"result":{"networkProtocol":"NETHERNET","ipV4Address":"localhost"}}`, ""},
+		{"unsupported", experience, friendJoin, `{"result":{"networkProtocol":"DEFAULT"}}`, ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			fixture := &friendService{worlds: []p2p.World{testxbox.Peer(), tt.activity}}
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				fixture.record(r.Method + " " + r.URL.RequestURI())
+				var body struct{ ExperienceID, WorldID uuid.UUID }
+				if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.ExperienceID != tt.activity.ExperienceID ||
+					body.WorldID != tt.activity.ExperienceWorldID {
+					t.Errorf("join = %s %+v, err = %v", r.URL, body, err)
+				}
+				_, _ = io.WriteString(w, tt.response)
+			}))
+			defer server.Close()
+			services := friendTargets(t, fixture)
+			services.gatherings = func(context.Context, *authcache.Account) (*gatherings.Client, error) {
+				u, _ := url.Parse(server.URL)
+				return (&gatherings.Environment{ServiceURI: u, HTTPClient: server.Client()}).New(testxbox.Tokens{}), nil
+			}
+			trust, relay := new(denyingTrust), new(joinRelay)
+			target, err := services.resolveFriendTarget(t.Context(), "friend_xuid/456", nil, slog.Default(), trust, relay)
+			if got := fmt.Sprint(fixture.observed()); got != "["+tt.request+"]" {
+				t.Fatalf("join requests = %s, err = %v", got, err)
+			}
+			if tt.address == "" {
+				if err == nil || target != nil {
+					t.Fatalf("invalid assignment returned %+v, err = %v", target, err)
+				}
+				return
+			}
+			if err != nil || target.friendDestination != bridgecontract.FriendDestinationExperience || target.address != tt.address || target.realm || target.friend != nil || target.xbox != nil {
+				t.Fatalf("experience target = %+v, err = %v", target, err)
+			}
+			if tt.name == "HTTP" {
+				network, ok := target.network.(addressedServerNetwork)
+				if !ok || network.ServerTrust != trust || network.relay != relay {
+					t.Fatalf("HTTP assignment lost trust or relay: %+v", target.network)
+				}
+			} else if _, ok := target.network.(scopedNetherNetNetwork); !ok {
+				t.Fatalf("JSON-RPC network = %T", target.network)
+			}
+		})
+	}
+}
+
+// Rechecking a stale card must not join a hidden world or a different host.
+func TestFriendTargetRequiresAStillListedWorld(t *testing.T) {
+	peer := testxbox.Peer()
+	invite, empty, other, invalid, stranger := peer, peer, peer, peer, peer
+	invite.BroadcastSetting = p2p.BroadcastSettingInviteOnly
+	empty.MemberCount = 0
+	other.OwnerID, other.BroadcastSetting = "999", p2p.BroadcastSettingFriendsOfFriends
+	invalid.SupportedConnections = nil
+	stranger.OwnerID = "789"
+	fixture := &friendService{worlds: []p2p.World{invite, empty, other, invalid, stranger}}
+	for _, xuid := range []string{"456", "789"} {
+		t.Run(xuid, func(t *testing.T) {
+			target, err := friendTargets(t, fixture).resolveFriendTarget(t.Context(), friendTargetPrefix+xuid, nil, slog.Default(), nil, nil)
+			if err == nil || !strings.Contains(err.Error(), "no longer joinable") || target != nil || len(fixture.observed()) != 0 {
+				t.Fatalf("target = %+v, err = %v, events = %v", target, err, fixture.observed())
 			}
 		})
 	}

@@ -4,6 +4,7 @@ use super::MenuRuntime;
 use launcher::menu::{
     MenuAction, MenuScreen,
     auth::{AccountIntent, AuthState},
+    social::FeedStatus,
     view::{JoinStage, MenuProfile, SavedServer},
 };
 
@@ -37,6 +38,7 @@ impl MenuRuntime {
         });
         self.catalog.servers.replace(servers);
         self.catalog.retain_saved_avatars();
+        self.catalog.social.settle_without_core(FeedStatus::Failed);
         self.display.gui_scale_preference = None;
         self.display.gui_scale = gui_scale;
         self.account.control_auth = Some(AuthState::SignedOut);
@@ -161,7 +163,10 @@ impl MenuRuntime {
             MenuAction::AddAccount | MenuAction::SwitchAccount(_) => {
                 self.show_notice("Sign out before using another account in this browser tab.");
             }
-            MenuAction::PlayRealm(_) | MenuAction::PlayFriend(_) => {
+            MenuAction::PlayRealm(_)
+            | MenuAction::PlayFriend(_)
+            | MenuAction::JoinSocialFriend(_)
+            | MenuAction::JoinWorldInvite(_) => {
                 self.show_notice(SERVICE_JOINS_UNAVAILABLE);
             }
             _ => return false,

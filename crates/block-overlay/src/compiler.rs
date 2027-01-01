@@ -6,18 +6,24 @@ use assets::material_keys::MaterialKeys;
 
 mod bindings;
 mod condition;
+mod culling;
 mod fences;
 mod items;
 pub use items::compile_block_item_overlay;
 mod geometry_inputs;
+mod uv_lock;
 use pack_compile_input::CROSS_IDENTIFIER as CROSS;
 use pack_compiler::block_geometry as geometry;
 mod legacy;
 mod materials;
 mod pbr;
+mod quads;
 use materials::cube_blends;
 #[cfg(any(test, feature = "test-support"))]
 pub use pbr::SURFACE_BUDGET_LIMIT;
+#[cfg(test)]
+use quads::nearest_face;
+use quads::{preserves_unit_cube, quantize, rotate_face_inverse};
 mod storage;
 mod texture_admission;
 mod textures;
@@ -31,16 +37,16 @@ use std::{
 };
 
 use assets::{
-    BlockFlags, BlockOverlay, BlockVisual, ContributorRole, LightProperties,
-    MODEL_QUAD_FLAG_TWO_SIDED, Material, MaterialOverride, ModelQuad, ModelTemplate, NO_ANIMATION,
-    NO_MODEL_TEMPLATE, TextureArray, TextureMip, TextureRef, VisualKind, VisualSupport,
+    BlockFlags, BlockOverlay, BlockVisual, ContributorRole, LightProperties, Material,
+    MaterialOverride, ModelTemplate, NO_ANIMATION, NO_MODEL_TEMPLATE, TextureArray, TextureMip,
+    TextureRef, VisualKind, VisualSupport,
 };
 use protocol::{CustomBlocks, CustomVisualComponents};
 use resource_pack::LayeredPackView;
 
 use self::{
     condition::StateVisual,
-    geometry::{FACE_NAMES, FaceQuad, Geometry},
+    geometry::{FACE_NAMES, Geometry},
     geometry_inputs::geometry_catalog,
     textures::{TextureCatalog, admit_static_rectangle, source_mip_chain},
 };
@@ -155,12 +161,13 @@ pub fn compile_block_overlay_with_textures(
             )
         })
         .filter_map(|components| components.geometry.as_deref())
-        .filter(|identifier| !identifier.starts_with("minecraft:"))
+        .filter(|identifier| !matches!(*identifier, FULL_BLOCK | FULL_BLOCK_V1 | CROSS))
         .collect::<HashSet<_>>();
     let max_layers = (max_texture_array_layers as usize).min(MAX_OVERLAY_LAYERS);
     let texture_policy = terrain_texture_policy();
     let mut catalog = TextureCatalog::reusing(view, vanilla_keys, shared);
     catalog.texture_policy = texture_policy;
+    let culling = culling::CullingRules::new(view, blocks);
     let geometries = geometry_catalog(view, &wanted);
     let mut builder = Builder {
         catalog,
@@ -183,6 +190,7 @@ pub fn compile_block_overlay_with_textures(
         texture_policy,
         max_layers,
         slots: TextureSlots::default(),
+        culling,
         materials: HashMap::new(),
         state_masks: bindings::StateMasks::default(),
         legacy_faces: false,
@@ -203,6 +211,7 @@ pub fn compile_block_overlay_with_textures(
         ..assets::Material::unvaried()
     });
     for (block_index, block) in blocks.blocks.iter().enumerate() {
+        builder.culling.enter_block();
         if block.visual.materialization_disabled {
             builder.gaps.incomplete_state_identities += (blocks.blocks.len() - block_index) as u32;
             break;
@@ -343,6 +352,7 @@ struct Builder<'a> {
     texture_policy: TexturePolicy,
     max_layers: usize,
     slots: TextureSlots,
+    culling: culling::CullingRules,
     /// Admitted materials by texture key, flags, AO exponent bits and raw mask references.
     materials: HashMap<(String, u32, u32, [u32; 3]), u32>,
     /// Mask textures bindings assign to the state being pushed.
@@ -399,6 +409,9 @@ impl Builder<'_> {
             }
         }
         self.overlay.visuals.push(visual);
+        self.overlay
+            .cull_groups
+            .extend(self.culling.group(&state.components));
         self.overlay.light_properties.push(light);
     }
 
@@ -417,19 +430,20 @@ impl Builder<'_> {
             return *visual;
         }
         let checkpoint = self.texture_checkpoint();
-        // Quarter turns keep a full cube; positive scale and translation move its faces. A
-        // reflecting or zero scale would turn model faces inside out, so it stays a cube.
-        let cube_transform = preserves_unit_cube(components)
-            || components
-                .transformation
-                .is_some_and(|transform| transform.scale.iter().any(|&axis| axis <= 0.0));
+        // Reflected or collapsed opaque cubes use the existing cube fallback, including
+        // when the pack names a geometry culling rule.
+        let cube_fallback = components
+            .transformation
+            .is_some_and(|transform| transform.scale.iter().any(|&axis| axis <= 0.0));
         let visual = match components.geometry.as_deref() {
             // Blending cubes take the model path: each face keeps its own render layer, and
             // blended faces stay drawn against identical neighbours.
             None | Some(FULL_BLOCK | FULL_BLOCK_V1)
                 if components.random_offset.is_none()
-                    && cube_transform
-                    && !cube_blends(components) =>
+                    && !cube_blends(components)
+                    && (cube_fallback
+                        || (preserves_unit_cube(components)
+                            && !self.culling.applies_to_full_block(components))) =>
             {
                 self.cube(components)
             }
@@ -522,16 +536,11 @@ impl Builder<'_> {
         let mut quads = Vec::new();
         let mut first_material = None;
         let mut failed = false;
+        let mut opaque = true;
         let shown = geometry
             .cubes
             .iter()
-            .filter(|cube| !hidden_bones.iter().any(|bone| **bone == *cube.bone))
-            .collect::<Vec<_>>();
-        // A geometry with no cubes draws nothing: pack-authored null markers
-        // pair cubeless geometry with a null texture to hide a state.
-        if shown.is_empty() {
-            return invisible_visual();
-        }
+            .filter(|cube| !hidden_bones.iter().any(|bone| **bone == *cube.bone));
         for cube in shown {
             for (mut face_quad, instance) in cube.quads() {
                 if components.geometry.as_deref() == Some(FULL_BLOCK_V1)
@@ -548,21 +557,29 @@ impl Builder<'_> {
                 {
                     face_quad.uvs.rotate_left(2);
                 }
-                let (material, _, two_sided) =
+                uv_lock::apply(&mut face_quad, cube, geometry.texture_size, components);
+                let (material, flags, two_sided) =
                     self.face_material(components, FACE_NAMES[face_quad.face], instance, 0);
+                opaque &= flags == 0;
                 // Failed quads keep the diagnostic material so the model
                 // still renders; one missing texture never sinks the mesh.
                 failed |= material == DIAGNOSTIC_MATERIAL;
                 first_material.get_or_insert(material);
-                if let Some(quad) = quantize(&face_quad, geometry, components, material, two_sided)
+                if let Some(mut quad) =
+                    quantize(&face_quad, geometry, components, material, two_sided)
                 {
+                    self.culling
+                        .apply(&mut quad, components, cube, face_quad.face);
                     quads.push(quad);
                 }
             }
         }
-        let Some(material) = first_material.filter(|_| !quads.is_empty()) else {
-            return diagnostic_visual();
+        let Some(material) = first_material else {
+            return invisible_visual();
         };
+        if quads.is_empty() {
+            return diagnostic_visual();
+        }
         if failed {
             self.gaps.missing_textures += 1;
         }
@@ -590,7 +607,7 @@ impl Builder<'_> {
         BlockVisual {
             native_material: assets::native_material::NativeMaterialFacts::Unresolved,
             faces: [material; 6],
-            flags: BlockFlags::empty(),
+            flags: self.culling.full_block_flags(components, opaque),
             kind: VisualKind::Model,
             support: VisualSupport::VanillaFallback,
             contributor_role: ContributorRole::Primary,
@@ -812,7 +829,7 @@ fn diagnostic_visual() -> BlockVisual {
     BlockVisual::diagnostic(BlockFlags::empty(), ContributorRole::Primary)
 }
 
-/// A cubeless model or one whose bone visibility hides every cube draws nothing.
+/// A model without visible faces draws nothing.
 fn invisible_visual() -> BlockVisual {
     BlockVisual {
         kind: VisualKind::Invisible,
@@ -834,162 +851,6 @@ fn diagnostic_pixels(tile: u32) -> Box<[u8]> {
         })
         .collect()
 }
-
-/// Maps a face through quarter-turn rotations applied X, then Y, then Z.
-fn rotate_face(face: usize, rotation: [i32; 3]) -> usize {
-    let mut normal = FACE_NORMALS[face];
-    for (axis, turns) in rotation.into_iter().enumerate() {
-        for _ in 0..turns.rem_euclid(4) {
-            normal = block_transform::rotation::rotate_quarter(normal, axis);
-        }
-    }
-    FACE_NORMALS
-        .iter()
-        .position(|candidate| *candidate == normal)
-        .unwrap_or(face)
-}
-
-fn rotate_face_inverse(face: usize, rotation: [i32; 3]) -> usize {
-    (0..6)
-        .find(|&source| rotate_face(source, rotation) == face)
-        .unwrap_or(face)
-}
-
-const FACE_NORMALS: [[i32; 3]; 6] = [
-    [-1, 0, 0],
-    [1, 0, 0],
-    [0, -1, 0],
-    [0, 1, 0],
-    [0, 0, -1],
-    [0, 0, 1],
-];
-
-/// Quarter turns leave a unit cube's boundary unchanged.
-fn preserves_unit_cube(components: &CustomVisualComponents) -> bool {
-    components
-        .transformation
-        .is_none_or(|transform| transform.scale == [1.0; 3] && transform.translation == [0.0; 3])
-}
-
-/// Applies the block transformation about the block centre and converts to
-/// carrier fixed point: 1/256 block positions and 1/4096 tile UVs.
-fn quantize(
-    quad: &FaceQuad,
-    geometry: &Geometry,
-    components: &CustomVisualComponents,
-    material: u32,
-    two_sided: bool,
-) -> Option<ModelQuad> {
-    let transform = components.transformation;
-    let mut positions = [[0i16; 3]; 4];
-    for (slot, corner) in positions.iter_mut().zip(quad.positions) {
-        let mut point = corner.map(|value| value - 8.0);
-        if let Some(transform) = transform {
-            point = transform.apply(point);
-        }
-        for axis in 0..3 {
-            let fixed = ((point[axis] + 8.0) * 16.0).round();
-            if !fixed.is_finite() || fixed.abs() > f32::from(i16::MAX) {
-                return None;
-            }
-            slot[axis] = fixed as i16;
-        }
-    }
-    let mut uvs = [[0u16; 2]; 4];
-    for (slot, uv) in uvs.iter_mut().zip(quad.uvs) {
-        for axis in 0..2 {
-            let fixed = (uv[axis] / geometry.texture_size[axis] * 4096.0).round();
-            slot[axis] = fixed.clamp(0.0, f32::from(u16::MAX)) as u16;
-        }
-    }
-    if quad.rotated {
-        let sided = if two_sided {
-            MODEL_QUAD_FLAG_TWO_SIDED
-        } else {
-            0
-        };
-        return Some(ModelQuad {
-            positions,
-            uvs,
-            material,
-            flags: nearest_face(&positions).map_or(0, |face| MODEL_FACE_FLAGS[face]) | sided,
-        });
-    }
-    let face = rotate_face(
-        quad.face,
-        transform.map_or([0; 3], |transform| transform.rotation),
-    );
-    let normal = FACE_NORMALS[face];
-    let axis = normal
-        .iter()
-        .position(|&component| component != 0)
-        .unwrap_or(0);
-    let boundary = if normal[axis] < 0 { 0 } else { 256 };
-    // Only a quad lying wholly within the neighbour's face can be hidden by that neighbour.
-    let on_boundary = positions.iter().all(|corner| {
-        (0..3).all(|other| {
-            let value = i32::from(corner[other]);
-            if other == axis {
-                value == boundary
-            } else {
-                (0..=256).contains(&value)
-            }
-        })
-    });
-    let face_flag = MODEL_FACE_FLAGS[face];
-    // Displaced surfaces can be exposed beside an undisplaced neighbour.
-    let mut flags = face_flag
-        | if on_boundary && components.random_offset.is_none() {
-            face_flag << 4
-        } else {
-            0
-        };
-    if two_sided {
-        flags |= MODEL_QUAD_FLAG_TWO_SIDED;
-    }
-    if matches!(
-        components.geometry.as_deref(),
-        None | Some(FULL_BLOCK | FULL_BLOCK_V1)
-    ) && components
-        .random_offset
-        .is_none_or(block_transform::random_offset::RandomOffsetComponent::is_always_zero)
-        && preserves_unit_cube(components)
-    {
-        flags |= assets::MODEL_QUAD_FLAG_CUBE_LIGHTING;
-    }
-    Some(ModelQuad {
-        positions,
-        uvs,
-        material,
-        flags,
-    })
-}
-
-/// The block face a turned quad looks towards most, which its light is sampled across.
-fn nearest_face(positions: &[[i16; 3]; 4]) -> Option<usize> {
-    let edge = |corner: usize| -> [i64; 3] {
-        std::array::from_fn(|axis| {
-            i64::from(positions[corner][axis]) - i64::from(positions[0][axis])
-        })
-    };
-    let (a, b) = (edge(1), edge(3));
-    let normal = [
-        a[1] * b[2] - a[2] * b[1],
-        a[2] * b[0] - a[0] * b[2],
-        a[0] * b[1] - a[1] * b[0],
-    ];
-    let towards = |face: usize| -> i64 {
-        (0..3)
-            .map(|axis| normal[axis] * i64::from(FACE_NORMALS[face][axis]))
-            .sum()
-    };
-    (0..FACE_NORMALS.len())
-        .max_by_key(|&face| towards(face))
-        .filter(|&face| towards(face) > 0)
-}
-
-/// Model quad face codes (`1..=6` = down/up/west/east/north/south) by face index.
-const MODEL_FACE_FLAGS: [u32; 6] = [3, 4, 1, 2, 5, 6];
 
 #[cfg(test)]
 mod tests;

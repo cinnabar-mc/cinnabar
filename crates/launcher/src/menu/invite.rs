@@ -33,7 +33,7 @@ pub enum Section {
 }
 
 impl Section {
-    fn holds(self, friend: &Friend) -> bool {
+    pub(super) fn holds(self, friend: &Friend) -> bool {
         friend.online == (self == Self::Online)
     }
 }

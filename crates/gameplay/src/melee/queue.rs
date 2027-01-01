@@ -30,6 +30,7 @@ pub(super) enum Work {
     Predicted {
         tick: u64,
         payload: Box<SurvivalTickPayload>,
+        deferred_swing: Option<u64>,
     },
     /// A refused block press whose actions wait for their own unsent tick.
     Refused {

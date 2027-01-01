@@ -353,6 +353,19 @@ func TestConnectJoinsGatheringsAtConnectTime(t *testing.T) {
 	if err := f.service.Connect(context.Background(), control.TargetGathering, id.String()); err == nil {
 		t.Fatal("a NetherNet assignment without an ID or host was selected")
 	}
+	for _, assignment := range []*gatherings.Address{
+		nil,
+		{NetworkProtocol: realms.NetworkProtocolNetherNetJSONRPC},
+		{NetworkProtocol: realms.NetworkProtocolNetherNetJSONRPC, NetherNetID: "invalid"},
+		{NetworkProtocol: "unknown"},
+	} {
+		f.service.cfg.JoinGathering = func(context.Context, *authcache.Account, uuid.UUID) (*gatherings.Address, error) {
+			return assignment, nil
+		}
+		if _, err := f.service.Target(t.Context(), control.TargetGathering, id.String()); err == nil {
+			t.Fatalf("accepted invalid gathering assignment %+v", assignment)
+		}
+	}
 	if err := f.service.Connect(context.Background(), control.TargetGathering, "not-a-uuid"); !errors.Is(err, control.ErrInvalidTarget) {
 		t.Fatalf("malformed experience ID err = %v", err)
 	}

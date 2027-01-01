@@ -253,23 +253,35 @@ fn sky_towards(
 /// including filtered texels on either side of the quad edge and every moon phase cell.
 #[test]
 fn coverage_skip_matches_compositing_uncovered_sprites() {
-    let Some(gpu) = Gpu::for_fixture("coverage_skip_matches_compositing_uncovered_sprites") else {
-        return;
-    };
     let shipped = include_str!("../../src/atmosphere.wesl");
     // Without its line ending, which a Windows checkout may store as CRLF.
     let skip = "if (mapping.z == 0.0) { return vec4(0.0); }";
+    let unmasked = "return tint_to_gamma(sampled);";
     assert_eq!(
         shipped.matches(skip).count(),
         2,
         "sun and moon skip uncovered pixels"
     );
-    let composited = shader_source::standalone(&shipped.replace(skip, ""), &[]);
+    assert_eq!(
+        shipped.matches(unmasked).count(),
+        2,
+        "sun and moon return gamma-space samples only inside the quad"
+    );
+    let composited = shader_source::standalone(
+        &shipped.replace(skip, "").replace(
+            unmasked,
+            "let gamma = tint_to_gamma(sampled); return vec4(gamma.rgb, gamma.a * mapping.z);",
+        ),
+        &[],
+    );
     let shipped = shader_source::standalone(shipped, &[]);
     assert_ne!(
         shipped, composited,
         "the comparison shader composites uncovered pixels"
     );
+    let Some(gpu) = Gpu::for_fixture("coverage_skip_matches_compositing_uncovered_sprites") else {
+        return;
+    };
     let sun = |frame: &AtmosphereFrame| Vec3::from(frame.sun_direction());
     let moon = |frame: &AtmosphereFrame| -Vec3::from(frame.sun_direction());
     let mut views = Vec::new();

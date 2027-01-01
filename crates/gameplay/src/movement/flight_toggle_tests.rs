@@ -31,16 +31,31 @@ fn tick(
     jump: ActionPhase,
     intent: ModeIntent,
 ) -> PhysicsMovementSample {
+    tick_with_controls(physics, forward, Default::default(), intent, [jump, UP])
+}
+
+/// Samples both vertical controls together, including the tick that ends flight.
+fn tick_with_controls(
+    physics: &mut LocalPhysicsController,
+    forward: f64,
+    input_mode: protocol::PlayerInputMode,
+    intent: ModeIntent,
+    [jump, sneak]: [ActionPhase; 2],
+) -> PhysicsMovementSample {
     let frame = physics.advance_with_context(
         TICK,
         MovementInput {
             forward,
             jumping: jump.held,
+            sneaking: sneak.held,
             ..Default::default()
         },
         PhysicsSampleContext {
+            input_mode,
             input: super::super::TickInput {
                 jump,
+                sneak,
+                sneak_down: sneak.held,
                 ..Default::default()
             },
             mode_intent: intent,
@@ -80,6 +95,173 @@ fn flight_flags(sample: &PhysicsMovementSample, previous: &PhysicsMovementSample
         has(flags, PlayerInputFlags::START_FLYING),
         has(flags, PlayerInputFlags::STOP_FLYING),
     ]
+}
+
+#[test]
+fn touch_flight_counts_fresh_presses_of_the_same_control() {
+    use protocol::PlayerInputMode::Touch;
+    let idle = [UP, UP];
+    let ascend = [HELD, UP];
+    let descend = [UP, HELD];
+    let both = [HELD, HELD];
+    for (buttons, stops) in [
+        (&[descend, idle, descend][..], true),
+        (&[descend, idle, idle, idle, idle, idle, descend], true),
+        (
+            &[descend, idle, idle, idle, idle, idle, idle, descend],
+            false,
+        ),
+        (&[descend, descend, descend], false),
+        (&[ascend, idle, descend, idle, ascend], false),
+        (
+            &[ascend, idle, descend, idle, idle, idle, idle, idle, descend],
+            true,
+        ),
+        (&[descend, idle, both], false),
+        (&[both, idle, ascend], true),
+        (&[both, descend, idle, ascend], true),
+        (&[ascend, both, ascend, both], true),
+    ] {
+        let mut physics = grounded_controller();
+        let intent = abilities(1, true);
+        let mut previous = tick_with_controls(&mut physics, 0.0, Touch, intent, idle);
+        for (index, &press) in buttons.iter().enumerate() {
+            let sample = tick_with_controls(&mut physics, 0.0, Touch, intent, press);
+            let stopping = stops && index + 1 == buttons.len();
+            assert_eq!(
+                flight_flags(&sample, &previous),
+                [false, stopping],
+                "{buttons:?} tick {index}"
+            );
+            assert_eq!(sample.processed.mode == MovementMode::Flying, !stopping);
+            let flags = input_flags(&sample, HeldInput::from(&previous));
+            assert_eq!(has(flags, PlayerInputFlags::JUMP_DOWN), press[0].held);
+            assert_eq!(has(flags, PlayerInputFlags::DESCEND), press[1].held);
+            assert_eq!(has(flags, PlayerInputFlags::CHANGE_HEIGHT), press[1].held);
+            assert!(!has(flags, PlayerInputFlags::SNEAK_DOWN));
+            previous = sample;
+        }
+    }
+}
+
+#[test]
+fn touch_flight_does_not_count_sneak_held_through_takeoff() {
+    use protocol::PlayerInputMode::Touch;
+
+    let mut physics = grounded_controller();
+    let intent = abilities(1, false);
+    for jump in [UP, HELD, UP, HELD] {
+        tick_with_controls(&mut physics, 0.0, Touch, intent, [jump, HELD]);
+    }
+    assert_eq!(physics.mode(), MovementMode::Flying);
+
+    for (sneak, stop) in [
+        (HELD, false),
+        (UP, false),
+        (HELD, false),
+        (UP, false),
+        (HELD, true),
+    ] {
+        let sample = tick_with_controls(&mut physics, 0.0, Touch, intent, [UP, sneak]);
+        let flags = input_flags(&sample, HeldInput::default());
+        assert_eq!(has(flags, PlayerInputFlags::CHANGE_HEIGHT), sneak.held);
+        assert_eq!(has(flags, PlayerInputFlags::STOP_FLYING), stop);
+    }
+}
+
+#[test]
+fn touch_flight_reads_descend_from_the_packet_control_live_and_in_replay() {
+    use protocol::PlayerInputMode::Touch;
+
+    for (movement_press, packet_press) in [(true, false), (false, true)] {
+        let mut physics = grounded_controller();
+        let intent = abilities(1, true);
+        let anchor = tick_with_controls(&mut physics, 0.0, Touch, intent, [UP, UP]);
+        for (pressed, stop) in [(true, false), (false, false), (true, packet_press)] {
+            let frame = physics.advance_with_context(
+                TICK,
+                MovementInput {
+                    sneaking: pressed && movement_press,
+                    ..Default::default()
+                },
+                PhysicsSampleContext {
+                    input_mode: Touch,
+                    mode_intent: intent,
+                    input: crate::movement::TickInput {
+                        sneak_down: pressed && packet_press,
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                },
+                &VersionedFloor(1),
+            );
+            let [sample] = frame.samples.as_slice() else {
+                panic!("expected one completed tick")
+            };
+            let flags = input_flags(sample, HeldInput::default());
+            assert_eq!(
+                has(flags, PlayerInputFlags::CHANGE_HEIGHT),
+                pressed && packet_press
+            );
+            assert_eq!(has(flags, PlayerInputFlags::STOP_FLYING), stop);
+        }
+        let last = physics.state().unwrap().tick;
+        let plan = physics
+            .apply_correction(
+                crate::movement::PhysicsAnchor {
+                    network_position: anchor.position,
+                    tick: anchor.tick,
+                    on_ground: anchor.grounded_after_tick,
+                    velocity: None,
+                },
+                crate::movement::PhysicsCorrectionMode::ReplayIfRetained,
+                &VersionedFloor(1),
+            )
+            .unwrap();
+        assert!(matches!(
+            plan.outcome,
+            crate::movement::PhysicsCorrectionOutcome::Replayed {
+                replayed_ticks: 3,
+                ..
+            }
+        ));
+        let replayed = physics.sample_at(last).unwrap();
+        let flags = input_flags(replayed, HeldInput::default());
+        assert_eq!(has(flags, PlayerInputFlags::CHANGE_HEIGHT), packet_press);
+        assert_eq!(has(flags, PlayerInputFlags::STOP_FLYING), packet_press);
+    }
+}
+
+#[test]
+fn sneak_double_taps_outside_touch_flight_do_not_toggle_flight() {
+    use protocol::PlayerInputMode::{GamePad, Mouse, Touch};
+    for (mode, flying, spectator) in [
+        (Touch, false, false),
+        (Mouse, true, false),
+        (GamePad, true, false),
+        (Touch, true, true),
+    ] {
+        let mut physics = grounded_controller();
+        let intent = ModeIntent {
+            spectator,
+            ..abilities(1, flying)
+        };
+        for sneak in [UP, HELD, UP, HELD] {
+            let sample = tick_with_controls(&mut physics, 0.0, mode, intent, [UP, sneak]);
+            assert_eq!(sample.processed.flight_request, None);
+            assert_eq!(sample.processed.mode == MovementMode::Flying, flying);
+            let flags = input_flags(&sample, HeldInput::default());
+            assert_eq!(
+                has(flags, PlayerInputFlags::DESCEND),
+                spectator && sneak.held
+            );
+            assert!(!has(flags, PlayerInputFlags::CHANGE_HEIGHT));
+            assert_eq!(
+                has(flags, PlayerInputFlags::SNEAK_DOWN),
+                !spectator && sneak.held
+            );
+        }
+    }
 }
 
 /// The server sees only per-tick `JumpDown`/`Jumping`, so taps between ticks cannot toggle flight.

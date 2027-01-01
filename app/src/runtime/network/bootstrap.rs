@@ -80,6 +80,7 @@ pub(super) fn apply(
     let NetworkControlEvent::Bootstrap {
         session_generation,
         identity,
+        friend_destination: _, // the session controller took it
         world: bootstrap,
         player_rotation,
         environment,

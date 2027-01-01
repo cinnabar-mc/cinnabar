@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -25,6 +26,7 @@ import (
 	"github.com/sandertv/gophertunnel/minecraft/protocol/login"
 	"github.com/sandertv/gophertunnel/minecraft/realms"
 	"github.com/sandertv/gophertunnel/minecraft/service"
+	"github.com/sandertv/gophertunnel/minecraft/service/gatherings"
 )
 
 // A raw NetherNet target names its signaling and ID: NetherNetTargetPrefix + signaling + "/" + id.
@@ -35,10 +37,11 @@ const (
 )
 
 const (
-	netherNetHTTPPrefix = NetherNetTargetPrefix + NetherNetSignalingHTTP + "/"
-	friendTargetPrefix  = bridgecontract.FriendTargetPrefix
-	realmTargetPrefix   = bridgecontract.RealmTargetPrefix
-	realmCodePrefix     = bridgecontract.RealmCodePrefix
+	netherNetHTTPPrefix     = NetherNetTargetPrefix + NetherNetSignalingHTTP + "/"
+	friendTargetPrefix      = bridgecontract.FriendTargetPrefix
+	worldInviteTargetPrefix = bridgecontract.WorldInviteTargetPrefix
+	realmTargetPrefix       = bridgecontract.RealmTargetPrefix
+	realmCodePrefix         = bridgecontract.RealmCodePrefix
 )
 
 // remoteServerNetwork is the network for a server named by host:port rather than found on the
@@ -164,6 +167,10 @@ type resolvedUpstreamTarget struct {
 	hostOffline     bool // offline only because this host accepts no online login; transfers log in online
 	lanFallback     bool // a LAN host that also admits self-signed login when account services fail
 	realm           bool // vanilla words a failed Realm join as its own
+
+	// friendDestination is the contract's FriendDestination a joined friend was playing; empty for
+	// any other target.
+	friendDestination string
 }
 
 // realmJoinError marks a failure while joining a Realm.
@@ -203,6 +210,13 @@ func (target *resolvedUpstreamTarget) close() error {
 	return joined
 }
 
+// targetServices opens only the clients needed for the selected activity.
+type targetServices struct {
+	xbox       func(context.Context, *authcache.Account) (*xsapi.Client, error)
+	realms     func(context.Context, *authcache.Account) (*realms.Client, error)
+	gatherings func(context.Context, *authcache.Account) (*gatherings.Client, error)
+}
+
 // resolveUpstreamTarget skips first-use trust only for a plain loopback host:port, which the player
 // or another loopback server chose. Other transfers and assignments use explicit signaling.
 func resolveUpstreamTarget(ctx context.Context, address string, account *authcache.Account, logger *slog.Logger, trust minecraft.ServerTrust, accountRelay *xboxRelay) (*resolvedUpstreamTarget, error) {
@@ -226,11 +240,14 @@ func resolveUpstreamTarget(ctx context.Context, address string, account *authcac
 		}
 		return target, err
 	}
+	services := targetServices{xbox: catalog.XboxClient, realms: catalog.RealmsClient, gatherings: catalog.GatheringsClient}
 	switch {
 	case strings.HasPrefix(lower, friendTargetPrefix):
-		return withRelay(resolveFriendTarget(resolveContext, address, account, logger))
+		return withRelay(services.resolveFriendTarget(resolveContext, address, account, logger, trust, relay))
+	case strings.HasPrefix(lower, worldInviteTargetPrefix):
+		return withRelay(services.resolveWorldInviteTarget(resolveContext, address, account, logger))
 	case strings.HasPrefix(lower, realmTargetPrefix), strings.HasPrefix(lower, realmCodePrefix):
-		return withRelay(resolveRealmTarget(resolveContext, address, account, logger))
+		return withRelay(services.resolveRealmTarget(resolveContext, address, account, logger))
 	case strings.HasPrefix(lower, NetherNetTargetPrefix):
 		return withRelay(resolveRawNetherNetTarget(resolveContext, address, account, logger, trust, relay))
 	case account != nil && isRawNetherNetAddress(address):
@@ -242,9 +259,10 @@ func resolveUpstreamTarget(ctx context.Context, address string, account *authcac
 	}
 }
 
-func resolveRealmTarget(ctx context.Context, address string, account *authcache.Account, logger *slog.Logger) (*resolvedUpstreamTarget, error) {
+// resolveRealmTarget marks both address lookup and subsequent login failures as Realm joins.
+func (s targetServices) resolveRealmTarget(ctx context.Context, address string, account *authcache.Account, logger *slog.Logger) (*resolvedUpstreamTarget, error) {
 	reportConnectStage(ctx, ConnectStageRealm)
-	target, err := lookupRealmTarget(ctx, address, account, logger)
+	target, err := s.lookupRealmTarget(ctx, address, account, logger)
 	if err != nil {
 		return nil, &realmJoinError{err: err}
 	}
@@ -252,8 +270,9 @@ func resolveRealmTarget(ctx context.Context, address string, account *authcache.
 	return target, nil
 }
 
-func lookupRealmTarget(ctx context.Context, address string, account *authcache.Account, logger *slog.Logger) (*resolvedUpstreamTarget, error) {
-	client, err := catalog.RealmsClient(ctx, account)
+// lookupRealmTarget resolves a Realm ID or invitation code to its signaling ID.
+func (s targetServices) lookupRealmTarget(ctx context.Context, address string, account *authcache.Account, logger *slog.Logger) (*resolvedUpstreamTarget, error) {
+	client, err := s.realms(ctx, account)
 	if err != nil {
 		return nil, err
 	}
@@ -287,7 +306,9 @@ func lookupRealmTarget(ctx context.Context, address string, account *authcache.A
 	return newNetherNetTarget(id, account, logger), nil
 }
 
-func resolveFriendTarget(ctx context.Context, address string, account *authcache.Account, logger *slog.Logger) (*resolvedUpstreamTarget, error) {
+// resolveFriendTarget refreshes activities at join time and names the kind it found on the target.
+// Only a P2P session retains the Xbox client.
+func (s targetServices) resolveFriendTarget(ctx context.Context, address string, account *authcache.Account, logger *slog.Logger, trust minecraft.ServerTrust, relay *joinRelay) (found *resolvedUpstreamTarget, err error) {
 	xuid := strings.TrimSpace(address[len(friendTargetPrefix):])
 	if separator := strings.IndexByte(xuid, ':'); separator >= 0 {
 		xuid = xuid[:separator]
@@ -295,54 +316,122 @@ func resolveFriendTarget(ctx context.Context, address string, account *authcache
 	if xuid == "" {
 		return nil, fmt.Errorf("invalid friend target %q", address)
 	}
-	xbl, err := catalog.XboxClient(ctx, account)
+	xbl, err := s.xbox(ctx, account)
 	if err != nil {
 		return nil, err
 	}
-	return resolveFriendWorld(ctx, xuid, xbl, account, logger)
-}
-
-// resolveFriendWorld owns the Xbox client, handing it to the target only after a successful join.
-func resolveFriendWorld(ctx context.Context, xuid string, xbl *xsapi.Client, account *authcache.Account, logger *slog.Logger) (*resolvedUpstreamTarget, error) {
 	retained := false
 	defer func() {
 		if !retained {
 			_ = xbl.Close()
 		}
 	}()
-	worlds, err := p2p.NewClient(xbl).Worlds(ctx)
+	worlds, err := catalog.FriendWorlds(ctx, xbl)
 	if err != nil {
-		return nil, fmt.Errorf("request friend worlds: %w", err)
+		return nil, err
 	}
-	world := selectFriendWorld(worlds, xuid, xbl.UserInfo().XUID)
-	if world == nil {
+	index := slices.IndexFunc(worlds, func(w catalog.FriendWorld) bool { return w.Card.XUID == xuid })
+	if index < 0 {
 		return nil, fmt.Errorf("friend world %q is no longer joinable", xuid)
+	}
+	world, kind := worlds[index].World, worlds[index].Kind
+	defer func() {
+		if found != nil {
+			found.friendDestination = kind.Destination()
+		}
+	}()
+	switch kind {
+	case catalog.FriendRealm:
+		return s.resolveRealmTarget(ctx, realmTargetPrefix+strconv.FormatInt(world.RealmID, 10), account, logger)
+	case catalog.FriendExperience:
+		client, err := s.gatherings(ctx, account)
+		if err != nil {
+			return nil, err
+		}
+		var assignment *gatherings.Address
+		if world.ExperienceWorldID != uuid.Nil {
+			assignment, err = client.JoinFriend(ctx, world.ExperienceID, world.ExperienceWorldID, strings.TrimSpace(world.FriendID))
+		} else {
+			assignment, err = client.JoinExperience(ctx, world.ExperienceID)
+		}
+		if err != nil {
+			return nil, fmt.Errorf("join friend's experience: %w", err)
+		}
+		target, err := GatheringTarget(assignment)
+		if err != nil {
+			return nil, err
+		}
+		return resolveRawNetherNetTarget(ctx, target, account, logger, trust, relay)
 	}
 	session, err := world.Join(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("join friend world %q: %w", xuid, err)
 	}
+	target, err := joinedWorldTarget(session, xbl, account, logger)
+	if err != nil {
+		return nil, fmt.Errorf("join friend world %q: %w", xuid, err)
+	}
+	retained = true
+	return target, nil
+}
+
+// joinedWorldTarget dials a joined session's host with the login nonce it issued. The target then owns
+// the session and xbl; on failure only the session is closed.
+func joinedWorldTarget(session *p2p.Session, xbl *xsapi.Client, account *authcache.Account, logger *slog.Logger) (*resolvedUpstreamTarget, error) {
 	joined, err := p2p.ClientTargetFromSession(session)
 	if err != nil {
 		_ = session.Close()
-		return nil, fmt.Errorf("join friend world %q: %w", xuid, err)
+		return nil, err
 	}
 	target := newNetherNetTarget(joined.DialAddress(), account, logger)
 	target.clientData = joined.ApplyClientData
 	target.friend = joined
 	target.xbox = xbl
-	retained = true
 	return target, nil
 }
 
-// selectFriendWorld returns the owner's first world the friends tab lists for self, or nil.
-func selectFriendWorld(worlds []p2p.World, ownerXUID, self string) *p2p.World {
-	for index := range worlds {
-		if worlds[index].OwnerID == ownerXUID && catalog.FriendWorldListed(worlds[index], self) {
-			return &worlds[index]
-		}
+// resolveWorldInviteTarget joins the invited session, which needs no listing and so reaches
+// invite-only worlds.
+func (s targetServices) resolveWorldInviteTarget(ctx context.Context, address string, account *authcache.Account, logger *slog.Logger) (*resolvedUpstreamTarget, error) {
+	xbl, err := s.xbox(ctx, account)
+	if err != nil {
+		return nil, err
 	}
-	return nil
+	session, err := catalog.JoinWorldInvite(ctx, account, xbl, strings.TrimSpace(address[len(worldInviteTargetPrefix):]))
+	var target *resolvedUpstreamTarget
+	if err == nil {
+		target, err = joinedWorldTarget(session, xbl, account, logger)
+	}
+	if err != nil {
+		_ = xbl.Close()
+		return nil, fmt.Errorf("join world invite: %w", err)
+	}
+	return target, nil
+}
+
+// GatheringTarget returns an explicit signaling target so HTTP assignments retain server trust checks.
+func GatheringTarget(address *gatherings.Address) (string, error) {
+	if address == nil {
+		return "", errors.New("gathering returned no address")
+	}
+	switch protocol := realms.ParseNetworkProtocol(string(address.NetworkProtocol)); protocol {
+	case realms.NetworkProtocolDefault, "":
+		return "", errors.New("gathering assigned a RakNet server, which is no longer supported")
+	case realms.NetworkProtocolNetherNet:
+		host := strings.TrimSpace(address.IPv4Address)
+		if host == "" || address.Port == 0 {
+			return "", fmt.Errorf("%s assignment has no host or port", protocol)
+		}
+		return netherNetHTTPPrefix + net.JoinHostPort(host, strconv.Itoa(int(address.Port))), nil
+	case realms.NetworkProtocolNetherNetJSONRPC:
+		id := strings.TrimSpace(address.NetherNetID)
+		if !isRawNetherNetAddress(id) {
+			return "", errors.New("gathering assigned an invalid NetherNet ID")
+		}
+		return NetherNetTargetPrefix + NetherNetSignalingJSONRPC + "/" + id, nil
+	default:
+		return "", fmt.Errorf("unsupported gathering network protocol %q", address.NetworkProtocol)
+	}
 }
 
 // resolveRawNetherNetTarget dials nethernet/jsonrpc/<id> through Xbox signaling, or
@@ -416,7 +505,8 @@ func newNetherNetTarget(address string, account *authcache.Account, logger *slog
 
 // requiresAccount excludes HTTP targets because signed-out sessions can follow transfers.
 func requiresAccount(lower string) bool {
-	return strings.HasPrefix(lower, friendTargetPrefix) || strings.HasPrefix(lower, realmTargetPrefix) ||
+	return strings.HasPrefix(lower, friendTargetPrefix) || strings.HasPrefix(lower, worldInviteTargetPrefix) ||
+		strings.HasPrefix(lower, realmTargetPrefix) ||
 		strings.HasPrefix(lower, realmCodePrefix) ||
 		strings.HasPrefix(lower, NetherNetTargetPrefix) && !strings.HasPrefix(lower, netherNetHTTPPrefix)
 }

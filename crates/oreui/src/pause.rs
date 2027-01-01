@@ -23,7 +23,7 @@ const CAPTION_HEIGHT: f32 = CAPTION.line + 1.6;
 
 /// The compact card includes the wardrobe, and recording adds its save button.
 fn action_count(compact: bool, recording: bool) -> f32 {
-    3.0 + f32::from(u8::from(compact)) + f32::from(u8::from(recording))
+    4.0 + f32::from(u8::from(compact)) + f32::from(u8::from(recording))
 }
 
 fn recording(view: &MenuView) -> bool {
@@ -147,9 +147,15 @@ fn draw_layout(
     let button_height = action_height
         .min((bottom - vertical_pad - y - caption_height - gap * (count - 1.0)) / count);
     y += caption_height;
+    let social = super::friends::entry_label(view, "Cinnabar Social");
     for (label, variant, action) in [
         ("Resume game", Variant::Hero, MenuAction::PauseResume),
         ("Settings", Variant::Secondary, MenuAction::PauseSettings),
+        (
+            social.as_str(),
+            Variant::Secondary,
+            MenuAction::Navigate(MenuScreen::Friends),
+        ),
     ] {
         widgets::button(
             canvas,

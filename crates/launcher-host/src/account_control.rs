@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use launcher::menu::{
     auth::AuthState,
+    social::{FeedStatus, WorldInvite},
     view::{
         JoinStage, MenuFriendCard, MenuHome, MenuLanCard, MenuProfile, MenuRealmCard,
         MenuServerCard, ServerDetails, ServerTrustPrompt,
@@ -51,6 +52,10 @@ pub trait AccountControl {
     fn realms(&mut self) -> Option<Vec<MenuRealmCard>>;
     /// `friends_list.v1`: friend worlds, or `None` while unavailable.
     fn friends(&mut self) -> Option<Vec<MenuFriendCard>>;
+    /// How this account's latest `friends_list.v1` request ended.
+    fn friend_worlds_status(&mut self) -> FeedStatus {
+        FeedStatus::default()
+    }
     /// Browses the local network through `lan_worlds.v1` only while the Worlds tab shows.
     fn set_lan_worlds_visible(&mut self, _visible: bool) {}
     /// The latest `lan_worlds.v1` list, delivered once per change.
@@ -107,12 +112,21 @@ pub trait AccountControl {
     fn answer_server_trust(&mut self, _id: u64, _trusted: bool) {}
     /// Asks `friends_people.v1` for the account's Xbox friends off the frame.
     fn request_people(&mut self) {}
-    /// The friends the last request listed, or `Err` when it failed.
+    /// Whether Social shows those friends, which keeps the list fresh.
+    fn set_people_shown(&mut self, _shown: bool) {}
+    /// The friends the last request listed, or `Err` when it failed; delivered once per answer
+    /// and again when missing gamerpics arrive.
     fn people(&mut self) -> Option<Result<Vec<launcher::menu::invite::Friend>, ()>> {
         None
     }
     /// Sends each friend an invite to the hosted world through `world_invite.v1`, off the frame.
     fn send_invites(&mut self, _xuids: Vec<String>) {}
+    /// `world_invites.v1`: the pending invites, newest first, delivered once per answer.
+    fn world_invites(&mut self) -> Option<Vec<WorldInvite>> {
+        None
+    }
+    /// Hides an invite at once and dismisses it on Xbox off the frame.
+    fn dismiss_world_invite(&mut self, _invite: &WorldInvite) {}
     /// Queues invitation preview or acceptance on the dedicated account worker.
     fn request_realm_membership(&mut self, _ticket: u64, _code: String, _accept: bool) -> bool {
         false

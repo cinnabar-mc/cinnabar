@@ -1,5 +1,10 @@
 //! Mod-management commands and immutable Settings snapshots, independent of guest execution.
 
+/// Personal mods require runtime compilation, which iOS does not permit.
+pub const fn supported(platform: crate::graphics_backend::Platform) -> bool {
+    !matches!(platform, crate::graphics_backend::Platform::Ios)
+}
+
 /// The Mods tab's settings selector variable.
 pub const SECTION: &str = crate::menu::settings_sections::SettingSection::Mods
     .definition()

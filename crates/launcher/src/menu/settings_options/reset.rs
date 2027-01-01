@@ -4,8 +4,10 @@ use std::collections::BTreeMap;
 
 use super::{
     OptionPreference, SETTINGS_OPTIONS, SettingDefinition, SettingId, SettingsOptions,
-    bindings::{EXTRA_GAMEPAD, EXTRA_KEYS, GAMEPAD_BINDINGS, KEY_BINDINGS},
+    bindings::{ALL_KEYBOARD_EXTRAS, EXTRA_GAMEPAD, GAMEPAD_BINDINGS, KEY_BINDINGS},
     control_bindings::GAMEPAD_OFFSET,
+    full_keyboard,
+    keybindings::GAMEPAD_KEY_PREFIX,
     layout::VideoTab,
 };
 use crate::menu::settings_sections::SettingSection;
@@ -132,13 +134,6 @@ pub enum Reset {
 }
 
 impl Reset {
-    fn includes_mappings(self, gamepad: bool) -> bool {
-        match self {
-            Self::Settings(group) => group == SettingsGroup::All,
-            Self::Mappings { gamepad: device } => device == gamepad,
-        }
-    }
-
     /// Whether it restores `id`.
     pub fn restores(self, id: SettingId) -> bool {
         matches!(self, Self::Settings(group) if group.contains(&id.definition()))
@@ -170,7 +165,7 @@ pub enum UndoAction {
 pub struct Removed {
     values: Vec<OptionPreference>,
     /// Mappings are valid only as a device's whole set, so a device that lost any returns whole.
-    keys: Vec<(bool, BTreeMap<String, u16>)>,
+    keys: Vec<(Layout, BTreeMap<String, u16>)>,
     /// The Graphics API revision before the reset, if the reset changed the API in use.
     graphics_api_revision: Option<u64>,
 }
@@ -192,16 +187,55 @@ impl Removed {
     }
 }
 
-/// Row indices of one device's mappings, in display order.
+/// Only mappings belonging to the selected layout change together on reset or undo.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum Layout {
+    Keyboard,
+    FullKeyboard,
+    Gamepad,
+}
+
+impl Layout {
+    /// Classifies a persisted key, including macro triggers.
+    pub(super) fn contains(self, name: &str) -> bool {
+        let layout = if name.starts_with(GAMEPAD_KEY_PREFIX) {
+            Self::Gamepad
+        } else if name.starts_with(full_keyboard::PREFIX) {
+            Self::FullKeyboard
+        } else {
+            Self::Keyboard
+        };
+        layout == self
+    }
+}
+
+/// Row indices of one device's mappings, including hidden rows.
 pub fn binding_rows(gamepad: bool) -> std::ops::Range<usize> {
     if gamepad {
         GAMEPAD_OFFSET..GAMEPAD_OFFSET + GAMEPAD_BINDINGS.len() + EXTRA_GAMEPAD.len()
     } else {
-        0..KEY_BINDINGS.len() + EXTRA_KEYS.len()
+        0..KEY_BINDINGS.len() + ALL_KEYBOARD_EXTRAS.len()
     }
 }
 
 impl SettingsOptions {
+    /// Each keyboard layout owns separate mappings and shares one controller layout.
+    pub(super) fn layout(&self, gamepad: bool) -> Layout {
+        if gamepad {
+            Layout::Gamepad
+        } else if self.full_keyboard() {
+            Layout::FullKeyboard
+        } else {
+            Layout::Keyboard
+        }
+    }
+
+    /// Restores the active mapping list, including keyboard macro triggers.
+    pub fn reset_bindings(&mut self, gamepad: bool) {
+        let layout = self.layout(gamepad);
+        self.keys.retain(|name, _| !layout.contains(name));
+    }
+
     /// Restores the defaults `reset` covers and returns what that removed.
     pub fn reset(&mut self, reset: Reset) -> Removed {
         let mut removed = Removed::default();
@@ -216,16 +250,18 @@ impl SettingsOptions {
             removed.graphics_api_revision =
                 (self.graphics_api_revision != revision).then_some(revision);
         }
-        for gamepad in [false, true] {
-            if reset.includes_mappings(gamepad) {
-                let before = self.keys.clone();
-                self.reset_bindings(gamepad);
-                let keys: BTreeMap<_, _> = before
-                    .into_iter()
-                    .filter(|(name, _)| !self.keys.contains_key(name))
+        for layout in [Layout::Keyboard, Layout::FullKeyboard, Layout::Gamepad] {
+            let applies = match reset {
+                Reset::Settings(group) => group == SettingsGroup::All,
+                Reset::Mappings { gamepad } => layout == self.layout(gamepad),
+            };
+            if applies {
+                let keys: BTreeMap<_, _> = self
+                    .keys
+                    .extract_if(.., |name, _| layout.contains(name))
                     .collect();
                 if !keys.is_empty() {
-                    removed.keys.push((gamepad, keys));
+                    removed.keys.push((layout, keys));
                 }
             }
         }
@@ -239,8 +275,8 @@ impl SettingsOptions {
         for &preference in &removed.values {
             self.restore_option_preference(preference);
         }
-        for (gamepad, keys) in &removed.keys {
-            self.reset_bindings(*gamepad);
+        for (layout, keys) in &removed.keys {
+            self.keys.retain(|name, _| !layout.contains(name));
             self.keys
                 .extend(keys.iter().map(|(name, code)| (name.clone(), *code)));
         }

@@ -134,7 +134,12 @@ impl SettingsOptions {
 
     /// Scales the bundled chat font independently of any retired typeface preference.
     pub fn chat_font_scale(&self) -> f64 {
-        f64::from(self.value(SettingId::ChatFontSize)) / 10.0
+        f64::from(self.value(SettingId::ChatFontSize)) / 100.0
+    }
+
+    /// Scales each individual chat message's maximum width.
+    pub fn chat_message_max_width(&self) -> f64 {
+        f64::from(self.value(SettingId::ChatMessageMaxWidth)) / 100.0
     }
 
     /// Applies vanilla's one-decimal padding plus its nonzero epsilon.

@@ -459,6 +459,14 @@ closes_when = "Both match retail."
 
 # HUD
 [[gap]]
+id = "ui-hud-gamepad-prompts"
+kind = "unverified"
+gate = "P5.2-HUD"
+paths = ["crates/json-ui/src/hud.rs", "crates/client-ui/src/ui_runtime/presentation/forms/hud/semantic.rs"]
+summary = "Emote, Inventory and Drop lack a matched mobile controller capture, and prompts for targeting, offhand swaps and riding remain absent."
+closes_when = "Matched retail captures confirm the actions, icons and visibility after device, binding and context changes."
+
+[[gap]]
 id = "ui-hud-acceptance"
 kind = "unverified"
 gate = "P5.2-HUD"
@@ -729,7 +737,7 @@ id = "ui-form-acceptance"
 kind = "unverified"
 gate = "P5.6-FORMS"
 paths = ["crates/client-ui/src/ui_runtime/forms.rs", "crates/client-ui/src/ui_runtime/presentation/forms.rs"]
-summary = "Form navigation, validation, cancellation, responses, structured text, custom controls and scaling lack matched native views, including first-paint focus on custom, restyled and touch forms, touch-to-gamepad focus, confirmation over dismiss backdrops or mouse-only rows and during sliding entrances, same-frame clicks outside menus, focus recovery after a button animates away, dismissal under reply backpressure and extreme live forms."
+summary = "Form navigation, touch scrolling, validation, cancellation, responses, structured text, custom controls and scaling lack matched native views, including first-paint focus on custom, restyled and touch forms, touch-to-gamepad focus, confirmation over dismiss backdrops or mouse-only rows and during sliding entrances, same-frame clicks outside menus, focus recovery after a button animates away, dismissal under reply backpressure and extreme live forms."
 closes_when = "Matched views and responses pass."
 
 [[gap]]
@@ -914,8 +922,16 @@ id = "ui-menu-polish"
 kind = "unverified"
 gate = "P5.8-SETTINGS"
 paths = ["crates/oreui/src", "docs/oreui.md"]
-summary = "Menus lack matched captures, controller glyphs, Touch and Party services, locale shaping, hidden-tab animation, long-text clipping, inbox rich messages and friends search."
+summary = "Menus lack matched captures, controller glyphs, Touch and Party services, locale shaping, hidden-tab animation, long-text clipping and inbox rich messages."
 closes_when = "Each matches the chosen design or native reference."
+
+[[gap]]
+id = "ui-social-gamerpic-limit"
+kind = "provisional"
+gate = "P5.8-SETTINGS"
+paths = ["crates/client-ui/src/ui_runtime/presentation/menu_artwork.rs", "crates/oreui/src/friends.rs"]
+summary = "The Social drawer packs its first 64 gamerpics, so later friends keep a silhouette until a search narrows the list."
+closes_when = "Every visible friend's gamerpic draws in a full list."
 
 [[gap]]
 id = "ui-bed-and-death-screens"

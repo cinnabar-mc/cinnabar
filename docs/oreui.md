@@ -3,6 +3,8 @@
 Vanilla draws some screens with OreUI (a web UI bundle, `data/gui/dist/hbui`) instead of JSON-UI.
 Cinnabar organizes Settings into sidebar groups. Video opens on Overview, with tabs for
 Display, Performance, Graphics, Camera and HUD. Appearance groups menu and cosmetic settings.
+VSync is Off or On. iOS hides it and Variable Refresh Rate, because its surfaces are always
+synchronized.
 Press Ctrl+F to search. Select a result’s path to jump to its category, or adjust it in place.
 Hover over a setting or focus it to reveal its star. On touchscreens the star is always visible.
 Select the star to add the setting to Favorites. Saved stars stay gold until you select them again.
@@ -188,8 +190,7 @@ its typed inputs. The saved-accounts picker, which vanilla lacks, is an OreUI mo
   captures, full navigation, screenshot persistence, privacy/offline distinctions and achievement
   reward/progress metadata remain incomplete; see `profile-parity.md` and [the UI ledger](evidence/gates/ui.toml).
 - Inbox: matched captures, preference toggles, subscriber variants and rich message templates.
-- Friends drawer: search field (not interactive), tab icons, the People list (only friends
-  currently in worlds are known).
+- Social drawer: tab icons, and matched captures of its worlds, online and offline lists.
 - Create / edit world and templates: matched captures, compact choice dropdowns, functional
   Multiplayer, Cheats, pack and experiment tabs, Hardcore, Realm creation, and the
   "Leave Create New World?" prompt.

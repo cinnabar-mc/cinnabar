@@ -20,6 +20,8 @@ use client_packs::resource_packs::PackApplication;
 #[derive(Clone)]
 pub(crate) struct InteractionInput {
     pub edge: ActionEvent,
+    /// Whether a later edge of the same frame releases this button.
+    pub released: bool,
     pub context: CapturedContext,
 }
 
@@ -446,7 +448,7 @@ pub(crate) fn drain(world: &mut World, phase: DispatchPhase, windows: &mut Prima
     {
         world.remove_resource::<InteractionRuntime>();
         let mut context = None;
-        for edge in tail.iter().copied() {
+        for (index, edge) in tail.iter().copied().enumerate() {
             if accepted_work_pending(world)
                 || !world
                     .resource::<MovementTicker>()
@@ -484,6 +486,9 @@ pub(crate) fn drain(world: &mut World, phase: DispatchPhase, windows: &mut Prima
                 world,
                 InteractionInput {
                     edge,
+                    released: tail[index + 1..]
+                        .iter()
+                        .any(|later| later.action == edge.action && !later.pressed),
                     context: context.clone(),
                 },
             );

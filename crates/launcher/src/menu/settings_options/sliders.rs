@@ -57,14 +57,6 @@ pub fn format_number(format: &str, number: i32) -> String {
     format.replace("%s", &number.to_string()).replace("%%", "%")
 }
 
-/// How many shown units one saved unit of `id` is.
-const fn shown_scale(id: SettingId) -> i32 {
-    match id {
-        SettingId::ChatFontSize => 10,
-        _ => 1,
-    }
-}
-
 /// What `id`'s readout shows for `value`: its number and unit, or a word such as Unlimited.
 pub fn slider_label(
     id: SettingId,
@@ -72,7 +64,7 @@ pub fn slider_label(
     vsync: bool,
     word: &dyn Fn(&str) -> String,
 ) -> String {
-    let format = |value| format_number(&word(number_format(id)), value * shown_scale(id));
+    let format = |value| format_number(&word(number_format(id)), value);
     match id {
         SettingId::MaxFramerate => frame_rate_label(value, vsync, word),
         SettingId::FullDetailDistance => full_detail_label(value, &format),
@@ -95,18 +87,16 @@ pub const fn typed_range(id: SettingId) -> [i32; 2] {
         ],
         _ => {
             let option = id.definition();
-            let scale = shown_scale(id);
-            [option.min * scale, option.max * scale]
+            [option.min, option.max]
         }
     }
 }
 
 /// The number typing starts from; empty while the readout shows a word.
 pub fn typed_text(id: SettingId, value: i32) -> String {
-    let number = value * shown_scale(id);
     let [least, most] = typed_range(id);
-    if (least..=most).contains(&number) {
-        number.to_string()
+    if (least..=most).contains(&value) {
+        value.to_string()
     } else {
         String::new()
     }
@@ -116,9 +106,7 @@ pub fn typed_text(id: SettingId, value: i32) -> String {
 /// step. `None` when `text` holds no number.
 pub fn typed_value(id: SettingId, text: &str) -> Option<i32> {
     let [least, most] = typed_range(id);
-    let number = text.trim().parse::<i32>().ok()?.clamp(least, most);
-    let scale = shown_scale(id);
-    let value = (number + scale / 2) / scale;
+    let value = text.trim().parse::<i32>().ok()?.clamp(least, most);
     let option = id.definition();
     Some(match id {
         SettingId::GuiScale | SettingId::Msaa => value,
@@ -234,8 +222,8 @@ mod tests {
             (SettingId::EntityDistance, "73", Some(75)),
             (SettingId::FullDetailDistance, "1", Some(16)),
             (SettingId::FullDetailDistance, "41", Some(48)),
-            (SettingId::ChatFontSize, "124", Some(12)),
-            (SettingId::ChatFontSize, "126", Some(13)),
+            (SettingId::ChatFontSize, "124", Some(124)),
+            (SettingId::ChatMessageMaxWidth, "126", Some(126)),
             (SettingId::GuiScale, "0", Some(1)),
             (SettingId::GuiScale, "150", Some(150)),
             (SettingId::Gamma, "", None),
@@ -278,7 +266,8 @@ mod tests {
             (SettingId::MaxFramerate, 144, "144 FPS"),
             (SettingId::FieldOfView, 90, "90°"),
             (SettingId::Gamma, 50, "50%"),
-            (SettingId::ChatFontSize, 12, "120%"),
+            (SettingId::ChatFontSize, 124, "124%"),
+            (SettingId::ChatMessageMaxWidth, 126, "126%"),
             (SettingId::FullDetailDistance, 0, "Auto"),
             (SettingId::FullDetailDistance, 32, "32 chunks"),
             (SettingId::Msaa, 1, "Off"),

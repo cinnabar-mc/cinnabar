@@ -86,6 +86,7 @@ fn naming_one_subject_readies_every_selection_together() {
     let world = app.sub_app_mut(RenderApp).world_mut();
     world.init_resource::<render_scene::HandRigScene>();
     world.run_system_once(init_gpu).unwrap();
+    crate::hand_rig_render::insert_shader(&mut world.resource_mut::<PipelineCache>());
     let mut rig = Vec::new();
     world.resource_scope(|world, mut gpu: bevy::prelude::Mut<HandRigGpu>| {
         let view = WarmView {

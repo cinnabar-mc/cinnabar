@@ -6,7 +6,7 @@
 //! retained UI texture array's full-resolution art pages.
 
 use std::{
-    collections::{BTreeSet, HashMap, VecDeque},
+    collections::{BTreeSet, HashMap, HashSet, VecDeque},
     fs::File,
     io::{Cursor, Read},
     path::Path,
@@ -16,7 +16,7 @@ use std::{
 use crossbeam_channel::{Receiver, Sender};
 
 use image::{ImageReader, Limits, imageops::FilterType};
-use launcher::menu::server_list::ServerGroup;
+use launcher::menu::{invite::Section, server_list::ServerGroup};
 
 use super::UiPresentationRuntime;
 use ui::IconRef;
@@ -648,9 +648,11 @@ pub fn view_paths(view: &launcher::menu::MenuView) -> Vec<(String, u32)> {
     if view.screen == launcher::menu::MenuScreen::Profile {
         return profile_art(view);
     }
+    if view.screen == launcher::menu::MenuScreen::Friends {
+        return social_art(view);
+    }
     // The invite screen draws only its friends' gamerpics, online list first.
     if let Some(invite) = view.invite.as_deref() {
-        use launcher::menu::invite::Section;
         return [Section::Online, Section::Offline]
             .into_iter()
             .flat_map(|section| invite.section(section))
@@ -820,6 +822,27 @@ fn view_images(
         .filter_map(|index| view.local_worlds.get(index))
         .filter_map(|world| world.thumbnail.as_ref())
         .map(|thumbnail| (thumbnail.key.clone(), Arc::clone(&thumbnail.image)))
+        .collect()
+}
+
+/// Social's gamerpics once each in the drawer's order, so the rows it opens on fill first.
+fn social_art(view: &launcher::menu::MenuView) -> Vec<(String, u32)> {
+    let senders = view
+        .pending_world_invites()
+        .map(|invite| view.social.picture(&invite.xuid));
+    let hosts = view
+        .joinable_friend_worlds()
+        .map(|(_, world)| view.social.picture(&world.xuid));
+    let people = [Section::Online, Section::Offline]
+        .into_iter()
+        .flat_map(|section| view.social_people(section))
+        .map(|(_, friend)| friend.picture_path.as_str());
+    let mut queued = HashSet::new();
+    senders
+        .chain(hosts)
+        .chain(people)
+        .filter(|path| !path.is_empty() && queued.insert(*path))
+        .map(|path| (path.to_owned(), THUMBNAIL_SIDE))
         .collect()
 }
 

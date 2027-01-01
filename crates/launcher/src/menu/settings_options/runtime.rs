@@ -6,6 +6,7 @@ use super::{
     SMAA_OPTION, SettingsOptions,
 };
 use super::{SettingId, sliders::format_number};
+use crate::graphics_backend::Platform;
 use render_api::FrameRateLimit;
 use semantic_input::PerspectiveMode;
 
@@ -49,8 +50,11 @@ pub fn full_detail_label(value: i32, chunks: &dyn Fn(i32) -> String) -> String {
 }
 
 impl SettingsOptions {
-    /// The player's choice before any launch override.
+    /// The player's choice before any launch override; iOS surfaces are always synchronized.
     pub fn vsync(&self) -> render_api::VsyncMode {
+        if self.platform() == Platform::Ios {
+            return render_api::VsyncMode::On;
+        }
         render_api::VsyncMode::from_value(self.value(SettingId::Vsync))
     }
 
@@ -73,6 +77,8 @@ impl SettingsOptions {
         settings.video.horizontal_fov_degrees = self.value(SettingId::FieldOfView) as f32;
         settings.video.brightness = self.value(SettingId::Gamma) as f32 / 100.0;
         settings.video.distortion_scale = self.value(SettingId::ScreenDistortion) as f32 / 100.0;
+        settings.controls.keyboard_look_sensitivity =
+            self.value(SettingId::SmoothRotationSpeed) as f32 / 100.0;
         settings.controls.gamepad_look_sensitivity =
             self.value(SettingId::ControllerSensitivity) as f32 / 100.0;
         settings.controls.touch_look_sensitivity = (self.value(SettingId::TouchSensitivity) as f32
@@ -85,6 +91,7 @@ impl SettingsOptions {
         settings.video.vsync = self.vsync();
         settings.video.vrr =
             render_api::VrrPreference::from_value(self.value(super::VRR_OPTION.id));
+        settings.video.reflex = render_api::ReflexMode::from_value(self.value(SettingId::Reflex));
         settings.video.anti_aliasing_samples = self.value(SettingId::Msaa) as u32;
         settings.video.render_scale_percent = self.value(SettingId::RenderResolution) as u8;
         settings.video.upscaling =

@@ -42,11 +42,7 @@ pub(super) fn draw(
         };
     }
     account(canvas, view, bounds[0], portrait)?;
-    let friends = if view.friends.is_empty() {
-        "Friends".to_owned()
-    } else {
-        format!("Friends ({})", view.friends.len())
-    };
+    let friends = super::super::friends::entry_label(view, "Social");
     let inbox = if view.feeds.home.inbox_unread == 0 {
         "Inbox".to_owned()
     } else {

@@ -11,6 +11,7 @@ use budget_files::{BUDGET_DIR, Budgets, Counts, Measurement, Update};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
+    io::{self, Write},
     path::{Path, PathBuf},
     process::{Command, Stdio},
     time::{Duration, Instant},
@@ -348,17 +349,52 @@ fn discover(
     budgets: &Budgets,
 ) -> Result<Vec<BudgetTest>, DevtoolError> {
     let filter = format!("test(/(^|::){}/)", test_instructions::TEST_PREFIX);
-    let listing = output(
-        Command::new("cargo")
-            .args(["nextest", "list", "--locked", "--cargo-profile", profile])
-            .args(package_args(budgets))
-            .args(["--message-format", "json", "-E", &filter])
-            .current_dir(root)
-            // Shows Cargo's progress through the build.
-            .stderr(Stdio::inherit()),
-        "cargo nextest list",
-    )?;
-    parse_listing(&listing)
+    let mut command = Command::new("cargo");
+    command
+        .args(["nextest", "list", "--locked", "--cargo-profile", profile])
+        .args(package_args(budgets))
+        .args(["--message-format", "json", "-E", &filter])
+        .current_dir(root)
+        // Shows Cargo's progress through the build.
+        .stderr(Stdio::inherit());
+    let Some(messages_path) = std::env::var_os("CINNABAR_PERF_CARGO_MESSAGES") else {
+        return parse_listing(&output(&mut command, "cargo nextest list")?);
+    };
+    command.args(["--cargo-message-format", "json-render-diagnostics"]);
+    let stdout = output(&mut command, "cargo nextest list")?;
+    let (cargo_messages, listing) = split_listing(&stdout);
+    let tests = parse_listing(listing)?;
+    if let Some(messages) = cargo_messages
+        && let Err(error) = save_cargo_messages(Path::new(&messages_path), messages)
+    {
+        eprintln!("warning: could not save performance cache Cargo messages: {error}");
+    }
+    Ok(tests)
+}
+
+/// Nextest forwards Cargo's JSON lines before its compact listing. Only save a completed stream.
+fn split_listing(stdout: &str) -> (Option<&str>, &str) {
+    let Some((messages, listing)) = stdout.trim_end().rsplit_once('\n') else {
+        return (None, stdout);
+    };
+    let finished = messages
+        .lines()
+        .last()
+        .and_then(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+        .is_some_and(|event| event["reason"] == "build-finished" && event["success"] == true);
+    (finished.then_some(messages), listing)
+}
+
+/// Publish the completed stream atomically so the cache cannot read a partial file.
+fn save_cargo_messages(path: &Path, messages: &str) -> io::Result<()> {
+    let parent = path
+        .parent()
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let mut file = tempfile::NamedTempFile::new_in(parent)?;
+    writeln!(file, "{messages}")?;
+    file.persist(path)?;
+    Ok(())
 }
 
 /// Selects the tests nextest's JSON listing marks as matching its filter.
