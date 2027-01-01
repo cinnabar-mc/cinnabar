@@ -1,6 +1,6 @@
 //! Admission of distinct player textures to the bounded shared skin arrays.
 use super::{ActorPresentationBatch, ActorRigPresentation, ActorRigRoute};
-use bevy::platform::collections::{HashMap, HashSet};
+use bevy::platform::collections::{HashMap, HashSet, hash_map::Entry};
 use render_api::SkinRgba8;
 use render_model::{
     ACTOR_LAYER_BODY, ActorArtworkLocation, ActorRenderIdentity, MAX_PLAYER_SKIN_SLOTS,
@@ -20,44 +20,103 @@ pub(super) struct SkinAdmission {
 impl SkinAdmission {
     /// An empty admission for `bodies`. When their distinct skins exceed the arrays, it holds a
     /// layer for the default skin so every body keeps a texture.
-    pub fn for_bodies(bodies: &[ActorRigPresentation]) -> Self {
+    pub fn for_bodies<'a>(bodies: impl Iterator<Item = &'a ActorRigPresentation> + Clone) -> Self {
         let drawn = || {
             bodies
-                .iter()
+                .clone()
                 .filter(|body| {
                     body.submission.route != ActorRigRoute::NoDraw && body.artwork.is_none()
                 })
                 .filter_map(|body| body.skin_rgba8.as_ref())
         };
-        let count = drawn().count();
+        let (count, bytes) = drawn().fold((0, 0), |(count, bytes), skin| {
+            (count + 1, bytes + skin.len())
+        });
         let mut skins = Self {
             layers: Vec::with_capacity(count.min(MAX_PLAYER_SKIN_SLOTS)),
             layer_of: HashMap::with_capacity(count.min(MAX_PLAYER_SKIN_SLOTS)),
             ..Default::default()
         };
         // Shared skins count once, but only a crowd that might not fit needs them compared.
-        if !player_skins_fit(count, drawn().map(|skin| skin.len()).sum()) {
+        if !player_skins_fit(count, bytes) {
             let distinct: HashSet<&SkinRgba8> = drawn().collect();
             if !player_skins_fit(distinct.len(), distinct.iter().map(|skin| skin.len()).sum()) {
-                skins.fallback = skins.admit(&default_actor_skin_rgba8());
+                skins.fallback = skins.admit(default_actor_skin_rgba8());
             }
         }
         skins
     }
 
     /// The skin's layer, or the default skin's when a new skin would exceed the arrays.
-    pub fn admit(&mut self, skin: &SkinRgba8) -> Option<u32> {
-        if let Some(&layer) = self.layer_of.get(skin) {
-            return Some(layer);
-        }
-        if !player_skins_fit(self.layers.len() + 1, self.bytes + skin.len()) {
+    pub fn admit(&mut self, skin: SkinRgba8) -> Option<u32> {
+        let entry = match self.layer_of.entry(skin) {
+            Entry::Occupied(entry) => return Some(*entry.get()),
+            Entry::Vacant(entry) => entry,
+        };
+        let bytes = self.bytes + entry.key().len();
+        if !player_skins_fit(self.layers.len() + 1, bytes) {
             return self.fallback;
         }
         let layer = self.layers.len() as u32;
-        self.bytes += skin.len();
-        self.layers.push(skin.clone());
-        self.layer_of.insert(skin.clone(), layer);
+        self.bytes = bytes;
+        self.layers.push(entry.key().clone());
+        entry.insert(layer);
         Some(layer)
+    }
+}
+
+/// Batches the unique bodies admitted by the animation store, with the local skin first.
+/// Draining the caller's storage avoids rebuilding a runtime-id map and two body arrays.
+pub(crate) fn select_admitted_bodies(
+    local_runtime_id: u64,
+    local_visible: bool,
+    local: Option<ActorRigPresentation>,
+    remotes: &mut Vec<ActorRigPresentation>,
+) -> ActorPresentationBatch {
+    let local = local_visible
+        .then_some(local)
+        .flatten()
+        .filter(|local| local.submission.input.identity.runtime_id == local_runtime_id);
+    let count = remotes.len() + usize::from(local.is_some());
+    let mut artwork = BatchArtwork::for_bodies(count);
+    let mut skins = SkinAdmission::for_bodies(local.iter().chain(remotes.iter()));
+    let mut submissions = Vec::with_capacity(count);
+    for mut presentation in local.into_iter().chain(remotes.drain(..)) {
+        let hidden = presentation.submission.route == ActorRigRoute::NoDraw;
+        artwork.push(
+            presentation.submission.input.identity,
+            if hidden { None } else { presentation.artwork },
+        );
+        if hidden {
+            presentation.submission.texture_layer = u32::MAX;
+            submissions.push(presentation.submission);
+            continue;
+        }
+        if presentation.artwork.is_some() {
+            submissions.push(presentation.submission);
+            continue;
+        }
+        let Some(skin) = presentation.skin_rgba8 else {
+            presentation.submission.route = ActorRigRoute::NoDraw;
+            presentation.submission.texture_layer = u32::MAX;
+            submissions.push(presentation.submission);
+            continue;
+        };
+        let Some(layer) = skins.admit(skin) else {
+            presentation.submission.route = ActorRigRoute::NoDraw;
+            presentation.submission.texture_layer = u32::MAX;
+            submissions.push(presentation.submission);
+            continue;
+        };
+        presentation.submission.texture_layer = layer;
+        submissions.push(presentation.submission);
+    }
+    artwork.skin_bytes = skins.bytes;
+    artwork.skin_count = skins.layers.len();
+    ActorPresentationBatch {
+        submissions,
+        skin_layers: skins.layers,
+        artwork,
     }
 }
 

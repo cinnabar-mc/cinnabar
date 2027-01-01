@@ -112,3 +112,97 @@ fn native_and_icon_fallback_sprites_keep_the_offhand_grip() {
         }
     }
 }
+
+/// A cached grip follows placement and tick metadata while artwork and endpoint changes rebind.
+#[test]
+fn ordinary_sprite_reuses_only_matching_equipment_and_owner_poses() {
+    let (mut runtime, mut body, mut item) = two_hand_fixture(HeldKind::Sprite, true);
+    let first = third_person(&mut runtime, &body, &item);
+    runtime.begin_frame();
+    body.input.completed_tick += 1;
+    body.input.reset_generation += 1;
+    body.world_from_actor[0][3] += 3.0;
+    body.light = 7;
+    let held = runtime
+        .poses
+        .sprite(&body, LAYER_MAIN_HAND, 0, (&item, None), None, 1.0)
+        .unwrap();
+    assert!(Arc::ptr_eq(
+        &first.submission.input.current_bones,
+        &held.submission.input.current_bones
+    ));
+    assert_eq!(
+        held.submission.input.completed_tick,
+        body.input.completed_tick
+    );
+    assert_eq!(
+        held.submission.input.reset_generation,
+        body.input.reset_generation
+    );
+    assert_eq!(held.submission.world_from_actor, body.world_from_actor);
+    assert_eq!(held.submission.light, 7);
+    let (mut fresh, _, _) = two_hand_fixture(HeldKind::Sprite, true);
+    let fresh = third_person(&mut fresh, &body, &item);
+    assert_eq!(held.submission, fresh.submission);
+    assert_eq!(held.location, fresh.location);
+    assert!(
+        runtime
+            .poses
+            .sprite(&body, LAYER_MAIN_HAND, 0, (&item, Some(1)), None, 1.0)
+            .is_none()
+    );
+    item.enchanted = true;
+    assert!(
+        runtime
+            .poses
+            .sprite(&body, LAYER_MAIN_HAND, 0, (&item, None), None, 1.0)
+            .is_none()
+    );
+    let shiny = third_person(&mut runtime, &body, &item);
+    assert_eq!(
+        shiny.submission.material.glint.texture,
+        render_model::GlintTexture::Item
+    );
+    Arc::make_mut(&mut body.input.current_bones)[0].translation_scale[0] += 1.0;
+    let moved = third_person(&mut runtime, &body, &item);
+    assert_ne!(
+        moved.submission.input.current_bones,
+        shiny.submission.input.current_bones
+    );
+    assert_eq!(
+        moved.submission.input.previous_bones,
+        shiny.submission.input.previous_bones
+    );
+    runtime.set_session_items(None, None, Vec::new());
+    assert!(
+        runtime
+            .poses
+            .sprite(&body, LAYER_MAIN_HAND, 0, (&item, None), None, 1.0)
+            .is_none()
+    );
+}
+
+#[test]
+fn an_opposite_arm_swing_keeps_the_stationary_grip_after_pose_memo_eviction() {
+    let (mut runtime, mut body, item) = two_hand_fixture(HeldKind::Sprite, true);
+    let first = third_person(&mut runtime, &body, &item);
+    runtime.poses.memo.entries.clear();
+    Arc::make_mut(&mut body.input.current_bones)[1].translation_scale[0] += 1.0;
+    let held = runtime
+        .poses
+        .sprite(&body, LAYER_MAIN_HAND, 0, (&item, None), None, 1.0)
+        .unwrap();
+    assert!(Arc::ptr_eq(
+        &first.submission.input.current_bones,
+        &held.submission.input.current_bones
+    ));
+    Arc::make_mut(&mut body.input.current_bones)[0].translation_scale[0] += 1.0;
+    let moved = runtime
+        .poses
+        .sprite(&body, LAYER_MAIN_HAND, 0, (&item, None), None, 1.0)
+        .unwrap();
+    assert_ne!(
+        first.submission.input.current_bones,
+        moved.submission.input.current_bones
+    );
+}

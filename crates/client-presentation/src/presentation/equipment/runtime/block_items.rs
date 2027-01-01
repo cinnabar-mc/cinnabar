@@ -269,8 +269,12 @@ impl EquipmentRuntime {
         {
             return;
         }
+        self.poses.resolved.clear();
         self.meshes.retain(|key, rig| {
             if matches!(key, MeshKey::Block(_)) {
+                if let Some(rig) = rig {
+                    self.mesh_slots.owners.remove(rig);
+                }
                 self.mesh_slots.free.extend(*rig);
                 false
             } else {

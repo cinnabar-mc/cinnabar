@@ -3,7 +3,7 @@ use super::*;
 use actor_animation::{ActorAnimationVariables, BoneTransform, RenderTextureLayer};
 
 /// An owner controller layer drawing the model at `geometry` with its only bone `height` up.
-fn model_layer(geometry: u32, height: f32) -> RenderTextureLayer {
+pub(super) fn model_layer(geometry: u32, height: f32) -> RenderTextureLayer {
     let pose: Arc<[BoneTransform]> = Arc::from([BoneTransform {
         rotation: [0.0, 0.0, 0.0, 1.0],
         translation_scale: [0.0, height, 0.0, 1.0],

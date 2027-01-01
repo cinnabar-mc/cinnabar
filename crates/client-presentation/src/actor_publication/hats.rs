@@ -45,6 +45,11 @@ impl FromIterator<RemoteHat> for RemoteHats {
 }
 
 impl RemoteHats {
+    /// Whether attachment playback has no remote wearers.
+    pub(super) fn is_empty(&self) -> bool {
+        self.0.is_none()
+    }
+
     /// Ground effects retain the API's order across wearers.
     pub(super) fn ground(&self) -> &[GroundEffectWearer] {
         self.0.as_ref().map_or(&[], |items| &items.ground)
@@ -161,7 +166,7 @@ impl Attachment {
     /// Samples attachment bones and advances fabric against the owning avatar's body proxies.
     fn pose(
         &mut self,
-        item: Item,
+        (item, model): (Item, &hats::HatRig),
         body: &render_model::ActorRigSubmission,
         (names, bindings): (
             &[Box<str>],
@@ -179,7 +184,7 @@ impl Attachment {
         } else {
             self.poses[0].pose(item, previous, self.motion)
         };
-        if !hats::rig(item).has_cloth() {
+        if !model.has_cloth() {
             return Some((previous_pose, current_pose));
         }
         if self
@@ -216,12 +221,12 @@ pub(super) struct HatState {
     local_companions: bool,
     local_attachments: HashMap<Item, Attachment>,
     /// Submission indices of this frame's attachments, for emitter placement.
-    drawn: Vec<(usize, Item)>,
+    drawn: Vec<(usize, Item, &'static hats::HatRig)>,
     seconds: f32,
     elapsed: f64,
     speed: f32,
     motion: Vec<(Item, hats::Motion)>,
-    textures: HashMap<Item, u32>,
+    textures: HashMap<Item, (&'static hats::HatRig, u32)>,
     frame: u64,
 }
 impl HatState {
@@ -305,13 +310,16 @@ impl HatState {
             {
                 continue;
             }
+            let local = id == stream.local_player_runtime_id();
+            if (local && self.local.is_empty()) || (!local && items.0.is_none()) {
+                continue;
+            }
             let Some(actor) = stream.authority().actor(id) else {
                 continue;
             };
             if actor.is_invisible() {
                 continue;
             }
-            let local = id == stream.local_player_runtime_id();
             let selected = if local {
                 self.local.as_slice()
             } else {
@@ -322,20 +330,27 @@ impl HatState {
             }
             let hidden = hidden || (local && frame.shadow_only_local);
             let mut sampled = false;
+            let mut wearer = None;
+            let mut speed = None;
             for &item in selected {
-                let model = hats::rig(item);
+                let cached = self.textures.get(&item).copied();
+                let model = cached.map_or_else(|| hats::rig(item), |(model, _)| model);
                 if model.is_ground_effect() || (hidden && model.companion().is_none()) {
                     continue;
                 }
-                let Some(rig) = stream.authority().actor_rig(id) else {
-                    continue;
+                let Some(rig) = *wearer.get_or_insert_with(|| {
+                    stream
+                        .authority()
+                        .actor_rig(id)
+                        .map(|rig| frame.rig(rig, local))
+                }) else {
+                    break;
                 };
                 let body = if let Some(local) = hidden_local.filter(|_| index == body_count) {
                     local
                 } else {
                     &batch.submissions[index]
                 };
-                let rig = frame.rig(rig, local);
                 let attachment = if local {
                     let attachment = self.local_attachments.entry(item).or_default();
                     if attachment.seen.wrapping_add(1) != self.frame {
@@ -349,12 +364,14 @@ impl HatState {
                         .attachments
                         .entry((id, actor.spawn_revision, item))
                         .or_default();
-                    let speed = if actor.interpolation_ticks_remaining > 0 {
-                        hats::forward_speed(actor.velocity, actor.head_yaw)
-                            / simulation_clock::TICKS_PER_SECOND as f32
-                    } else {
-                        0.0
-                    };
+                    let speed = *speed.get_or_insert_with(|| {
+                        if actor.interpolation_ticks_remaining > 0 {
+                            hats::forward_speed(actor.velocity, actor.head_yaw)
+                                / simulation_clock::TICKS_PER_SECOND as f32
+                        } else {
+                            0.0
+                        }
+                    });
                     attachment.motion.bend = attachment.wind.advance(item, speed, self.seconds);
                     attachment.motion.advance(item, self.seconds);
                     attachment.seen = self.frame;
@@ -405,7 +422,7 @@ impl HatState {
                     Some((Arc::clone(&frame.1), Arc::clone(&frame.1)))
                 } else {
                     attachment.pose(
-                        item,
+                        (item, model),
                         body,
                         (rig.bone_names, rig.attachments),
                         (self.seconds, partial_tick),
@@ -415,19 +432,27 @@ impl HatState {
                 let Some((previous, current)) = poses else {
                     continue;
                 };
-                let mut submission = body.clone();
-                let texture_layer = if let Some(layer) = self.textures.get(&item) {
-                    *layer
+                let mut submission = render_model::ActorRigSubmission {
+                    input: render_model::ActorRigRenderInput {
+                        rig: model.geometry.id,
+                        previous_bones: previous,
+                        current_bones: current,
+                        ..body.input
+                    },
+                    ..*body
+                };
+                let texture_layer = if let Some((_, layer)) = cached {
+                    layer
                 } else {
                     let Some(layer) = batch.admit_skin(model.world_pixels().clone()) else {
                         continue;
                     };
-                    self.textures.insert(item, layer);
+                    if !scene.contains_geometry(model.geometry.id) {
+                        let _ = scene.insert_geometry(model.geometry.clone());
+                    }
+                    self.textures.insert(item, (model, layer));
                     layer
                 };
-                if !scene.contains_geometry(model.geometry.id) {
-                    let _ = scene.insert_geometry(model.geometry.clone());
-                }
                 if let Some((placement, _)) = &companion {
                     submission.world_from_actor = *placement;
                     submission.position_remainder = [0.0; 3];
@@ -441,9 +466,6 @@ impl HatState {
                         .unwrap_or(submission.world_from_actor);
                 }
                 submission.input.identity.layer = model.slot_layer;
-                submission.input.rig = model.geometry.id;
-                submission.input.previous_bones = previous;
-                submission.input.current_bones = current;
                 submission.texture_layer = texture_layer;
                 submission.tint = 0;
                 if model.is_pet {
@@ -453,7 +475,7 @@ impl HatState {
                 if model.emissive() {
                     submission.material = emissive_material(submission.material);
                 }
-                self.drawn.push((batch.submissions.len(), item));
+                self.drawn.push((batch.submissions.len(), item, model));
                 batch.artwork.push(submission.input.identity, None);
                 batch.submissions.push(submission);
             }
@@ -466,8 +488,8 @@ impl HatState {
     pub(super) fn independent_layers(&self, batch: &ActorPresentationBatch) -> Vec<(u64, u8)> {
         self.drawn
             .iter()
-            .filter_map(|&(index, item)| {
-                hats::rig(item).companion()?;
+            .filter_map(|&(index, _, model)| {
+                model.companion()?;
                 let identity = batch.submissions.get(index)?.input.identity;
                 Some((identity.runtime_id, identity.layer))
             })
@@ -483,14 +505,13 @@ impl HatState {
         placements: &mut Vec<CosmeticEmitterPlacement>,
     ) {
         placements.clear();
-        for &(index, item) in &self.drawn {
+        for &(index, item, model) in &self.drawn {
             let Some(submission) = batch.submissions.get(index) else {
                 continue;
             };
             if submission.route == ActorRigRoute::NoDraw {
                 continue;
             }
-            let model = hats::rig(item);
             let around_model = submission
                 .world_from_actor
                 .map(|[x, y, z, _]| [x, y, z, 0.0]);
@@ -633,8 +654,9 @@ mod tests {
         )
         .unwrap()
         .submission;
+        let crown = render_model::hats::fixture::glowing_crown();
         let state = HatState {
-            drawn: vec![(0, render_model::hats::fixture::glowing_crown())],
+            drawn: vec![(0, crown, hats::rig(crown))],
             ..Default::default()
         };
         let mut place_from = |origin: DVec3| {
@@ -664,6 +686,59 @@ mod tests {
             let far = place_from(DVec3::new(100_000.0, 64.0, -100_000.0) + walked);
             assert!(far.distance(near) < 1.0e-5, "step {step}: {far} {near}");
         }
+    }
+
+    /// Only the sampled attachment bone changes a rigid pose, and a replacement uses its own rig.
+    #[test]
+    fn rigid_attachments_follow_new_endpoints_and_cosmetics() {
+        let mut body = crate::presentation::actors::local_diagnostic_presentation(
+            1,
+            0,
+            1,
+            render_api::PoseGeneration::new(1),
+            [0.0; 3],
+            0.0,
+            0.0,
+        )
+        .unwrap()
+        .submission;
+        let root = render_model::RenderBoneTransform {
+            rotation: bevy::math::Quat::IDENTITY.to_array(),
+            translation_scale: [0.0, 1.5, 0.0, 1.0],
+            axis_scale: render_model::UNIT_AXIS_SCALE,
+        };
+        body.input.previous_bones = Arc::from([root]);
+        body.input.current_bones = Arc::clone(&body.input.previous_bones);
+        let names = [Box::<str>::from("head")];
+        let mut attachment = Attachment::default();
+        let mut sample = |item, body: &render_model::ActorRigSubmission| {
+            attachment
+                .pose(
+                    (item, hats::rig(item)),
+                    body,
+                    (&names, None),
+                    (0.01, 0.5),
+                    &[],
+                )
+                .unwrap()
+        };
+        let rigid = hats::fixture::rigid();
+        let first = sample(rigid, &body);
+        let (same, allocations) = test_alloc::count(|| sample(rigid, &body));
+        assert_eq!(allocations, 0);
+        assert!(Arc::ptr_eq(&same.1, &first.1));
+        body.input.completed_tick += 1;
+        Arc::make_mut(&mut body.input.current_bones)[0].translation_scale[1] += 0.2;
+        let moved = sample(rigid, &body);
+        assert_eq!(moved.0, first.0);
+        assert_ne!(moved.1, first.1);
+        let crown = hats::fixture::crown();
+        let replaced = sample(crown, &body);
+        assert_eq!(
+            replaced.1,
+            hats::rig(crown).pose(body.input.current_bones[0], Default::default())
+        );
+        assert!(!Arc::ptr_eq(&replaced.1, &moved.1));
     }
 
     #[test]
@@ -737,7 +812,7 @@ mod tests {
             before = Some(
                 attachment
                     .pose(
-                        item,
+                        (item, hats::rig(item)),
                         &body,
                         (&names, None),
                         (1.0 / 120.0, 1.0),
@@ -767,7 +842,13 @@ mod tests {
             attachment.cloth.reanchor();
             if delayed_context {
                 let _ = attachment
-                    .pose(item, &body, (&names, None), (0.0, 1.0), &contacts(&body))
+                    .pose(
+                        (item, hats::rig(item)),
+                        &body,
+                        (&names, None),
+                        (0.0, 1.0),
+                        &contacts(&body),
+                    )
                     .unwrap();
             }
             let rotation = if visible {
@@ -789,7 +870,13 @@ mod tests {
             body.input.current_bones = vec![target].into();
             body.input.reset_generation += 1;
             let pose = attachment
-                .pose(item, &body, (&names, None), (0.0, 1.0), &contacts(&body))
+                .pose(
+                    (item, hats::rig(item)),
+                    &body,
+                    (&names, None),
+                    (0.0, 1.0),
+                    &contacts(&body),
+                )
                 .unwrap()
                 .1;
             let inverse = Mat4::from_rotation_translation(rotation, position).inverse();

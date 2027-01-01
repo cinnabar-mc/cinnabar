@@ -174,8 +174,7 @@ impl EquipmentRuntime {
             grip: item.grip,
             placement: item.use_facts.held_placement,
             java_hand,
-            dial: assets::icon::dial::dial_strip(&item.identifier)
-                .and_then(|strip| self.dial_frames.frame(strip.kind)),
+            dial: self.dial_frame(item),
         };
         let key = (Arc::clone(&item.identifier), off_hand);
         if let Some(&(known, reach)) = self.worn.frame_reaches.held.get(&key)

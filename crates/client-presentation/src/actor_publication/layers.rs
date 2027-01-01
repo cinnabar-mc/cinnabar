@@ -50,6 +50,11 @@ impl<'a> LayerPoses<'a> {
                 continue;
             }
             let mut java = self.java_posed.contains_key(&id);
+            // Admission has already charged and stored the native sample. Java still has to
+            // finish its own biped even when it inherits controller layers from admission.
+            if !java && frame.sampled_layers(id).is_some() {
+                continue;
+            }
             if let Some(stream) = stream.filter(|_| has_equipment) {
                 let skin = batch.body_render_skin(index);
                 java &= skin == Some(true);
@@ -197,7 +202,11 @@ pub(super) fn attach(
     };
     drop(equipping);
     let _layering = profiler.map(|profiler| profiler.time(RuntimeStage::ActorLayers));
+    remote_equipment.restore_players(batch);
     let mut layers_of = |runtime_id| {
+        if remote_equipment.replaying(runtime_id) {
+            return None;
+        }
         let render_frame = render_frame.as_mut()?;
         let layers = if local_coverage && runtime_id == local_runtime_id {
             SharedRenderLayers::from(stream?.authority().actor_ui_layers(runtime_id)?)
@@ -225,6 +234,7 @@ pub(super) fn attach(
         artwork,
         layer_poses,
     );
+    remote_equipment.finish_players(batch, equipment.as_deref());
     for submission in &mut batch.submissions {
         submission.material.glint.select_profile(combat_visuals);
         if submission.material.state.is_some_and(|state| state.glint) {
@@ -370,46 +380,55 @@ pub(super) fn apply_style_and_visibility(
     if style.is_none() && stream.is_none() {
         return needs;
     }
-    // Each submission's overlay and route depend only on itself, so one pass with one lookup
-    // per run of an actor's adjacent layers matches separate style and visibility passes.
-    let mut looked_up: Option<(u64, Option<&client_world::ActorSnapshot>)> = None;
-    for submission in &mut batch.submissions {
-        let identity = submission.input.identity;
-        let actor = match looked_up {
-            Some((runtime_id, actor)) if runtime_id == identity.runtime_id => actor,
-            _ => {
-                let actor = stream.and_then(|stream| stream.authority().actor(identity.runtime_id));
-                looked_up = Some((identity.runtime_id, actor));
-                if let Some(actor) = actor {
-                    needs.burning |= actor.is_on_fire();
-                    needs.carried_blocks |=
-                        !matches!(actor.kind, protocol::ActorKind::Player { .. });
+    // Adjacent layers share the actor lookup and rule match. Armor and native
+    // damage overlays still determine the result for each individual layer.
+    for layers in batch
+        .submissions
+        .chunk_by_mut(|a, b| a.input.identity.runtime_id == b.input.identity.runtime_id)
+    {
+        let runtime_id = layers[0].input.identity.runtime_id;
+        let actor = stream.and_then(|stream| stream.authority().actor(runtime_id));
+        if let Some(actor) = actor {
+            needs.burning |= actor.is_on_fire();
+            needs.carried_blocks |= !matches!(actor.kind, protocol::ActorKind::Player { .. });
+        }
+        let invisible = actor.is_some_and(|actor| actor.is_invisible());
+        let tint = style
+            .zip(actor)
+            .zip(stream)
+            .and_then(|((style, actor), stream)| {
+                let state = ui::mod_presentation::TintState::of(actor.hurt_overlay_active());
+                if style.presentation.tint_rules[state as usize].1.is_empty() {
+                    return None;
                 }
-                actor
-            }
-        };
-        if !submission.material.allows_overlay() {
-            submission.overlay_rgba8 = 0;
-        } else if let Some(((style, actor), stream)) = style.zip(actor).zip(stream) {
-            let armor = (3..=6).contains(&identity.layer);
-            let state = ui::mod_presentation::TintState::of(actor.hurt_overlay_active());
-            if let Some(color) = style
-                .presentation
-                .tint(&mod_actor_facts(stream.authority(), actor), state)
-                .and_then(|tint| tint.overlay(state, armor, submission.overlay_rgba8 != 0))
+                style
+                    .presentation
+                    .tint(&mod_actor_facts(stream.authority(), actor), state)
+                    .map(|tint| (state, tint))
+            });
+        for submission in layers {
+            let layer = submission.input.identity.layer;
+            if !submission.material.allows_overlay() {
+                submission.overlay_rgba8 = 0;
+            } else if let Some((state, tint)) = tint
+                && let Some(color) = tint.overlay(
+                    state,
+                    (3..=6).contains(&layer),
+                    submission.overlay_rgba8 != 0,
+                )
             {
                 submission.overlay_rgba8 = render_model::pack_overlay_rgba8(color);
             }
-        }
-        // Hiding skin layers keeps armor and held items visible.
-        if (identity.layer == render_model::ACTOR_LAYER_BODY
-            || identity.layer == crate::presentation::cape::ACTOR_LAYER_CAPE
-            || render_model::hats::is_cosmetic_layer(identity.layer)
-            || crate::presentation::skin_layers::is_skin_layer(identity.layer)
-            || identity.layer >= crate::presentation::entity_layers::ACTOR_LAYER_TEXTURE_BASE)
-            && actor.is_some_and(|actor| actor.is_invisible())
-        {
-            submission.route = render_model::ActorRigRoute::NoDraw;
+            // Hiding skin layers keeps armor and held items visible.
+            if invisible
+                && (layer == render_model::ACTOR_LAYER_BODY
+                    || layer == crate::presentation::cape::ACTOR_LAYER_CAPE
+                    || render_model::hats::is_cosmetic_layer(layer)
+                    || crate::presentation::skin_layers::is_skin_layer(layer)
+                    || layer >= crate::presentation::entity_layers::ACTOR_LAYER_TEXTURE_BASE)
+            {
+                submission.route = render_model::ActorRigRoute::NoDraw;
+            }
         }
     }
     needs

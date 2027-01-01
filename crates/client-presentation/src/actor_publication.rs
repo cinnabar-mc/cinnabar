@@ -30,6 +30,7 @@ pub use flames::WorldActorFlames;
 mod views;
 use geometry::{SessionGeometryReady, SessionIconInput, apply_session_pack, register_geometries};
 mod preparation;
+mod retention;
 pub use preparation::{ActorFrameState, advance_actor_frame, advance_actor_motion};
 mod emote_geometry;
 mod equipment_layers;
@@ -56,7 +57,7 @@ use crate::local_player::{LocalAvatarPresentation, LocalAvatarVisibilityCarrier,
 use crate::{
     actor_clock::authoritative_local_actor_eye,
     dropped_items::DroppedItemPublisher,
-    presentation::{actors::select_actor_presentations, equipment::EquipmentRuntime},
+    presentation::{actors::select_admitted_bodies, equipment::EquipmentRuntime},
 };
 use bevy::prelude::{Query, Transform, With};
 
@@ -229,6 +230,7 @@ pub fn prepare_actor_render_frame(
         if let Some(wearers) = params.ground_effects.as_deref_mut() {
             wearers.0.clear();
         }
+        params.prepared.retained = None;
         return;
     };
     input.apply_cosmetic_visibility(
@@ -281,10 +283,6 @@ pub fn prepare_actor_render_frame(
         camera_rotation,
     );
     let stream = client_world.stream.as_deref();
-    let authoritative_subject_eye = authoritative_local_actor_eye(
-        input.predicted_eye,
-        stream.map(|stream| stream.resolved_server_position().position),
-    );
     let hand_camera_fov = params.presentation.hand_camera_fov();
     let profiler = params.profiler.as_deref();
     let time = |stage| profiler.map(|profiler| profiler.time(stage));
@@ -305,42 +303,111 @@ pub fn prepare_actor_render_frame(
             })
         })
         .map_or(&[][..], |requests| requests.runtime_ids.as_slice());
-    params.animation_lod.frame = params.animation_lod.frame.wrapping_add(1);
+    let visibility = params.presentation.local_visibility.snapshot().copied();
     params.animation_lod.now = params.time.elapsed();
+    let epoch = stream
+        .filter(|world| {
+            state.first_person
+                && !state.java_mode
+                && !pack_shadows
+                && camera_subject.is_none()
+                && coverage.is_empty()
+                && !visibility.is_some_and(|v| v.visible())
+                && input.renders_game
+                && input.cosmetics.is_empty()
+                && input.remote_hats.is_empty()
+                && input.custom_emote.is_none()
+                && input.remote_emotes.is_empty()
+                && !fishing_line::owner_holds_fishing_rod(
+                    stream,
+                    world.local_player_runtime_id(),
+                    world.local_player_runtime_id(),
+                    &input.local_equipment,
+                )
+        })
+        .map(|world| retention::Epoch {
+            session: world.authority().actor_session_id(),
+            dimension: world.current_dimension(),
+            local: world.local_player_runtime_id(),
+            store: world.authority().actor_store_revision(),
+            catalog: state.hand_reuse.session,
+            view: cull_view,
+            sampling: world.authority().actor_view_revision(),
+            distance: actor_distance,
+            combat: state.combat_visuals,
+            style: params
+                .actor_style
+                .as_ref()
+                .map(|style| style.presentation.clone()),
+            equipment: input.local_equipment.clone(),
+            lod: *params.animation_lod,
+        });
+    let mut candidate = params.prepared.retained.take();
+    let keep = candidate.as_mut().is_some_and(|pending| {
+        step.ticks == 0
+            && epoch.as_ref().zip(stream).is_some_and(|(key, stream)| {
+                (input.hide_hand
+                    || state.ready_revision
+                        == stream.authority().actor_presentation_revision(key.local))
+                    && pending.retention.as_ref().is_some_and(|held| {
+                        held.valid(
+                            key,
+                            stream,
+                            &mut pending.batch,
+                            &state.body_scratch,
+                            params.equipment.as_deref(),
+                            step.partial_tick,
+                            &params.scene,
+                        )
+                    })
+            })
+    });
+    let retained = candidate.filter(|_| keep);
+    if retained.is_none() {
+        params.animation_lod.frame = params.animation_lod.frame.wrapping_add(1);
+    }
     let sampling = time(RuntimeStage::ActorBodySampling);
-    let mut bodies = bodies::sample(
-        stream,
-        &input,
-        (pose_view, cull_view),
-        artwork,
-        bodies::BodyCaches {
-            coverage,
-            camera_subject,
-            entity_distance: actor_distance,
-            animation_lod: Some(*params.animation_lod),
-            poses: &mut state.poses,
-            java_poses: &mut state.java_poses,
-            native_pose: &mut state.java_hand.native_pose,
-            skin_rigs: &mut state.skin_rigs,
-            equipment: params.equipment.as_deref_mut(),
-            cape_reach: state.cape_state.reach(client_world.entity_assets),
-            scratch: &mut state.body_scratch,
-            profiler,
-        },
-        |stream, view, low, high| !pack_shadows && hides_box(stream, view, low, high),
-        &mut new_geometries,
-    );
+    let sampled = retained.is_none().then(|| {
+        bodies::sample(
+            stream,
+            &input,
+            (pose_view, cull_view),
+            artwork,
+            bodies::BodyCaches {
+                coverage,
+                camera_subject,
+                entity_distance: actor_distance,
+                animation_lod: Some(*params.animation_lod),
+                poses: &mut state.poses,
+                java_poses: &mut state.java_poses,
+                native_pose: &mut state.java_hand.native_pose,
+                skin_rigs: &mut state.skin_rigs,
+                equipment: params.equipment.as_deref_mut(),
+                cape_reach: state.cape_state.reach(client_world.entity_assets),
+                scratch: &mut state.body_scratch,
+                profiler,
+            },
+            |stream, view, low, high| !pack_shadows && hides_box(stream, view, low, high),
+            &mut new_geometries,
+        )
+    });
     drop(sampling);
     let placement = time(RuntimeStage::ActorBodyPlacement);
-    state.paintings.refresh(
-        client_world.entity_assets,
-        client_world.pack_entities.as_deref(),
-        artwork,
-    );
+    if sampled.is_some() {
+        state.paintings.refresh(
+            client_world.entity_assets,
+            client_world.pack_entities.as_deref(),
+            artwork,
+        );
+    }
+    let local_runtime_id = stream.map_or(0, WorldStream::local_player_runtime_id);
+    let canonical_local = sampled
+        .as_ref()
+        .map_or(&state.ready_local, |bodies| &bodies.canonical_local);
     let (hand_source, hand_keyed) = hand_frame::prepare(
         stream,
-        bodies.local_runtime_id,
-        &bodies.canonical_local,
+        local_runtime_id,
+        canonical_local,
         &input,
         pose_view,
         state.hand_use,
@@ -355,6 +422,37 @@ pub fn prepare_actor_render_frame(
             equipment: params.equipment.as_deref_mut(),
         },
     );
+    let Some(mut bodies) = sampled else {
+        drop(placement);
+        state.body_scratch.last_held_draw = Some(params.animation_lod.now);
+        let mut pending = retained.expect("sampling runs on a retention miss");
+        pending.partial_tick = step.partial_tick;
+        if let Some(equipment) = params.equipment.as_deref_mut() {
+            equipment.finish_shield_frame();
+            new_geometries.extend(equipment.take_pending_geometries());
+        }
+        if !new_geometries.is_empty() {
+            pending.retention = None;
+            register_geometries(
+                &mut params.hand_builder.0,
+                &mut params.scene,
+                new_geometries,
+                profiler,
+            );
+        }
+        params.prepared.pending = Some(pending);
+        drop(preparation);
+        return finish(
+            params,
+            &input,
+            stream,
+            client_world.collisions,
+            icons,
+            (hand_source, hand_keyed),
+            (cull_view, camera_rotation),
+            (&[], &[]),
+        );
+    };
     // Iris's shadow pass draws the player in first person too, so a pack camera keeps the
     // hidden local body as a shadow-only submission.
     let shadow_local = state.first_person && params.presentation.shader_pack_rendering();
@@ -365,7 +463,6 @@ pub fn prepare_actor_render_frame(
     {
         bodies::apply_local_coverage_pose(&mut bodies, stream, &mut state.coverage_poses);
     }
-    let visibility = params.presentation.local_visibility.snapshot().copied();
     let (local_visible, mut local) = bodies::place_local(
         &mut bodies,
         stream,
@@ -379,7 +476,6 @@ pub fn prepare_actor_render_frame(
         local.submission.position_remainder = view.feet_remainder(visibility.feet()).to_array();
     }
     let local_flame_feet = flames::LocalFlameFeet::capture(local.as_ref(), visibility);
-    let camera_position = cull_view.map(|view| view.camera_position.to_array());
     // Remote bodies passed frame-model admission before bounded skin registration.
     let hidden_companion_body = (!local_visible && !coverage_local)
         .then(|| local.as_ref().map(|local| local.submission.clone()))
@@ -388,11 +484,11 @@ pub fn prepare_actor_render_frame(
     // anchors no fishing line.
     let shadow_only_local =
         !local_visible && shadow_local && !coverage.contains(&bodies.local_runtime_id);
-    let mut batch = select_actor_presentations(
+    let mut batch = select_admitted_bodies(
         bodies.local_runtime_id,
         local_visible || coverage_local,
         local,
-        bodies.remotes.drain(..),
+        &mut bodies.remotes,
     );
     if let Some(stream) = stream {
         state.paintings.append(
@@ -451,6 +547,7 @@ pub fn prepare_actor_render_frame(
         equipment.finish_shield_frame();
         new_geometries.extend(equipment.take_pending_geometries());
     }
+    let attachments = time(RuntimeStage::ActorAttachments);
     state.hat_state.attach(
         &mut batch,
         stream,
@@ -467,6 +564,7 @@ pub fn prepare_actor_render_frame(
             remote_emotes: Some(&bodies.remote_emote_poses),
         },
     );
+    drop(attachments);
     let needs =
         layers::apply_style_and_visibility(&mut batch, stream, params.actor_style.as_deref());
     if let Some(wearers) = params.ground_effects.as_deref_mut() {
@@ -550,12 +648,12 @@ pub fn prepare_actor_render_frame(
         profiler,
     );
     let independent_layers = state.hat_state.independent_layers(&batch);
-    params.prepared.0 = Some(commit::PendingActorPublication::new(
+    params.prepared.pending = Some(commit::PendingActorPublication::new(
         batch,
         step.partial_tick,
         bodies.unrigged_actors,
     ));
-    if let Some(pending) = params.prepared.0.as_mut() {
+    if let Some(pending) = params.prepared.pending.as_mut() {
         pending.independent_layers = independent_layers;
         pending.mask_only_runtime_ids = bodies.mask_only_runtime_ids;
         if let Some(authority) = stream.map(WorldStream::authority) {
@@ -569,9 +667,76 @@ pub fn prepare_actor_render_frame(
             pending.mask_only_runtime_ids.push(bodies.local_runtime_id);
         }
     }
+    if let (Some(epoch), Some(stream), Some(frame), Some(pending)) = (
+        epoch,
+        stream,
+        bodies.render_frame.as_mut(),
+        params.prepared.pending.as_mut(),
+    ) && pending.mask_only_runtime_ids.is_empty()
+        && pending.closing_mask_riders.is_empty()
+        && pending.independent_layers.is_empty()
+        && !needs.burning
+        && carried_blocks.is_empty()
+        && fishing_line_anchors.is_empty()
+    {
+        pending.retention = retention::Retained::capture(
+            epoch,
+            stream,
+            &pending.batch,
+            frame,
+            &state.body_scratch,
+            params.equipment.as_deref(),
+            step.partial_tick,
+        );
+    }
+    if let (Some(stream), Some(frame), Some(pending)) = (
+        stream,
+        bodies.render_frame.as_mut(),
+        params.prepared.pending.as_mut(),
+    ) {
+        pending.capture_placements(stream, frame, &state.body_scratch);
+    }
+    finish(
+        params,
+        &input,
+        stream,
+        client_world.collisions,
+        icons,
+        (hand_source, hand_keyed),
+        (cull_view, camera_rotation),
+        (&fishing_line_anchors, &carried_blocks),
+    );
+}
+
+/// Hand motion and dropped items follow the display even on held world frames.
+#[allow(clippy::too_many_arguments)]
+fn finish(
+    mut params: ActorFramePublication,
+    input: &ActorFrameInput,
+    stream: Option<&WorldStream>,
+    collisions: Option<&dyn crate::observations::CollisionLookup>,
+    icons: Option<&client_ui::ui_runtime::presentation::UiPresentationRuntime>,
+    (hand_source, hand_keyed): (Option<HandSource>, Option<hand_reuse::KeyedSource>),
+    (cull_view, camera_rotation): (Option<ActorCullView>, bevy::math::Quat),
+    (fishing_line_anchors, carried_blocks): (
+        &[fishing_line::FishingLineAnchor],
+        &[carried_blocks::CarriedBlock],
+    ),
+) {
+    let state = &mut *params.state;
+    let step = state.step.expect("actor preparation precedes publication");
+    let artwork = state.session_artwork.as_ref().unwrap_or(&params.artwork);
+    let view = state.captured_view;
+    let camera_position = cull_view.map(|view| view.camera_position.to_array());
+    let visibility = params.presentation.local_visibility.snapshot().copied();
+    let hand_camera_fov = params.presentation.hand_camera_fov();
+    let authoritative_subject_eye = authoritative_local_actor_eye(
+        input.predicted_eye,
+        stream.map(|stream| stream.resolved_server_position().position),
+    );
     let hand_light = hand_frame::lighting(
         stream,
-        bodies.local_runtime_id,
+        stream.map_or(0, WorldStream::local_player_runtime_id),
         visibility,
         input.predicted_feet,
         authoritative_subject_eye,
@@ -582,7 +747,7 @@ pub fn prepare_actor_render_frame(
     params.dropped_items.publish(
         icons,
         stream,
-        client_world.collisions,
+        collisions,
         (
             camera_position.map(|position| views::dropped_item_camera(position, camera_rotation)),
             cull_view,
@@ -590,8 +755,8 @@ pub fn prepare_actor_render_frame(
         crate::dropped_items::DroppedItemFrame {
             partial_tick: step.partial_tick,
             entity_distance: params.presentation.settings.feel().entity_distance,
-            fishing_line_anchors: &fishing_line_anchors,
-            carried_blocks: &carried_blocks,
+            fishing_line_anchors,
+            carried_blocks,
             prepared_blocks: params
                 .equipment
                 .as_deref()
@@ -618,9 +783,12 @@ pub fn prepare_actor_render_frame(
     let model_fov = hand_source
         .as_ref()
         .zip(hand_camera_fov)
-        .zip(params.prepared.0.as_mut())
+        .zip(params.prepared.pending.as_mut())
         .and_then(|((source, fov), pending)| {
             let glint = params.glint_settings.as_deref();
+            if source.draws_models() {
+                pending.retention = None;
+            }
             source
                 .append_models(&mut pending.batch, hand_light, (step.partial_tick, glint))
                 .then_some(fov)

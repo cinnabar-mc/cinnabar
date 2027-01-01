@@ -14,9 +14,23 @@ pub mod pipeline_readiness;
 pub use draw_outcome::ActorDrawOutcome;
 pub use pipeline_readiness::ActorPipelineReadiness;
 
+/// Native upload basis for a moving player whose pose is shared across display frames.
+#[derive(Clone, Copy, Debug)]
+pub struct PlacementBasis {
+    pub rows: [[f32; 4]; 3],
+    pub remainder: [f32; 3],
+    pub motion: [f32; 5],
+}
+
 #[derive(Debug, Clone, Resource, ExtractResource)]
 #[extract_app(bevy::render::RenderApp)]
 pub struct ActorRenderFrame {
+    /// Simulation fraction for placement, independent of per-draw bone sampling.
+    pub frame_partial_tick: Option<f32>,
+    /// A retained publication advances the native shared clock without changing rig generation.
+    pub retained_clock: Option<f32>,
+    pub placement_bases:
+        Option<Arc<std::collections::HashMap<ActorRenderIdentity, PlacementBasis>>>,
     /// Actors prepared for mask coverage without appearing in the scene's main passes.
     pub mask_only_runtime_ids: Arc<[u64]>,
     /// Actors riding an actor with a closing depth-only layer, such as a boat's passengers.
@@ -62,6 +76,9 @@ impl ActorRenderFrame {
     #[must_use]
     pub fn same_empty_frame(&self, other: &Self) -> bool {
         let Self {
+            frame_partial_tick: _,
+            retained_clock: _,
+            placement_bases: _,
             mask_only_runtime_ids,
             closing_mask_riders,
             main_pass_instance_count,
@@ -125,6 +142,9 @@ impl ActorRenderFrame {
 impl Default for ActorRenderFrame {
     fn default() -> Self {
         Self {
+            frame_partial_tick: None,
+            retained_clock: None,
+            placement_bases: None,
             mask_only_runtime_ids: Arc::from([]),
             closing_mask_riders: Arc::from([]),
             main_pass_instance_count: None,
@@ -141,6 +161,7 @@ impl Default for ActorRenderFrame {
 #[derive(Debug, Resource)]
 pub struct ActorRenderScene {
     frame: ActorRenderFrame,
+    clock_instances: render_model::FrameBuffers<render_model::ActorGpuInstance>,
     rig_builder: ActorRigFrameBuilder,
     skin_slots: render_model::actor::skin_slots::SkinSlots,
 }
@@ -152,6 +173,7 @@ impl Default for ActorRenderScene {
             rig_builder: ActorRigFrameBuilder::new([])
                 .expect("authored diagnostic actor geometry is valid"),
             skin_slots: Default::default(),
+            clock_instances: Default::default(),
         }
     }
 }
@@ -177,6 +199,7 @@ impl ActorRenderScene {
             frame: ActorRenderFrame::default(),
             rig_builder: ActorRigFrameBuilder::from_runtime_assets(assets)?,
             skin_slots: Default::default(),
+            clock_instances: Default::default(),
         })
     }
 
@@ -193,6 +216,7 @@ impl ActorRenderScene {
                 equipment_geometries,
             )?,
             skin_slots: Default::default(),
+            clock_instances: Default::default(),
         })
     }
 
@@ -226,6 +250,58 @@ impl ActorRenderScene {
     #[must_use]
     pub fn contains_geometry(&self, id: EntityRigId) -> bool {
         self.rig_builder.contains_geometry(id)
+    }
+
+    /// Associates upright placement rates with validated draws in submission order.
+    pub fn set_placement_motion(&mut self, rates: &[[f32; 4]]) {
+        let anchor = self.frame.frame_partial_tick;
+        let rig = &mut self.frame.rig;
+        let order = self.rig_builder.draw_indices();
+        rig.instances = self
+            .clock_instances
+            .publish_with(&rig.instances, |instances| {
+                for (instance, index) in instances.iter_mut().zip(order) {
+                    let [x, y, z, yaw] = rates[index];
+                    instance.placement_motion =
+                        [x, y, z, yaw, anchor.unwrap_or(instance.partial_tick)];
+                }
+            });
+    }
+
+    /// Keeps CPU motion history and bone queries on the same fraction as the GPU.
+    /// The rig builder owns its previous publication, so its diff baseline stays immutable.
+    pub fn advance_clock(&mut self, partial_tick: f32, published: &mut ActorRenderFrame) {
+        self.advance_placed_clock(partial_tick, published, &[]);
+    }
+
+    /// Keeps the CPU mirror exact for motion history, pack transitions and missed uploads.
+    pub fn advance_placed_clock(
+        &mut self,
+        partial_tick: f32,
+        published: &mut ActorRenderFrame,
+        draws: &[ActorRigSubmission],
+    ) {
+        let frame = &mut self.frame;
+        let mut order = self.rig_builder.draw_indices();
+        frame.rig.instances =
+            self.clock_instances
+                .publish_with(&frame.rig.instances, |instances| {
+                    for instance in instances {
+                        instance.partial_tick = partial_tick;
+                        if !draws.is_empty()
+                            && let Some(draw) = order.next().and_then(|index| draws.get(index))
+                        {
+                            instance.world_from_actor = draw.world_from_actor;
+                            instance.position_remainder = draw.position_remainder;
+                            instance.placement_motion[4] = partial_tick;
+                        }
+                    }
+                });
+        frame.retained_clock = Some(partial_tick);
+        frame.frame_partial_tick = frame.retained_clock;
+        published.frame_partial_tick = frame.frame_partial_tick;
+        published.rig.instances = frame.rig.instances.clone();
+        published.retained_clock = frame.retained_clock;
     }
 
     /// Borrows the geometry that this scene currently draws, including pack replacements.
@@ -300,6 +376,9 @@ impl ActorRenderScene {
     }
 
     pub fn reset(&mut self) {
+        self.frame.retained_clock = None;
+        self.frame.frame_partial_tick = None;
+        self.clock_instances = Default::default();
         republish_if_changed(&mut self.frame.instance_pages, std::iter::empty());
         self.frame.rig = self.rig_builder.build(0.0, None, []);
     }
@@ -328,6 +407,10 @@ impl ActorRenderScene {
         skins: &[SkinRgba8],
         assignments: &std::collections::HashMap<ActorRenderIdentity, ActorArtworkLocation>,
     ) -> &ActorRenderFrame {
+        self.frame.retained_clock = None;
+        self.frame.frame_partial_tick = partial_tick
+            .is_finite()
+            .then(|| partial_tick.clamp(0.0, 1.0));
         let skins_are_valid =
             render_model::player_skins_fit(skins.len(), skins.iter().map(|skin| skin.len()).sum())
                 && skins
@@ -395,6 +478,7 @@ impl ActorRenderScene {
             .iter()
             .map(|location| location.map_or(0, |location| location.page));
         republish_if_changed(&mut self.frame.instance_pages, instance_pages);
+        self.clock_instances.trim_for_len(rig.instances.len());
         self.frame.rig = rig;
         &self.frame
     }

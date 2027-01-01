@@ -50,7 +50,7 @@ struct Entry {
     assets: Arc<RuntimeEntityAssets>,
     bones: Arc<BodyBones>,
     owner_names: actor_animation::OwnerBoneNames,
-    owner_layers: Vec<OwnerLayer>,
+    owner_layers: OwnerLayers,
     geometry: (u32, u32),
     local: Vec<BoneTransform>,
     hidden: Arc<[u32]>,
@@ -66,10 +66,28 @@ struct Entry {
 #[derive(Default)]
 pub(super) struct PlacementCache {
     layers: bevy::platform::collections::HashMap<(u64, u8), RetainedLayer>,
+    scratch: Vec<RenderBoneTransform>,
     entries: bevy::platform::collections::HashMap<(u64, bool, u8), Entry>,
 }
 
 impl PlacementCache {
+    /// A worn root following interpolated owner bones must be placed again at the next fraction.
+    pub(super) fn worn_reads_fraction(&self, id: u64, slot: u8) -> bool {
+        self.entries
+            .get(&(id, true, slot))
+            .and_then(|entry| entry.owner.as_ref())
+            .is_some_and(|owner| owner.alpha.is_some())
+    }
+
+    /// Session icons may replace the same identifier and mesh slot in place.
+    pub(super) fn forget_sprites(&mut self) {
+        for entry in self.layers.values_mut() {
+            if let LayerPlan::Held(_, _, sprite) = &mut entry.plan {
+                *sprite = None;
+            }
+        }
+    }
+
     /// Releases placements that no recent publication used.
     pub(super) fn retain(&mut self, frame: u64) {
         let oldest = frame.saturating_sub(POSE_MEMO_RETENTION_FRAMES);
@@ -112,12 +130,7 @@ impl PlacementCache {
             && Arc::ptr_eq(&entry.assets, assets)
             && (Arc::ptr_eq(&entry.bones, bones) || entry.bones == *bones)
             && entry.owner_names.matches(owner_names, owner_revision)
-            && entry.owner_layers.len() == owner_draws(owner_layers).count()
-            && entry
-                .owner_layers
-                .iter()
-                .zip(owner_draws(owner_layers))
-                .all(|(a, b)| a.same(b))
+            && entry.owner_layers.matches(owner_layers)
             && entry.geometry == geometry
             && entry.hidden == *hidden
             && entry.scale == scale.map(f32::to_bits)
@@ -129,7 +142,7 @@ impl PlacementCache {
                 .zip(local)
                 .all(|(a, b)| local_equal(*a, *b))
             && entry.owner.as_ref().is_none_or(|known| {
-                known.alpha == alpha.map(f32::to_bits)
+                (known.alpha.is_none() || known.alpha == alpha.map(f32::to_bits))
                     && known
                         .poses
                         .iter()
@@ -147,31 +160,32 @@ impl PlacementCache {
             .map(|entry| (entry.owner_names, entry.owner_layers, entry.local))
             .unwrap_or_default();
         let mut follows = false;
-        let mut poses: [RenderPose; 2] = [Arc::from([]), Arc::from([])];
-        for endpoint in 0..if paired { 2 } else { 1 } {
-            let pose: Vec<_> = (0..local.len())
-                .map(|index| {
-                    Some(match transform(endpoint, index)? {
-                        Placed::Fixed(bone) => bone,
-                        Placed::Following(bone) => {
-                            follows = true;
-                            bone
-                        }
-                    })
-                })
-                .collect::<Option<_>>()?;
-            poses[endpoint] = if endpoint == 1 && render_equal(&poses[0], &pose) {
-                Arc::clone(&poses[0])
-            } else {
-                pose.into()
-            };
-        }
-        if !paired {
-            poses[1] = Arc::clone(&poses[0]);
-        }
+        let mut sample = |endpoint, previous: Option<&RenderPose>| {
+            self.scratch.clear();
+            for index in 0..local.len() {
+                self.scratch.push(match transform(endpoint, index)? {
+                    Placed::Fixed(bone) => bone,
+                    Placed::Following(bone) => {
+                        follows = true;
+                        bone
+                    }
+                });
+            }
+            Some(
+                previous
+                    .filter(|pose| render_equal(pose, &self.scratch))
+                    .map_or_else(|| Arc::from(self.scratch.as_slice()), Arc::clone),
+            )
+        };
+        let previous = sample(0, None)?;
+        let current = if paired {
+            sample(1, Some(&previous))?
+        } else {
+            Arc::clone(&previous)
+        };
+        let poses = [previous, current];
         known_names.retain(owner_names, owner_revision);
-        known_layers.clear();
-        known_layers.extend(owner_draws(owner_layers).map(OwnerLayer::new));
+        known_layers.capture(owner_layers);
         known_local.clear();
         known_local.extend_from_slice(local);
         self.entries.insert(
@@ -188,7 +202,11 @@ impl PlacementCache {
                 scale: scale.map(f32::to_bits),
                 paired,
                 owner: follows.then(|| OwnerFrame {
-                    alpha: alpha.map(f32::to_bits),
+                    // Matching endpoints and controller models keep this decision valid.
+                    // Fixed roots need neither a parent search nor a scan of the owner's poses.
+                    alpha: alpha
+                        .filter(|_| owner_changing(body, owner_layers))
+                        .map(f32::to_bits),
                     poses: owner.map(Arc::clone),
                 }),
                 poses: poses.clone(),
@@ -196,6 +214,33 @@ impl PlacementCache {
             },
         );
         Some(poses)
+    }
+}
+
+/// Controller roots use the first matching model in draw order. With only the body
+/// available, the submission's own endpoints already identify the entire skeleton.
+#[derive(Default)]
+pub(super) struct OwnerLayers(Vec<OwnerLayer>);
+
+impl OwnerLayers {
+    /// Retains the controller order and the additional skeletons it draws.
+    pub(super) fn capture(&mut self, layers: &[actor_animation::RenderTextureLayer]) {
+        self.0.clear();
+        if owner_models(layers).next().is_some() {
+            self.0.extend(owner_draws(layers).map(OwnerLayer::new));
+        }
+    }
+
+    /// An added, moved or reordered model can change a root's parent.
+    pub(super) fn matches(&self, layers: &[actor_animation::RenderTextureLayer]) -> bool {
+        if self.0.is_empty() {
+            return owner_models(layers).next().is_none();
+        }
+        let mut draws = owner_draws(layers);
+        self.0
+            .iter()
+            .all(|old| draws.next().is_some_and(|layer| old.same(layer)))
+            && draws.next().is_none()
     }
 }
 
@@ -216,12 +261,12 @@ impl OwnerLayer {
         }
     }
 
-    /// Whether `layer` draws the same model, and another model from the same pose allocations.
+    /// A sampled controller can publish fresh allocations for the same endpoints.
     fn same(&self, layer: &actor_animation::RenderTextureLayer) -> bool {
         layer.geometry == self.geometry
             && (self.geometry.is_none()
-                || Arc::ptr_eq(&self.previous, &layer.previous_pose)
-                    && Arc::ptr_eq(&self.current, &layer.pose))
+                || same_model_pose(&self.previous, &layer.previous_pose)
+                    && same_model_pose(&self.current, &layer.pose))
     }
 }
 
@@ -252,8 +297,14 @@ fn local_equal(a: BoneTransform, b: BoneTransform) -> bool {
         && axis_scale.map(f32::to_bits) == b.axis_scale.map(f32::to_bits)
 }
 
+/// Controller pose allocations usually survive a frame, but a fresh sample can be identical.
+fn same_model_pose(a: &Arc<[BoneTransform]>, b: &Arc<[BoneTransform]>) -> bool {
+    Arc::ptr_eq(a, b)
+        || (a.len() == b.len() && a.iter().zip(b.iter()).all(|(a, b)| local_equal(*a, *b)))
+}
+
 /// Compares owner endpoints without requiring stable allocation identities.
-fn render_equal(a: &[RenderBoneTransform], b: &[RenderBoneTransform]) -> bool {
+pub(super) fn render_equal(a: &[RenderBoneTransform], b: &[RenderBoneTransform]) -> bool {
     a.len() == b.len()
         && a.iter().zip(b).all(|(a, b)| {
             let RenderBoneTransform {
@@ -275,49 +326,37 @@ pub(super) fn owner_changing(
 ) -> bool {
     (!Arc::ptr_eq(&body.input.previous_bones, &body.input.current_bones)
         && !render_equal(&body.input.previous_bones, &body.input.current_bones))
-        || owner_models(owner_layers).any(|layer| {
-            !Arc::ptr_eq(&layer.previous_pose, &layer.pose)
-                && (layer.previous_pose.len() != layer.pose.len()
-                    || !layer
-                        .previous_pose
-                        .iter()
-                        .zip(layer.pose.iter())
-                        .all(|(a, b)| local_equal(*a, *b)))
-        })
-}
-
-/// Parent interpolation depends on frame time only for an attachment following changing owner
-/// bones: the body's, or those of a controller model in `owner_layers` a root may follow.
-pub(super) fn alpha(
-    body: &ActorRigSubmission,
-    owner_layers: &[actor_animation::RenderTextureLayer],
-    rig: &actor_animation::AttachableRigSnapshot<'_>,
-    geometry: u32,
-    count: usize,
-    alpha: f32,
-) -> Option<f32> {
-    (owner_changing(body, owner_layers)
-        && (0..count).any(|index| {
-            matches!(
-                rig.bone_parent(geometry, index),
-                Some(
-                    actor_animation::AttachableBoneParent::OwnerNamed(_)
-                        | actor_animation::AttachableBoneParent::BindingExpression
-                )
-            )
-        }))
-    .then_some(alpha)
+        || owner_models(owner_layers)
+            .any(|layer| !same_model_pose(&layer.previous_pose, &layer.pose))
 }
 
 /// Inputs after controller evaluation. Material, placement and glint still come from this draw.
 enum LayerPlan {
-    Held(usize, render_model::equipment::ItemDisplay),
+    Held(
+        usize,
+        render_model::equipment::ItemDisplay,
+        Option<SpriteDraw>,
+    ),
     Armor {
         map: ArmorBoneMap,
         authored: Option<RenderPose>,
         hidden: Option<Arc<[u32]>>,
         off_body: Vec<u32>,
     },
+}
+
+/// The ordinary retail sprite's draw after artwork selection, before per-frame glint.
+struct SpriteDraw {
+    identifier: Arc<str>,
+    metadata: u32,
+    grip: assets::item::grip::ItemGrip,
+    dial: Option<u32>,
+    java: Option<JavaGrip>,
+    scale: u32,
+    enchanted: bool,
+    mesh: EntityRigId,
+    location: ActorArtworkLocation,
+    glint: render_model::ActorGlint,
 }
 
 struct RetainedLayer {
@@ -328,6 +367,20 @@ struct RetainedLayer {
 }
 
 impl RetainedLayer {
+    /// A sprite follows one composed hand bone. A swing in the opposite arm can
+    /// replace both pose allocations while leaving this grip unchanged.
+    fn follows_hand(&self, body: &ActorRigSubmission, hand: usize) -> bool {
+        self.owner
+            .iter()
+            .zip([&body.input.previous_bones, &body.input.current_bones])
+            .all(|(old, new)| {
+                Arc::ptr_eq(old, new)
+                    || old.get(hand).zip(new.get(hand)).is_some_and(|(a, b)| {
+                        render_equal(std::slice::from_ref(a), std::slice::from_ref(b))
+                    })
+            })
+    }
+
     /// Retained Arcs keep both allocation identities valid until eviction.
     fn follows(&self, body: &ActorRigSubmission) -> bool {
         Arc::ptr_eq(&self.owner[0], &body.input.previous_bones)
@@ -336,6 +389,84 @@ impl RetainedLayer {
 }
 
 impl PoseCaches {
+    /// Rebuilds the instance from this frame's owner, retaining only its grip and sprite.
+    pub(super) fn sprite(
+        &mut self,
+        body: &ActorRigSubmission,
+        layer: u8,
+        hand: usize,
+        (item, dial): (&WornItem, Option<u32>),
+        java: Option<JavaGrip>,
+        scale: f32,
+    ) -> Option<EquipmentPresentation> {
+        let entry = self
+            .attachments
+            .layers
+            .get_mut(&(body.input.identity.runtime_id, layer))?;
+        let LayerPlan::Held(index, display, Some(draw)) = &entry.plan else {
+            return None;
+        };
+        if *index != hand
+            || draw.identifier != item.identifier
+            || draw.metadata != item.metadata
+            || draw.grip != item.grip
+            || draw.dial != dial
+            || draw.java != java
+            || draw.scale != scale.to_bits()
+            || draw.enchanted != item.has_glint()
+        {
+            return None;
+        }
+        if !entry.follows_hand(body, hand) {
+            use render_model::equipment::attach_to_bone;
+            let previous = attach_to_bone(*body.input.previous_bones.get(hand)?, *display)?;
+            let current = attach_to_bone(*body.input.current_bones.get(hand)?, *display)?;
+            entry.result = self.memo.share(body, layer, [&[previous], &[current]]);
+            entry.owner = [
+                body.input.previous_bones.clone(),
+                body.input.current_bones.clone(),
+            ];
+        }
+        entry.frame = self.memo.frame;
+        let mut layer = layer_presentation(
+            body,
+            layer,
+            draw.mesh,
+            entry.result.clone(),
+            draw.location,
+            0,
+        );
+        layer.submission.material.glint = draw.glint;
+        Some(layer)
+    }
+
+    /// Associates an admitted sprite with the endpoints just placed by `held_poses`.
+    pub(super) fn remember_sprite(
+        &mut self,
+        (item, dial): (&WornItem, Option<u32>),
+        java: Option<JavaGrip>,
+        scale: f32,
+        layer: &EquipmentPresentation,
+    ) {
+        let id = layer.submission.input.identity;
+        if let Some(entry) = self.attachments.layers.get_mut(&(id.runtime_id, id.layer))
+            && let LayerPlan::Held(_, _, sprite) = &mut entry.plan
+        {
+            *sprite = Some(SpriteDraw {
+                identifier: Arc::clone(&item.identifier),
+                metadata: item.metadata,
+                grip: item.grip,
+                dial,
+                java,
+                scale: scale.to_bits(),
+                enchanted: item.has_glint(),
+                mesh: layer.submission.input.rig,
+                location: layer.location,
+                glint: layer.submission.material.glint,
+            });
+        }
+    }
+
     /// Reuses both endpoints only for an unchanged grip on the same body poses.
     pub(super) fn held_poses(
         &mut self,
@@ -347,10 +478,10 @@ impl PoseCaches {
         use render_model::equipment::attach_to_bone;
         let key = (body.input.identity.runtime_id, layer);
         if let Some(entry) = self.attachments.layers.get_mut(&key)
-            && entry.follows(body)
-            && let LayerPlan::Held(index, known) = &entry.plan
+            && let LayerPlan::Held(index, known, _) = &entry.plan
             && *index == hand
             && *known == display
+            && entry.follows_hand(body, hand)
         {
             entry.frame = self.memo.frame;
             return Some(entry.result.clone());
@@ -358,7 +489,12 @@ impl PoseCaches {
         let previous = attach_to_bone(*body.input.previous_bones.get(hand)?, display)?;
         let current = attach_to_bone(*body.input.current_bones.get(hand)?, display)?;
         let poses = self.memo.share(body, layer, [&[previous], &[current]]);
-        self.remember(body, layer, LayerPlan::Held(hand, display), poses.clone());
+        self.remember(
+            body,
+            layer,
+            LayerPlan::Held(hand, display, None),
+            poses.clone(),
+        );
         Some(poses)
     }
 
@@ -454,6 +590,7 @@ impl PoseCaches {
 /// Item-use clocks observable by a worn definition. Unknown scripts keep all inputs.
 #[derive(Clone, Copy, Default)]
 pub(in crate::presentation::equipment) struct WornClocks {
+    once: bool,
     using: bool,
     elapsed: bool,
     duration: bool,
@@ -461,6 +598,11 @@ pub(in crate::presentation::equipment) struct WornClocks {
 }
 
 impl WornClocks {
+    /// A completed one-shot can disappear, and use durations can include the frame fraction.
+    pub(super) fn holds_between_frames(self) -> bool {
+        !self.once && !self.elapsed
+    }
+
     /// Only plain, single-geometry armor can omit clocks from the evaluator's static key.
     pub(in crate::presentation::equipment) fn inspect(
         assets: &RuntimeEntityAssets,
@@ -502,6 +644,7 @@ impl WornClocks {
                 return None;
             }
             let clip = &assets.animation_clips()[animation.clip as usize];
+            clocks.once |= clip.loop_mode == assets::EntityAnimationLoop::Once;
             if clip.anim_time_update.is_some()
                 || assets
                     .clip_for_geometry(clip.symbol, model.geometry)
@@ -543,13 +686,23 @@ impl WornClocks {
                             self.duration = true;
                         }
                         // Owner locators are tracked separately from the hand's animation clocks.
-                        Query::GetRootLocatorOffset => {}
+                        Query::GetRootLocatorOffset
+                        | Query::IsFirstPerson
+                        | Query::IsLocalPlayer => {}
                         _ => return None,
                     }
                 }
                 Op::LoadVariable(symbol) => {
                     let name = assets.molang_symbols()[symbol as usize].identifier.as_ref();
-                    if name != V::HasTrim.name() && name != V::IsEnchanted.name() {
+                    if name != V::HasTrim.name()
+                        && name != V::IsEnchanted.name()
+                        && !matches!(
+                            name,
+                            "context.is_first_person"
+                                | "context.item_slot"
+                                | "context.is_paperdoll"
+                        )
+                    {
                         return None;
                     }
                 }
@@ -559,6 +712,14 @@ impl WornClocks {
                 | Op::Negate
                 | Op::Not
                 | Op::Truthy
+                | Op::Add
+                | Op::Subtract
+                | Op::Multiply
+                | Op::Divide
+                | Op::Less
+                | Op::LessEqual
+                | Op::Greater
+                | Op::GreaterEqual
                 | Op::Equal
                 | Op::NotEqual
                 | Op::Jump(_)

@@ -178,11 +178,11 @@ impl EquipmentRuntime {
         let icon = if worn.is_some() {
             None
         } else {
-            match self.meshes.iter().find(|(_, cached)| **cached == Some(rig)) {
-                Some((MeshKey::Sprite(index), _)) => {
+            match self.mesh_slots.owners.get(&rig) {
+                Some(MeshKey::Sprite(index)) => {
                     Some(*self.artwork.placements.get(*index)?.as_ref()?)
                 }
-                Some((MeshKey::Session(index), _)) => {
+                Some(MeshKey::Session(index)) => {
                     let (selected, placement, selected_location) =
                         self.session_sprite(&item.identifier, item.metadata)?;
                     if selected != *index || selected_location != location {

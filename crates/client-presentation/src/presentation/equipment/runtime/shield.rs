@@ -3,7 +3,7 @@ use super::*;
 
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 struct Key {
-    pattern: render_api::ShieldPattern,
+    pattern: Arc<render_api::ShieldPattern>,
     source: usize,
     layer: u32,
     size: [u16; 2],
@@ -58,11 +58,9 @@ impl EquipmentRuntime {
         }
         let pattern = item.shield_pattern.as_ref()?;
         // Mesh ownership distinguishes a sprite atlas from an attachable UV sheet.
-        let icon = match self.meshes.iter().find(|(_, cached)| **cached == Some(rig)) {
-            Some((MeshKey::Sprite(index), _)) => {
-                Some(*self.artwork.placements.get(*index)?.as_ref()?)
-            }
-            Some((MeshKey::Session(index), _)) => {
+        let icon = match self.mesh_slots.owners.get(&rig) {
+            Some(MeshKey::Sprite(index)) => Some(*self.artwork.placements.get(*index)?.as_ref()?),
+            Some(MeshKey::Session(index)) => {
                 let (selected, placement, selected_location) =
                     self.session_sprite(&item.identifier, item.metadata)?;
                 if selected != *index || selected_location != location {
@@ -82,7 +80,7 @@ impl EquipmentRuntime {
         let pixels = page.shared_pixels();
         let (width, height) = page.dimensions();
         let key = Key {
-            pattern: pattern.as_ref().clone(),
+            pattern: Arc::clone(pattern),
             source: pixels.storage_id(),
             layer: location.layer(),
             size: [width, height],

@@ -28,6 +28,22 @@ impl SkinRigCache {
         self.frame = self.frame.wrapping_add(1);
     }
 
+    /// Pins a retained hand slot only if eviction has not replaced its geometry.
+    pub(crate) fn touch_registered(&mut self, id: EntityRigId, geometry: &SkinGeometry) -> bool {
+        let Some(index) = id.0.checked_sub(skin_rig_id(0).0).map(|slot| slot as usize) else {
+            return false;
+        };
+        if self
+            .slots
+            .get(index)
+            .is_none_or(|slot| slot.digest != geometry.digest)
+        {
+            return false;
+        }
+        self.recency.touch(index, self.frame);
+        true
+    }
+
     /// Registers the model on first use; returns `None` when it cannot be built or no slot is free.
     pub fn rig(
         &mut self,
@@ -116,6 +132,9 @@ mod tests {
                 .collect();
             assert_eq!(ids.iter().flatten().count(), MAX_SKIN_RIGS, "frame {frame}");
             assert!(ids[MAX_SKIN_RIGS].is_none());
+            let hand = ids[0].unwrap();
+            assert!(cache.touch_registered(hand, &models[0]));
+            assert!(!cache.touch_registered(hand, &models[MAX_SKIN_RIGS]));
         }
         assert_eq!(builds, MAX_SKIN_RIGS, "each model built once");
     }

@@ -2,6 +2,26 @@
 use super::*;
 
 impl EquipmentRuntime {
+    /// Identifies the current item mesh, skin skeleton and model-selection policy.
+    pub(crate) fn hand_artwork(&self) -> &Arc<()> {
+        &self.poses.resolved.artwork
+    }
+
+    /// An authored hand can keep its placement only when both endpoints and controller
+    /// parents are stationary and match the previously sampled body.
+    pub(crate) fn same_hand_parent(
+        old: &ActorRigSubmission,
+        body: &ActorRigSubmission,
+        layers: &[actor_animation::RenderTextureLayer],
+    ) -> bool {
+        let same = |a: &RenderPose, b: &RenderPose| {
+            Arc::ptr_eq(a, b) || placement_cache::render_equal(a, b)
+        };
+        !placement_cache::owner_changing(body, layers)
+            && same(&old.input.current_bones, &body.input.current_bones)
+            && same(&old.input.previous_bones, &body.input.previous_bones)
+    }
+
     /// Visits the startup and optional pack layers without allocating a layer list.
     fn attachable_layers(
         &mut self,

@@ -1,6 +1,8 @@
 //! Gathers what an actor wears and holds from the world stream (and, for the local player, the
 //! client-owned inventory) into runtime input.
 
+mod players;
+
 use actor_animation::AttachableAnimationInput;
 use assets::ItemVisualRoute;
 use assets::facts::FISHING_ROD_IDENTIFIER;
@@ -200,8 +202,10 @@ impl RemoteInputKey {
 }
 
 struct RemoteEntry {
+    player: Option<Box<players::Player>>,
     key: RemoteInputKey,
     input: ActorEquipmentInput,
+    assembly: super::runtime::assembled::Assembly,
     /// The last frame that resolved it.
     frame: u64,
 }
@@ -218,6 +222,23 @@ pub(crate) struct RemoteEquipment {
 }
 
 impl RemoteEquipment {
+    /// Validates the resolved stack and its independently invalidated artwork.
+    pub(crate) fn can_hold(
+        &self,
+        stream: &WorldStream,
+        id: u64,
+        runtime: Option<&super::EquipmentRuntime>,
+    ) -> bool {
+        self.sources
+            .as_ref()
+            .is_some_and(|sources| sources.are_current(stream))
+            && self.entries.get(&id).is_some_and(|entry| {
+                entry.key == RemoteInputKey::of(stream, id)
+                    && (entry.input.is_empty()
+                        || runtime.is_some_and(|runtime| entry.assembly.can_hold(runtime)))
+            })
+    }
+
     /// Starts a frame, dropping equipment `stream` would resolve differently or no recent frame
     /// used. Call it before the frame's first [`Self::resolve`].
     pub(crate) fn begin_frame(&mut self, stream: Option<&WorldStream>) {
@@ -244,10 +265,24 @@ impl RemoteEquipment {
         stream: &WorldStream,
         runtime_id: u64,
     ) -> &mut ActorEquipmentInput {
+        self.resolve_for_draw(stream, runtime_id).0
+    }
+
+    /// The assembly expires with the replicated stacks, palette, registry and posture.
+    pub(crate) fn resolve_for_draw(
+        &mut self,
+        stream: &WorldStream,
+        runtime_id: u64,
+    ) -> (
+        &mut ActorEquipmentInput,
+        &mut super::runtime::assembled::Assembly,
+    ) {
         let frame = self.frame;
         let resolve = || RemoteEntry {
+            player: None,
             key: RemoteInputKey::of(stream, runtime_id),
             input: remote_input(stream, runtime_id),
+            assembly: Default::default(),
             frame,
         };
         let entry = self.entries.entry(runtime_id).or_insert_with(resolve);
@@ -267,7 +302,7 @@ impl RemoteEquipment {
                 *entry = resolve();
             }
         }
-        &mut entry.input
+        (&mut entry.input, &mut entry.assembly)
     }
 }
 
