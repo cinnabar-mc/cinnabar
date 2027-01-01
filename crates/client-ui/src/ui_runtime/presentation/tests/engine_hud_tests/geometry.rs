@@ -22,6 +22,7 @@ fn java_pack_geometry_on_a_real_viewport() {
     select_slot(&mut player_runtime, &mut runtime);
     full_stats(&mut player_runtime, &mut runtime, 1);
     runtime.session.hud.set_experience(7, 0.4);
+    runtime.session.hud.set_stamina(Some(30.0));
     presentation.set_chat_settings_snapshot((std::sync::Arc::new(java_hotbar_settings()), None));
     build_at(
         &player_runtime,
@@ -37,10 +38,10 @@ fn java_pack_geometry_on_a_real_viewport() {
     assert!(customs(nodes, HOTBAR_SLOTS).is_empty(), "no hotbar");
     assert!(named(nodes, "hotbar_slot_selected_image").is_empty());
     for (renderer, right) in [
-        ("armor_renderer", 40.0),
-        ("heart_renderer", 30.0),
-        ("hunger_renderer", 20.0),
-        ("bubbles_renderer", 10.0),
+        ("armor_renderer", 44.0),
+        ("heart_renderer", 34.0),
+        ("hunger_renderer", 24.0),
+        ("bubbles_renderer", 14.0),
     ] {
         let dest = customs(nodes, renderer)[0].dest;
         assert!(
@@ -63,16 +64,34 @@ fn java_pack_geometry_on_a_real_viewport() {
         .map(|node| node.dest.y)
         .fold(f64::INFINITY, f64::min);
     assert!(
-        (bar_left - (width - 46.0)).abs() < 1e-3,
+        (bar_left - (width - 56.0)).abs() < 1e-3,
         "{bar_left} vs {width}"
     );
     assert_eq!(bar_top, 68.0);
+    // Stamina at 30 of 100 fills the bottom 30% of its own 182-tall bar.
+    let stamina = named(nodes, "stamina_full_bar");
+    assert_eq!(stamina.len(), 1, "stamina bar");
+    assert!(
+        (stamina[0].dest.x - (width - 50.0)).abs() < 1e-3,
+        "{:?}",
+        stamina[0].dest
+    );
+    assert!(
+        (stamina[0].dest.y - (bar_top + 182.0 * 0.7)).abs() < 1e-3,
+        "{:?}",
+        stamina[0].dest
+    );
+    assert!(
+        (stamina[0].dest.h - 182.0 * 0.3).abs() < 1e-3,
+        "{:?}",
+        stamina[0].dest
+    );
     let level: Vec<_> = nodes
         .iter()
         .filter(|node| matches!(&node.draw, Draw::Text { text, .. } if text == "7"))
         .collect();
     assert_eq!(level.len(), 5, "the level and its four outline copies");
-    assert!((level[4].dest.x + level[4].dest.w - (width - 48.0)).abs() < 1e-3);
+    assert!((level[4].dest.x + level[4].dest.w - (width - 58.0)).abs() < 1e-3);
     assert_eq!(level[4].dest.y + level[4].dest.h, 249.0);
 }
 

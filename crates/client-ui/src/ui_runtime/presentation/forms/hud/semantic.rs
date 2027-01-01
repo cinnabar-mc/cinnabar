@@ -254,6 +254,22 @@ impl SemanticHud {
             experience.map_or(0.0, |xp| f64::from(xp.progress)),
         );
         changed |= replace(&mut model.level, experience.map_or(0, |xp| xp.level));
+        let stamina = runtime.hud().stamina();
+        changed |= replace(&mut model.stamina_visible, survival && stamina.is_some());
+        changed |= replace(
+            &mut model.stamina_progress,
+            stamina.map_or(0.0, |units| f64::from(units / client_world::MAX_STAMINA)),
+        );
+        changed |= replace(
+            &mut model.stamina_cap,
+            if stamina.is_some() {
+                runtime.hud().hunger().map_or(1.0, |hunger| {
+                    f64::from(hunger.current()) / f64::from(hunger.maximum().max(1))
+                })
+            } else {
+                0.0
+            },
+        );
         changed |= replace(&mut model.riding_hearts, riding);
         changed |= replace(&mut model.bubbles_visible, bubbles);
         changed |= replace(

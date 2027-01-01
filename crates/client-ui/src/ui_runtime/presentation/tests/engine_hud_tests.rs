@@ -403,7 +403,7 @@ fn status_columns_stay_bottom_right_and_track_the_auto_scale() {
         let width = f64::from(physical[0]) / scale;
         let height = f64::from(physical[1]) / scale;
         let hearts = customs(nodes, "heart_renderer")[0].dest;
-        assert!((hearts.x - (width - 30.0)).abs() < 1e-3, "{hearts:?}");
+        assert!((hearts.x - (width - 34.0)).abs() < 1e-3, "{hearts:?}");
         assert!((hearts.y - (height - 1.0)).abs() < 1e-3, "{hearts:?}");
         assert!(customs(nodes, HOTBAR_SLOTS).is_empty());
     }

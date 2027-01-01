@@ -18,7 +18,7 @@ pub mod ui_read;
 pub use block_cracks::{ActiveBlockCrack, BlockCrackSnapshot, BlockCrackStatus};
 pub use dimension_handshake::DimensionTransfer;
 
-pub use local_player_facts::{LocalPlayerFacts, LocalPlayerStat};
+pub use local_player_facts::{LocalPlayerFacts, LocalPlayerStat, MAX_STAMINA};
 pub use particle_queue::ParticleQueue;
 
 pub use actor_store::{

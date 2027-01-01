@@ -74,21 +74,21 @@ pub(super) fn element(node: &DrawNode) -> Option<VanillaElement> {
         .map(|part| part.split(['[', '~']).next().unwrap_or_default());
     // Boss bars and other widgets reuse these names. Only search below an XP root.
     let mut experience = parts.clone();
-    if experience.any(|part| matches!(part, "exp_rend" | "exp_rend_resizable" | "java_exp_bar"))
-        && experience.any(|part| {
-            matches!(
-                part,
-                "empty_progress_bar"
-                    | "full_progress_bar"
-                    | "progress_bar_nub"
-                    | "progress_text_label"
-            )
-        })
-    {
+    if experience.any(|part| {
+        matches!(
+            part,
+            "exp_rend" | "exp_rend_resizable" | "java_exp_bar" | "java_stamina_bar"
+        )
+    }) && experience.any(|part| {
+        matches!(
+            part,
+            "empty_progress_bar" | "full_progress_bar" | "progress_bar_nub" | "progress_text_label"
+        )
+    }) {
         return Some(Experience);
     }
     parts.find_map(|part| match part {
-        "java_exp_bar" | "java_level" => Some(Experience),
+        "java_exp_bar" | "java_stamina_bar" | "java_level" => Some(Experience),
         HOTBAR | "java_offhand" => Some(Hotbar),
         ITEM => Some(SelectedItemName),
         "boss_health_panel" => Some(BossBars),

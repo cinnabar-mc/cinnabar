@@ -322,6 +322,8 @@ pub struct HudStore {
     air: Option<BoundedStat>,
     absorption: Option<BoundedStat>,
     experience: Option<HudExperience>,
+    /// Client-managed stamina in units of the gameplay crate's maximum; `None` until published.
+    stamina: Option<f32>,
     title: Option<TimedText>,
     /// The subtitle shown with `title`, sharing its timing; a new title replaces it.
     subtitle: Option<TimedText>,
@@ -383,6 +385,17 @@ impl HudStore {
 
     pub const fn experience(&self) -> Option<HudExperience> {
         self.experience
+    }
+
+    pub const fn stamina(&self) -> Option<f32> {
+        self.stamina
+    }
+
+    /// Publishes the client-managed stamina units; the caller clamps them to its maximum.
+    pub fn set_stamina(&mut self, stamina: Option<f32>) {
+        self.stamina = stamina
+            .filter(|value| value.is_finite())
+            .map(|value| value.max(0.0));
     }
 
     /// Sets the local player's experience bar state, clamping progress to 0.0..=1.0.

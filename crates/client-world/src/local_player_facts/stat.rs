@@ -1,5 +1,8 @@
 use protocol::ActorAttribute;
 
+/// Client-managed stamina capacity on a full hunger bar; the effective maximum scales with hunger.
+pub const MAX_STAMINA: f32 = 100.0;
+
 /// A normalized local-player attribute, retaining its established integer scale.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct LocalPlayerStat {

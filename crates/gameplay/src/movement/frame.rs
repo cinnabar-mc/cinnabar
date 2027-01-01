@@ -180,6 +180,12 @@ impl LocomotionState {
         self.controls.latched_buttons()
     }
 
+    /// Current stamina in `0.0..=MAX_STAMINA` units, for the HUD bar.
+    #[must_use]
+    pub fn stamina(&self) -> f32 {
+        self.controls.stamina()
+    }
+
     /// Ends touch's sprint toggle once its finger lifts or a screen opens. Frames that run no tick
     /// need this too, as either can happen on one.
     pub fn observe_touch(&mut self, frame: &PhysicsFrameInput) {
@@ -621,6 +627,7 @@ impl LocomotionState {
                 always_sprint: active && always_sprint,
                 toggle_sneak: frame.toggle_sneak,
                 sprint_blocked: facts.sprint_blocked,
+                hunger_fraction: facts.hunger_fraction,
                 sprint_start_blocked: facts.sprint_start_blocked,
                 flying: physics.mode() == sim::MovementMode::Flying,
                 in_water: physics.in_water() || physics.mode() == sim::MovementMode::Swimming,

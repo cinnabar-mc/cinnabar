@@ -403,6 +403,9 @@ pub(crate) fn prepare_ui_runtime(
             presentation.observe_npc_portrait(npc, artwork)
         });
     }
+    client_shell::ui_resources::update(&mut runtime, |runtime| {
+        runtime.set_stamina(locomotion.as_deref().map(|state| state.stamina()))
+    });
     let doll_state = client_world
         .stream()
         .and_then(|stream| observe_paper_doll(stream, &runtime, &player_runtime, &physics));

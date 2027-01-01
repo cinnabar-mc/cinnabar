@@ -11,7 +11,7 @@
   },
 
   // The status columns stack vertically in the bottom-right corner: XP bar and
-  // level, armor, health, hunger, bubbles, left to right. The panel spans the
+  // level, stamina, armor, health, hunger, bubbles, left to right. The panel spans the
   // screen width so its bottom-right is the corner while the item name stays
   // centred on its bottom-middle. The hotbar is lifted only by the Bedrock setting.
   "centered_gui_elements_at_bottom_middle": {
@@ -32,7 +32,7 @@
         "heart_rend@hud.heart_renderer": {
           "anchor_from": "bottom_right",
           "anchor_to": "top_left",
-          "offset": [ -30, -1 ],
+          "offset": [ -34, -1 ],
           "orientation": "vertical"
         }
       },
@@ -40,7 +40,7 @@
         "armor_rend@hud.armor_renderer": {
           "anchor_from": "bottom_right",
           "anchor_to": "top_left",
-          "offset": [ -40, -1 ],
+          "offset": [ -44, -1 ],
           "orientation": "vertical",
           "bindings": [
             {
@@ -54,7 +54,7 @@
         "hunger_rend@hud.hunger_renderer": {
           "anchor_from": "bottom_right",
           "anchor_to": "top_left",
-          "offset": [ -20, -1 ],
+          "offset": [ -24, -1 ],
           "orientation": "vertical"
         }
       },
@@ -62,7 +62,7 @@
         "horse_heart_rend@hud.horse_heart_renderer": {
           "anchor_from": "bottom_right",
           "anchor_to": "top_left",
-          "offset": [ -30, -1 ],
+          "offset": [ -34, -1 ],
           "orientation": "vertical",
           "bindings": [
             {
@@ -76,11 +76,12 @@
         "bubbles_rend@hud.bubbles_renderer": {
           "anchor_from": "bottom_right",
           "anchor_to": "top_left",
-          "offset": [ -10, -1 ],
+          "offset": [ -14, -1 ],
           "orientation": "vertical"
         }
       },
       { "java_exp_bar@hud.java_exp_bar": {} },
+      { "java_stamina_bar@hud.java_stamina_bar": {} },
       {
         "java_locator_bar@hud.locator_bar": {
           "size": [ 182, 5 ],
@@ -136,7 +137,7 @@
     "size": [ 5, 182 ],
     "anchor_from": "bottom_right",
     "anchor_to": "bottom_right",
-    "offset": [ -41, 0 ],
+    "offset": [ -51, 0 ],
     "controls": [
       {
         "empty_progress_bar@hud.empty_progress_bar": {
@@ -167,6 +168,66 @@
     ]
   },
 
+  // The vertical stamina bar stands beside the XP bar, filling from the bottom
+  // up in ender purple. The dim layer reaches the hunger ceiling; the bright
+  // layer reaches the current stamina. Both bindings carry the fraction cut away.
+  "java_stamina_bar": {
+    "type": "panel",
+    "size": [ 5, 182 ],
+    "anchor_from": "bottom_right",
+    "anchor_to": "bottom_right",
+    "offset": [ -45, 0 ],
+    "controls": [
+      {
+        "empty_stamina_bar@hud.empty_progress_bar": {
+          "size": [ "100%", "100%" ],
+          "layer": 1
+        }
+      },
+      {
+        "stamina_cap_bar": {
+          "type": "image",
+          "texture": "textures/ui/stamina_bar_full",
+          "color": [ 0.45, 0.45, 0.45 ],
+          "size": [ "100%", "100%" ],
+          "layer": 2,
+          "clip_direction": "down",
+          "clip_pixelperfect": false,
+          "bindings": [
+            {
+              "binding_name": "#stamina_cap",
+              "binding_name_override": "#clip_ratio",
+              "binding_type": "global"
+            }
+          ]
+        }
+      },
+      {
+        "stamina_full_bar": {
+          "type": "image",
+          "texture": "textures/ui/stamina_bar_full",
+          "size": [ "100%", "100%" ],
+          "layer": 3,
+          "clip_direction": "down",
+          "clip_pixelperfect": false,
+          "bindings": [
+            {
+              "binding_name": "#stamina_progress",
+              "binding_name_override": "#clip_ratio",
+              "binding_type": "global"
+            }
+          ]
+        }
+      }
+    ],
+    "bindings": [
+      {
+        "binding_name": "#stamina_visible",
+        "binding_name_override": "#visible"
+      }
+    ]
+  },
+
   // The level sits left of the vertical XP bar, its right edge 2 px from the bar
   // and its bottom on the screen bottom, leaving room for the lower outline.
   "java_level_number": {
@@ -174,7 +235,7 @@
     "size": [ "100%cm", "100%cm" ],
     "anchor_from": "bottom_right",
     "anchor_to": "bottom_right",
-    "offset": [ -48, -1 ],
+    "offset": [ -58, -1 ],
     "layer": 7,
     "controls": [
       { "outline_left@hud.java_level_label": { "offset": [ -1, 0 ], "color": [ 0.0, 0.0, 0.0 ] } },

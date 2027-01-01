@@ -137,6 +137,18 @@ pub(super) fn hud_model(
         locator_bar: locator,
         exp_progress: experience.map_or(0.0, |xp| f64::from(xp.progress)),
         level: experience.map_or(0, |xp| xp.level),
+        stamina_visible: survival && runtime.hud().stamina().is_some(),
+        stamina_progress: runtime
+            .hud()
+            .stamina()
+            .map_or(0.0, |units| f64::from(units / client_world::MAX_STAMINA)),
+        stamina_cap: if runtime.hud().stamina().is_some() {
+            runtime.hud().hunger().map_or(1.0, |hunger| {
+                f64::from(hunger.current()) / f64::from(hunger.maximum().max(1))
+            })
+        } else {
+            0.0
+        },
         hotbar,
         offhand,
         riding_hearts: survival && frame.mount_health.is_some(),

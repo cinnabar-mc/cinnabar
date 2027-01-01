@@ -783,6 +783,7 @@ mod tests {
         controls.update(ControlObservation {
             now: Duration::from_millis(millis),
             forward: 1.0,
+            hunger_fraction: 1.0,
             toggle_sprint: settings.toggle_sprint,
             always_sprint: settings.always_sprint,
             toggle_sneak: settings.toggle_sneak,
@@ -839,6 +840,7 @@ mod tests {
             controls.update(ControlObservation {
                 now: Duration::from_millis(millis),
                 forward,
+                hunger_fraction: 1.0,
                 sprint_pressed: pressed,
                 sprint_held: pressed && !quick,
                 toggle_sprint: settings.toggle_sprint,

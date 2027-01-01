@@ -523,10 +523,10 @@ fn java_pack_places_the_hud() {
     dump(&nodes);
     // Vertical status columns in the bottom-right corner, left to right: armor,
     // health, hunger, bubbles, every origin 1 px above the screen bottom.
-    assert_eq!(at(custom(&nodes, "armor_renderer")[0]), [440.0, 269.0]);
-    assert_eq!(at(custom(&nodes, "heart_renderer")[0]), [450.0, 269.0]);
-    assert_eq!(at(custom(&nodes, "hunger_renderer")[0]), [460.0, 269.0]);
-    assert_eq!(at(custom(&nodes, "bubbles_renderer")[0]), [470.0, 269.0]);
+    assert_eq!(at(custom(&nodes, "armor_renderer")[0]), [436.0, 269.0]);
+    assert_eq!(at(custom(&nodes, "heart_renderer")[0]), [446.0, 269.0]);
+    assert_eq!(at(custom(&nodes, "hunger_renderer")[0]), [456.0, 269.0]);
+    assert_eq!(at(custom(&nodes, "bubbles_renderer")[0]), [466.0, 269.0]);
     // The built-in pack never renders the hotbar, its selection frame, its items
     // or the offhand slot.
     assert!(custom(&nodes, "hotbar_slots_renderer").is_empty());
@@ -565,7 +565,7 @@ fn java_pack_places_the_hud() {
             bar_right - bar_left,
             bar_bottom - bar_top
         ],
-        [434.0, 88.0, 5.0, 182.0]
+        [424.0, 88.0, 5.0, 182.0]
     );
     // Half progress fills the bar's bottom half.
     let full_slices: Vec<_> = named(&nodes, "full_progress_bar")
@@ -659,8 +659,55 @@ fn java_pack_shows_the_armor_column_without_armor() {
     let (Some(java), Some(vanilla)) = (render_with(&bare, true), render_with(&bare, false)) else {
         return;
     };
-    assert_eq!(at(custom(&java, "armor_renderer")[0]), [440.0, 269.0]);
+    assert_eq!(at(custom(&java, "armor_renderer")[0]), [436.0, 269.0]);
     assert!(custom(&vanilla, "armor_renderer").is_empty());
+}
+
+// The stamina bar fills from the bottom in ender purple, capped at the hunger ceiling.
+#[test]
+fn java_pack_stamina_bar_fills_to_stamina_under_the_hunger_cap() {
+    let mut hud = model();
+    hud.stamina_visible = true;
+    hud.stamina_progress = 0.3;
+    hud.stamina_cap = 0.6;
+    let Some(nodes) = render_with(&hud, true) else {
+        return;
+    };
+    let full = named(&nodes, "stamina_full_bar");
+    assert_eq!(full.len(), 1);
+    let Draw::Sprite { texture, .. } = &full[0].draw else {
+        panic!("stamina fill is a sprite");
+    };
+    assert_eq!(texture, "textures/ui/stamina_bar_full");
+    // The 182-tall bar stands at x=430. Its clipping is asserted through the
+    // engine, whose catalog registers the built-in stamina texture.
+    let empty = named(&nodes, "empty_stamina_bar");
+    assert!(!empty.is_empty(), "empty stamina bar");
+    let union = |slices: &[&DrawNode]| {
+        let left = slices
+            .iter()
+            .map(|node| node.dest.x)
+            .fold(f64::INFINITY, f64::min);
+        let right = slices
+            .iter()
+            .map(|node| node.dest.x + node.dest.w)
+            .fold(f64::NEG_INFINITY, f64::max);
+        let top = slices
+            .iter()
+            .map(|node| node.dest.y)
+            .fold(f64::INFINITY, f64::min);
+        let bottom = slices
+            .iter()
+            .map(|node| node.dest.y + node.dest.h)
+            .fold(f64::NEG_INFINITY, f64::max);
+        [left, top, right - left, bottom - top]
+    };
+    assert_eq!(union(&empty), [430.0, 88.0, 5.0, 182.0]);
+    let cap = named(&nodes, "stamina_cap_bar");
+    assert!(!cap.is_empty(), "stamina cap bar");
+    // Hidden again without published stamina.
+    let hidden = render_with(&model(), true).expect("installed HUD fixture");
+    assert!(named(&hidden, "stamina_full_bar").is_empty());
 }
 
 // The Bedrock hotbar setting lifts the vertical columns, the XP bar and the chat by the
@@ -768,7 +815,7 @@ fn touch_inventory_button_does_not_move_the_vertical_java_status_columns() {
             .fold(f64::MIN, f64::max);
         [left, right - left]
     };
-    assert_eq!(bar(&plain), [434.0, 5.0]);
+    assert_eq!(bar(&plain), [424.0, 5.0]);
     assert_eq!(bar(&touch), bar(&plain));
 }
 
