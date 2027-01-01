@@ -615,6 +615,40 @@ fn marked_rawtext_translation_keys_bound_empty_substitution_work() {
 }
 
 #[test]
+fn marked_rawtext_translation_keeps_literals_when_lookahead_truncates() {
+    use std::sync::Arc;
+
+    let key = format!("%head {}", "%k ".repeat(2_049));
+    let document = parse_raw_text(&format!(
+        r#"{{"rawtext":[{{"translate":"{key}","with":[""]}}]}}"#
+    ))
+    .unwrap();
+    let head: Arc<str> = "%1%.xf".into();
+    let k: Arc<str> = "%1".repeat(4_096).into();
+    let translate = |key: &str| match key {
+        "head" => Some(Arc::clone(&head)),
+        "k" => Some(Arc::clone(&k)),
+        _ => None,
+    };
+    let resolved = document.resolve(&protocol::RawTextResolver {
+        reader_name: "Reader",
+        translate: &translate,
+        score: &|_, _| None,
+        selector: &|_| None,
+    });
+    assert!(resolved.text.starts_with("%.xf "));
+    assert!(
+        resolved
+            .text
+            .chars()
+            .skip(5)
+            .all(|character| character == ' ')
+    );
+    assert!(resolved.truncated);
+    assert_eq!(resolved.unknown_translations, 0);
+}
+
+#[test]
 fn resolver_output_is_bounded_and_missing_scores_degrade_to_empty_counted_text() {
     use std::sync::Arc;
 

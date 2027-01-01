@@ -2,7 +2,7 @@
 
 use std::cell::Cell;
 
-use super::{RawTextResolver, ResolvedRawText, format_translation_chars_into};
+use super::{PlainChars, RawTextResolver, ResolvedRawText, format_translation_chars_into};
 
 /// Sixteen packet sizes leave ample display text while bounding a whole form's expansion.
 pub const MAX_FORM_TEXT_EXPANSION_BYTES: usize = 16 * crate::ui::MAX_FORM_JSON_BYTES;
@@ -48,7 +48,7 @@ impl FormTextBudget {
             // Template bytes can all disappear into empty substitutions; reserve only output.
             let prefix = TranslationPrefix::new(0, *remaining);
             let output = format_translation_chars_into(
-                template.chars(),
+                PlainChars(template.chars()),
                 |index| arguments.get(index).map(|text| (text.as_str(), false)),
                 prefix,
             )

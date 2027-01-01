@@ -268,17 +268,19 @@ fn resolve_component(
             };
             let marked_truncated = Rc::new(Cell::new(false));
             let mut formatted = match exact.as_deref() {
-                Some(template) => format_translation_chars_into(template.chars(), argument, prefix),
-                None => format_translation_chars_into_with_truncation(
+                Some(template) => {
+                    format_translation_chars_into(PlainChars(template.chars()), argument, prefix)
+                }
+                None => format_translation_chars_into(
                     BoundedTemplate {
                         template: crate::localize_marked_text_chars(key, resolver.translate),
                         remaining: MAX_FORM_TEXT_EXPANSION_BYTES,
                         truncated: Rc::clone(&marked_truncated),
                         probed: false,
+                        stopped: false,
                     },
                     argument,
                     prefix,
-                    marked_truncated.as_ref(),
                 ),
             };
             *remaining -= formatted.text.len() - before;
@@ -295,6 +297,30 @@ fn resolve_component(
     }
 }
 
+/// A cloneable character source that records whether its own work allowance cut it short.
+trait TemplateChars: Iterator<Item = char> + Clone {
+    fn stopped_by_allowance(&self) -> bool {
+        false
+    }
+}
+
+#[derive(Clone)]
+struct PlainChars<I>(I);
+
+impl<I: Iterator<Item = char>> Iterator for PlainChars<I> {
+    type Item = char;
+
+    fn next(&mut self) -> Option<char> {
+        self.0.next()
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        self.0.size_hint()
+    }
+}
+
+impl<I: Iterator<Item = char> + Clone> TemplateChars for PlainChars<I> {}
+
 /// Bounds a lazy template to one expansion allowance while reporting omitted scalars.
 #[derive(Clone)]
 struct BoundedTemplate<I> {
@@ -302,16 +328,18 @@ struct BoundedTemplate<I> {
     remaining: usize,
     truncated: Rc<Cell<bool>>,
     probed: bool,
+    stopped: bool,
 }
 
-impl<I: Iterator> Iterator for BoundedTemplate<I> {
-    type Item = I::Item;
+impl<I: Iterator<Item = char>> Iterator for BoundedTemplate<I> {
+    type Item = char;
 
-    fn next(&mut self) -> Option<Self::Item> {
+    fn next(&mut self) -> Option<char> {
         if self.remaining == 0 {
             if !self.probed {
                 self.probed = true;
                 if self.template.next().is_some() {
+                    self.stopped = true;
                     self.truncated.set(true);
                 }
             }
@@ -320,6 +348,71 @@ impl<I: Iterator> Iterator for BoundedTemplate<I> {
         let item = self.template.next()?;
         self.remaining -= 1;
         Some(item)
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        self.template.size_hint()
+    }
+}
+
+impl<I: Iterator<Item = char> + Clone> TemplateChars for BoundedTemplate<I> {
+    fn stopped_by_allowance(&self) -> bool {
+        self.stopped
+    }
+}
+
+/// Peeks and replays characters while exposing the source's local exhaustion state.
+#[derive(Clone)]
+struct Lookahead<I> {
+    current: Option<char>,
+    chars: I,
+}
+
+impl<I: TemplateChars> Lookahead<I> {
+    fn new(chars: I) -> Self {
+        Self {
+            current: None,
+            chars,
+        }
+    }
+
+    fn peek(&mut self) -> Option<char> {
+        if self.current.is_none() {
+            self.current = self.chars.next();
+        }
+        self.current
+    }
+
+    fn stopped_by_allowance(&self) -> bool {
+        self.chars.stopped_by_allowance()
+    }
+
+    fn next_if_eq(&mut self, expected: char) -> Option<char> {
+        (self.peek() == Some(expected))
+            .then(|| self.next())
+            .flatten()
+    }
+
+    fn next_if(&mut self, predicate: impl FnOnce(char) -> bool) -> Option<char> {
+        self.peek().filter(|ch| predicate(*ch))?;
+        self.next()
+    }
+}
+
+impl<I: TemplateChars> Iterator for Lookahead<I> {
+    type Item = char;
+
+    fn next(&mut self) -> Option<char> {
+        self.current.take().or_else(|| self.chars.next())
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        let (lower, upper) = self.chars.size_hint();
+        let extra = usize::from(self.current.is_some());
+        (
+            lower.saturating_add(extra),
+            upper.map(|upper| upper.saturating_add(extra)),
+        )
     }
 }
 
@@ -343,7 +436,7 @@ pub fn format_translation_chars(
     let (lower, upper) = template.size_hint();
     let prefix = TranslationPrefix::new(lower, MAX_FORMATTED_PREFIX_BYTES);
     format_translation_chars_into(
-        template.take(upper.unwrap_or(MAX_RAW_TEXT_EXPANSION_BYTES)),
+        PlainChars(template.take(upper.unwrap_or(MAX_RAW_TEXT_EXPANSION_BYTES))),
         |index| arguments.get(index).map(|text| (text.as_str(), false)),
         prefix,
     )
@@ -358,15 +451,12 @@ enum Token {
 }
 
 /// Reads one formatting token. Invalid precision specifiers stay literal.
-fn next_token(
-    chars: &mut std::iter::Peekable<impl Iterator<Item = char> + Clone>,
-    truncated: &Cell<bool>,
-) -> Option<Token> {
+fn next_token<I: TemplateChars>(chars: &mut Lookahead<I>) -> Option<Token> {
     let ch = chars.next()?;
     if ch != '%' {
         return Some(Token::Literal(ch));
     }
-    let token = match chars.peek().copied() {
+    let token = match chars.peek() {
         Some('%') => {
             chars.next();
             Token::Literal('%')
@@ -378,10 +468,12 @@ fn next_token(
         Some('.') => {
             let mut lookahead = chars.clone();
             lookahead.next();
-            if let (Some(precision @ '0'..='9'), Some('f')) = (lookahead.next(), lookahead.next()) {
+            let precision = lookahead.next();
+            let format = lookahead.next();
+            if let (Some(precision @ '0'..='9'), Some('f')) = (precision, format) {
                 *chars = lookahead;
                 Token::Sequential(Some(precision as usize - '0' as usize))
-            } else if truncated.get() {
+            } else if lookahead.stopped_by_allowance() {
                 return None;
             } else {
                 Token::Literal('%')
@@ -389,12 +481,12 @@ fn next_token(
         }
         Some(digit @ '1'..='9') => {
             chars.next();
-            if chars.next_if_eq(&'$').is_some() {
+            if chars.next_if_eq('$').is_some() {
                 chars.next_if(|ch| matches!(ch, 's' | 'd'));
             }
             Token::Positional(digit)
         }
-        None if truncated.get() => return None,
+        None if chars.stopped_by_allowance() => return None,
         _ => Token::Literal('%'),
     };
     Some(token)
@@ -402,13 +494,12 @@ fn next_token(
 
 /// Counts the arguments still reserved by sequential tokens, even after a numbered token.
 /// Stop once no arguments remain or the shortest possible output fills the budget.
-fn positional_start<'a>(
+fn positional_start<'a, I: TemplateChars>(
     first: char,
-    mut chars: std::iter::Peekable<impl Iterator<Item = char> + Clone>,
+    mut chars: Lookahead<I>,
     mut base: usize,
     mut bytes: usize,
     argument: &impl Fn(usize) -> Option<(&'a str, bool)>,
-    truncated: &Cell<bool>,
 ) -> usize {
     // Later sequential tokens can only move a position to the right. Beyond
     // the last empty argument even a missing position emits at least one byte.
@@ -417,7 +508,7 @@ fn positional_start<'a>(
         .filter_map(|(i, value)| value.is_empty().then_some(i))
         .last();
     let mut tokens = std::iter::once(Token::Positional(first))
-        .chain(std::iter::from_fn(|| next_token(&mut chars, truncated)));
+        .chain(std::iter::from_fn(|| next_token(&mut chars)));
     while bytes != 0 && argument(base).is_some() {
         match tokens.next() {
             Some(Token::Sequential(_)) => base += 1,
@@ -436,27 +527,16 @@ fn positional_start<'a>(
 
 /// Appends substitutions to the supplied UTF-8 prefix within its byte budget.
 fn format_translation_chars_into<'a>(
-    template: impl Iterator<Item = char> + Clone,
-    argument: impl Fn(usize) -> Option<(&'a str, bool)>,
-    output: TranslationPrefix,
-) -> TranslationPrefix {
-    let truncated = Cell::new(false);
-    format_translation_chars_into_with_truncation(template, argument, output, &truncated)
-}
-
-/// Appends substitutions, stopping before a token the input allowance cut short.
-fn format_translation_chars_into_with_truncation<'a>(
-    template: impl Iterator<Item = char> + Clone,
+    template: impl TemplateChars,
     argument: impl Fn(usize) -> Option<(&'a str, bool)>,
     mut output: TranslationPrefix,
-    truncated: &Cell<bool>,
 ) -> TranslationPrefix {
     let max_bytes = output.max_bytes;
     let mut sequential = 0usize;
     let mut positional_base = None;
-    let mut chars = template.peekable();
+    let mut chars = Lookahead::new(template);
     while !output.sealed && output.text.len() < max_bytes {
-        match next_token(&mut chars, truncated) {
+        match next_token(&mut chars) {
             None => break,
             Some(Token::Literal(ch)) => output.push(ch),
             Some(Token::Sequential(precision)) => {
@@ -485,7 +565,6 @@ fn format_translation_chars_into_with_truncation<'a>(
                         sequential,
                         max_bytes - output.text.len(),
                         &argument,
-                        truncated,
                     )
                 });
                 let index = base + (digit as usize - '1' as usize);
