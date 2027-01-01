@@ -22,6 +22,7 @@ pub(crate) fn configure_world_service(app: &mut App) {
 }
 
 fn launch_world_service(
+    replay: Option<Res<bevy::app::FastFrameHook>>,
     slot: Option<ResMut<WorldServiceSlot<WorldSession>>>,
     client_world: Option<ResMut<ClientWorld>>,
     view: Option<Res<LocalViewPose>>,
@@ -32,6 +33,14 @@ fn launch_world_service(
     else {
         return;
     };
+    // An idle loan never wakes the worker. Keep it available for redraw admission instead.
+    if replay.is_some()
+        && client_world
+            .stream()
+            .is_some_and(|stream| !stream.has_service_work())
+    {
+        return;
+    }
     let Some(session) = client_world.session.take() else {
         return;
     };
@@ -55,6 +64,7 @@ fn reclaim_world_service(
     };
     let started = Instant::now();
     let Some(serviced) = slot.service.reclaim() else {
+        frame_poll.report = Default::default();
         return;
     };
     let reclaimed = started.elapsed();

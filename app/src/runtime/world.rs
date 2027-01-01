@@ -220,7 +220,7 @@ pub(crate) fn reconcile_world_stream_before_physics(
     #[cfg(not(target_arch = "wasm32"))]
     let options = menu.as_ref().map(|menu| menu.settings_snapshot().0);
     #[cfg(target_arch = "wasm32")]
-    let options = Some(std::sync::Arc::clone(&options.0));
+    let options = Some(&options.0);
     let rendering = options
         .as_ref()
         .map_or_else(meshing::MeshRenderSettings::default, |options| {
@@ -230,7 +230,8 @@ pub(crate) fn reconcile_world_stream_before_physics(
                 transparent_leaves: options.value(SettingId::TransparentLeaves) != 0,
             }
         });
-    if stream.set_mesh_render_settings(rendering, web_time::Instant::now())
+    if stream.mesh_render_settings() != rendering
+        && stream.set_mesh_render_settings(rendering, web_time::Instant::now())
         && let Some(queue) = render_queue.as_mut()
     {
         queue.discard_resource_work();
@@ -250,7 +251,11 @@ pub(crate) fn reconcile_world_stream_before_physics(
             if let Some(packet_mods) = packet_mods {
                 packet_mods.stop_disabled(&disabled_mods);
             }
-            policy.to_mut().disabled_mods.extend(disabled_mods);
+            // A single snapshot already contains the whole set. Only a superseded
+            // disable needs a temporary union for this pass through the hosts.
+            if mods.is_some() && !disabled_mods.is_subset(&policy.disabled_mods) {
+                policy.to_mut().disabled_mods.extend(disabled_mods);
+            }
         }
         crate::modding::server_policy::apply(
             mods.as_deref_mut(),

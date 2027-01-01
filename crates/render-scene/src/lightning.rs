@@ -38,7 +38,7 @@ pub struct BoltRecord {
     pub intensity: f32,
 }
 
-/// Bolt ribbons for the render world; rebuilt every frame.
+/// Bolt ribbons for the render world at the last observed actor revision.
 #[derive(
     bevy::prelude::Resource,
     bevy::render::extract_resource::ExtractResource,
