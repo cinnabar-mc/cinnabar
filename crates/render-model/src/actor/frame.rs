@@ -572,7 +572,7 @@ impl ActorRigFrameBuilder {
         );
         // A rejected reset can still contribute to the preceding frame's vertex maximum.
         if self.published.rejects.invalid_identity == 0
-            && scratch.reuses_pose(&self.catalog, &self.published)
+            && scratch.refresh_poses(&self.catalog, &mut self.published)
         {
             scratch.refresh_instances(&mut self.published, partial_tick);
         } else {
@@ -712,6 +712,14 @@ impl ActorRigFrameBuilder {
             published.rasters = Arc::from(rasters.as_slice());
         }
         published.maximum_vertex_count = maximum_vertex_count;
+    }
+
+    /// Input slots in draw order for a complete build without rejected or filtered submissions.
+    pub fn draw_indices(&self) -> impl ExactSizeIterator<Item = usize> + '_ {
+        self.scratch
+            .draw_order
+            .iter()
+            .map(|draw| draw.index as usize)
     }
 
     /// The artwork location of each instance the last build drew, in instance order.
