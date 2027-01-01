@@ -9,9 +9,14 @@ fn direct_occlusion_retains_storage_after_failed_growth() {
     let mut occlusion = DirectOcclusion::new(&device);
     let mut world = World::new();
     let entity = world.spawn_empty().id();
+    world.insert_resource(device);
+    world.insert_resource(queue);
+    let mut state =
+        bevy::ecs::system::SystemState::<crate::upload_staging::FrameUploads>::new(&mut world);
+    let uploads = state.get(&world).unwrap();
     let tint = ChunkBiomeTintIdentity::default();
     let hidden = HashSet::new();
-    assert!(occlusion.upload(&device, &queue).is_ok());
+    assert!(occlusion.upload(&uploads).is_ok());
     let previous = occlusion.storage.as_ref().unwrap().records.clone();
     let readbacks = occlusion.readbacks.clone();
     let capacity = occlusion.storage.as_ref().unwrap().capacity;
@@ -23,15 +28,15 @@ fn direct_occlusion_retains_storage_after_failed_growth() {
         &hidden,
     );
     let failure = crate::gpu_allocation::inject(|label, _| label == "terrain occlusion storage");
-    assert!(occlusion.upload(&device, &queue).is_err());
+    assert!(occlusion.upload(&uploads).is_err());
     assert_eq!(occlusion.storage.as_ref().unwrap().records, previous);
     assert_eq!(occlusion.readbacks, readbacks);
     drop(failure);
     for _ in 0..8 {
-        if occlusion.upload(&device, &queue).is_ok() {
+        if occlusion.upload(&uploads).is_ok() {
             break;
         }
     }
-    assert!(occlusion.upload(&device, &queue).is_ok());
+    assert!(occlusion.upload(&uploads).is_ok());
     assert!(occlusion.storage.as_ref().unwrap().capacity > capacity);
 }

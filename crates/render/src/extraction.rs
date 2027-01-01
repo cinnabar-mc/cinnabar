@@ -113,6 +113,48 @@ mod tests {
     }
 
     #[test]
+    fn crowd_extraction_shares_buffers_and_keeps_unchanged_publications() {
+        use render_scene::{ActorRenderFrame, NametagSceneResource};
+        use std::sync::Arc;
+        let mut main = MainWorld::default();
+        let mut actors = ActorRenderFrame::default();
+        actors.rig.instances = Arc::from([render_model::ActorGpuInstance::default(); 80]);
+        let first = actors.rig.instances.clone();
+        main.insert_resource(actors);
+        main.init_resource::<NametagSceneResource>();
+        let mut render = World::new();
+        render.insert_resource(main);
+        let mut schedule = Schedule::new(ExtractSchedule);
+        schedule.add_systems(resources!(actors: ActorRenderFrame, nametags: NametagSceneResource));
+        schedule.run(&mut render);
+        let tick = render.resource_ref::<ActorRenderFrame>().last_changed();
+        assert!(Arc::ptr_eq(
+            &first,
+            &render.resource::<ActorRenderFrame>().rig.instances
+        ));
+        render
+            .resource_mut::<MainWorld>()
+            .resource_mut::<NametagSceneResource>()
+            .set_changed();
+        schedule.run(&mut render);
+        assert_eq!(
+            render.resource_ref::<ActorRenderFrame>().last_changed(),
+            tick
+        );
+        {
+            let mut main = render.resource_mut::<MainWorld>();
+            let mut actors = main.resource_mut::<ActorRenderFrame>();
+            Arc::make_mut(&mut actors.rig.instances)[79].tint = 123;
+        }
+        schedule.run(&mut render);
+        assert_eq!(
+            render.resource::<ActorRenderFrame>().rig.instances[79].tint,
+            123
+        );
+        assert_eq!(first[79].tint, 0);
+    }
+
+    #[test]
     fn extraction_tracks_each_publication_and_restores_missing_targets() {
         let mut main = MainWorld::default();
         main.init_resource::<EntityShadowScene>();

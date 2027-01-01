@@ -108,14 +108,18 @@ impl DrawOrder {
         for index in 1..self.buckets.len() {
             self.buckets[index] += self.buckets[index - 1];
         }
-        self.slots.clear();
+        // Each rank is assigned once, so compare against its previous occupant in place.
+        self.stale_from = self.stale_from.min(self.slots.len());
         self.slots.resize(records.len(), 0);
         for (slot, &key) in self.keys.iter().enumerate() {
             let rank = &mut self.buckets[bucket(key)];
-            self.slots[*rank as usize] = slot as u32;
+            let index = *rank as usize;
+            if self.slots[index] != slot as u32 {
+                self.stale_from = self.stale_from.min(index);
+                self.slots[index] = slot as u32;
+            }
             *rank += 1;
         }
-        self.stale_from = 0;
     }
 }
 
@@ -201,6 +205,21 @@ mod tests {
 
         order.mark_stale();
         assert_eq!(order.take_stale(), Some((0, &[1, 0][..])));
+    }
+
+    #[test]
+    fn crossings_only_upload_from_the_first_changed_rank() {
+        let records = [record([0, 0, 0]), record([-3, 0, 0]), record([4, 0, 0])];
+        let mut order = DrawOrder::default();
+        order.update(&records, [0, 0, 0]);
+        assert_eq!(order.take_stale(), Some((0, &[0, 1, 2][..])));
+        order.update(&records, [0, 1, 0]);
+        assert_eq!(order.take_stale(), None);
+        order.update(&records, [1, 1, 0]);
+        assert_eq!(order.take_stale(), Some((1, &[2, 1][..])));
+        order.mark_stale();
+        order.update(&records, [1, 0, 0]);
+        assert_eq!(order.take_stale(), Some((0, &[0, 2, 1][..])));
     }
 
     #[test]

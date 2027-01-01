@@ -771,6 +771,10 @@ fn same_hand_token_reallocates_only_private_depth_when_internal_resolution_chang
             Some(token),
             "render scale never changes output identity"
         );
+        assert_eq!(
+            gpu.projection_writes, 1,
+            "internal scale keeps the same projection"
+        );
         let depth = gpu.depth.as_ref().unwrap();
         assert_eq!(depth.size, size);
         if let Some((previous_size, previous_id)) = previous {

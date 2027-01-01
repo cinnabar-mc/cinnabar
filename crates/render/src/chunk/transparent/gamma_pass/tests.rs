@@ -11,7 +11,13 @@ fn gamma_target_admission_is_narrow() {
 #[test]
 fn encoded_and_standard_ranges_keep_sorted_order() {
     let items = [false, true, true, false, true, false, false];
-    let ranges = contiguous_ranges(items.iter(), |item| *item).collect::<Vec<_>>();
+    let mut classified = 0;
+    let ranges = contiguous_ranges(items.iter(), |item| {
+        classified += 1;
+        *item
+    })
+    .collect::<Vec<_>>();
+    assert_eq!(classified, items.len());
     assert_eq!(
         ranges,
         vec![
@@ -68,7 +74,7 @@ fn nametag_draws_enter_the_encoded_phase_without_reordering() {
     crate::nametag_render::install_nametag_render(&mut app);
     let world = app.sub_app(RenderApp).world();
     let tag = crate::nametag_render::draw_function(world).unwrap();
-    let families = native_draws(world);
+    let families = native_draws(world).encoded;
     assert!(families.contains(&Some(tag)));
     let items = [tag, tag];
     assert_eq!(

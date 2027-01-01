@@ -1015,3 +1015,18 @@ fn checked_corner_change_covers_both_triangles_and_rejects_stale_layers() {
             .all(|(actual, needed)| (*actual & needed) == needed)
     );
 }
+
+#[test]
+fn shared_corner_damage_survives_stamp_wrap_and_topology_reset() {
+    let old = Arc::new(quad());
+    let next = Arc::new(moved(&old, [6., 9.]));
+    let expected = Some(plan(&old, &next));
+    let mut uses = VertexUses::default();
+    for frame in 0..260 {
+        if frame == 2 {
+            uses.clear();
+        }
+        let patch = uses.patch(&old, &next, std::slice::from_ref(&(0..4)));
+        assert_eq!(patch.between(&old, &next), expected);
+    }
+}

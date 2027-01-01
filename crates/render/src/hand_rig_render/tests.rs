@@ -480,6 +480,14 @@ fn steady_uploads_hand_uniforms_are_independent_and_allocation_free() {
     light.java_normal_axes[2][0] = 0.25;
     upload_uniforms(&mut gpu, &uploads, projection, light);
     assert_eq!(gpu.uniform_uploads, [2, 3]);
+    light.java_normal_axes[2][0] = f32::from_bits(0x7fc0_0001);
+    upload_uniforms(&mut gpu, &uploads, projection, light);
+    upload_uniforms(&mut gpu, &uploads, projection, light);
+    assert_eq!(
+        gpu.uniform_uploads,
+        [2, 4],
+        "identical NaN payloads reuse the upload"
+    );
     assert_eq!([gpu.view_uniform.id(), gpu.light_uniform.id()], buffers);
 }
 

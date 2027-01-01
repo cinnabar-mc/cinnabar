@@ -3,6 +3,37 @@
 use super::super::model::CullRecord;
 use super::*;
 
+/// Retains the last admitted solids and their camera-cell order.
+#[derive(Default)]
+pub(in crate::chunk) struct SolidOrder {
+    inputs: Vec<(Entity, SubChunkKey, MainEntity)>,
+    cell: Option<[i32; 3]>,
+    sorted: Arc<[(Entity, MainEntity)]>,
+}
+
+impl SolidOrder {
+    /// Rebuilds when a candidate, owner, position or the camera cell changes.
+    pub(super) fn update(
+        &mut self,
+        candidates: impl Iterator<Item = (Entity, SubChunkKey, MainEntity)>,
+        cell: [i32; 3],
+    ) -> Arc<[(Entity, MainEntity)]> {
+        if super::super::queue::replace_order(&mut self.inputs, candidates)
+            || self.cell != Some(cell)
+        {
+            self.cell = Some(cell);
+            self.sorted = front_to_back_cube_entities(
+                self.inputs
+                    .iter()
+                    .map(|&(entity, key, main)| ((entity, main), key)),
+                cell,
+            )
+            .into();
+        }
+        Arc::clone(&self.sorted)
+    }
+}
+
 impl DirectOcclusion {
     /// Only a common frustum can rule out an edit for both applied and in-flight verdicts.
     fn verdict_frustum(&self) -> Option<Frustum> {
@@ -76,9 +107,9 @@ impl DirectOcclusion {
     /// Keeps old storage on failure without publishing an incomplete table.
     pub(super) fn upload(
         &mut self,
-        device: &RenderDevice,
-        queue: &RenderQueue,
+        uploads: &crate::upload_staging::FrameUploads,
     ) -> Result<(), crate::gpu_allocation::TerrainWriteError> {
+        let device = &*uploads.device;
         let slots = self.table.slot_count();
         if self
             .storage
@@ -115,7 +146,7 @@ impl DirectOcclusion {
             self.table.mark_all_dirty();
         }
         let storage = self.storage.as_ref().expect("storage was just ensured");
-        let uploaded = write_dirty_records(&mut self.table, device, queue, &storage.records);
+        let uploaded = write_dirty_records(&mut self.table, uploads, &storage.records);
         if uploaded.is_err() {
             self.table.mark_all_dirty();
         }

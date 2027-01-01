@@ -63,6 +63,7 @@ pub(super) fn draw_depth(position: Vec3, camera: Vec3, forward: Vec3, hand: bool
 /// One draw's uniform copy and the bind groups over it and its texture.
 pub(super) struct Slot {
     pub(super) uniforms: wgpu::Buffer,
+    pub(super) uploaded: Vec<u8>,
     pub(super) texture: Option<BindingKey>,
     /// Per [`crate::shaderpack::targets::ViewTargets::parity`].
     pub(super) groups: [crate::shaderpack::targets::Groups; 2],
@@ -128,7 +129,9 @@ pub(super) struct PageBuffers {
     pub vertices: u32,
     pub output: Growable,
     pub jobs: Growable,
+    pub uploaded_jobs: Vec<SkinJob>,
     pub params: Growable,
+    pub uploaded_params: Vec<Option<super::skin::SkinParams>>,
     pub bindings: crate::shaderpack::buffer_groups::BufferGroups,
 }
 
@@ -296,7 +299,7 @@ impl ViewActors {
     pub(super) fn compose_layers(
         &mut self,
         device: &Device,
-        encoder: &mut wgpu::CommandEncoder,
+        pass: &mut wgpu::ComputePass<'_>,
         kernels: &super::skin::SkinKernels<'_>,
     ) -> Option<()> {
         for (key, texture) in std::mem::take(&mut self.compositions) {
@@ -309,7 +312,7 @@ impl ViewActors {
                 })
                 .map(|index| self.spare.swap_remove(index));
             let (composed, view) =
-                super::compose::record(device, encoder, kernels, &texture, layer, compose, reuse)?;
+                super::compose::record(device, pass, kernels, &texture, layer, compose, reuse)?;
             self.composed.insert(key, composed);
             self.composition_generation += 1;
             self.views.insert(

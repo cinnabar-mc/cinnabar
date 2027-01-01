@@ -16,7 +16,7 @@ mod metal_frame;
 #[cfg(target_os = "macos")]
 mod metal_queue;
 mod systems;
-pub(crate) use systems::profiled;
+pub(crate) use systems::{profiled, profiled_dynamic};
 #[cfg(all(test, target_os = "macos"))]
 mod metal_tests;
 #[cfg(feature = "tracy")]
@@ -929,4 +929,58 @@ fn request_gpu_frame_readback(
     {
         timestamps.request_readback(&completion.work());
     }
+}
+
+#[cfg(any(target_os = "windows", target_os = "linux", target_os = "android"))]
+/// Detail captures and already claimed queries require tracked graph recording.
+pub(crate) fn requires_graph(world: &World) -> bool {
+    #[cfg(feature = "tracy")]
+    if nodes::requested() {
+        return true;
+    }
+    world.get_resource::<GpuTimestamps>().is_some_and(|t| {
+        t.pass_detail
+            || t.draw_spans
+            || t.frame.passes.load(Ordering::Acquire) != 0
+            || t.frame.draws.load(Ordering::Acquire) != 0
+    })
+}
+
+#[cfg(any(target_os = "windows", target_os = "linux", target_os = "android"))]
+/// Release the empty reservation before the independently scheduled coarse bracket opens.
+pub(crate) fn raw_submitted(world: &mut World) {
+    if let Some(mut t) = world.get_resource_mut::<GpuTimestamps>() {
+        let slot = t.frame.slot.swap(NO_SLOT, Ordering::AcqRel);
+        if slot != NO_SLOT {
+            t.ring.release(slot as usize);
+        }
+    }
+}
+
+#[cfg(any(target_os = "windows", target_os = "linux", target_os = "android"))]
+#[test]
+fn raw_frames_return_coarse_slots_before_the_graph_bracket() {
+    use bevy::ecs::system::RunSystemOnce;
+    let (device, queue) = tests::noop_device(wgpu::Features::TIMESTAMP_QUERY);
+    let mut world = World::new();
+    world.insert_resource(device.clone());
+    world.init_resource::<bevy::render::renderer::PendingCommandBuffers>();
+    world.insert_resource(GpuTimestamps::new(&device, &queue, false).unwrap());
+    for id in 0..2 * SLOTS {
+        let mut t = world.resource_mut::<GpuTimestamps>();
+        t.begin(id as u64, |_, _, _| unreachable!());
+        assert_ne!(t.frame.slot.load(Ordering::Acquire), NO_SLOT);
+        #[cfg(not(feature = "tracy"))]
+        assert!(!requires_graph(&world));
+        raw_submitted(&mut world);
+        world.run_system_once(begin_coarse_graph).unwrap();
+        assert!(tests::run_readback(&mut world, &device).is_empty());
+        let timestamps = world.resource::<GpuTimestamps>();
+        assert!(timestamps.ring.oldest_in_flight().is_none());
+    }
+    world.resource_mut::<GpuTimestamps>().pass_detail = true;
+    assert!(requires_graph(&world));
+    world.resource_mut::<GpuTimestamps>().pass_detail = false;
+    world.resource_mut::<GpuTimestamps>().draw_spans = true;
+    assert!(requires_graph(&world));
 }

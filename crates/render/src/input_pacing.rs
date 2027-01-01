@@ -7,6 +7,7 @@ mod gpu;
 mod reflex;
 mod wait;
 
+pub use frame_time::drain_rendered_frame_time;
 pub use reflex::ReflexPacing;
 
 use std::{

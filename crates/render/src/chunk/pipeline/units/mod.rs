@@ -133,7 +133,7 @@ impl TerrainUnitBatches {
         entity: Entity,
         kernel: &gpu_cull::unit_mask::UnitMasks,
         device: &wgpu::Device,
-        encoder: &mut wgpu::CommandEncoder,
+        context: &mut bevy::render::renderer::RenderContext,
         bits: Option<&wgpu::Buffer>,
     ) {
         if let Some(view) = self.views.get(&entity) {
@@ -142,7 +142,7 @@ impl TerrainUnitBatches {
                 .iter()
                 .flat_map(|s| &s.pages)
                 .filter_map(|page| Some((page.masks.as_ref()?, page.count)));
-            kernel.encode_pages(device, encoder, bits.is_some(), pages);
+            kernel.encode_pages(device, || context.command_encoder(), bits.is_some(), pages);
         }
     }
 

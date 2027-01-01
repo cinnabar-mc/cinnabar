@@ -1,7 +1,6 @@
 //! Clears culling decisions and draw routing for failed terrain publications.
 
 use bevy::prelude::World;
-use bevy::render::renderer::{RenderDevice, RenderQueue};
 
 use super::{
     GpuCullFrame,
@@ -12,10 +11,8 @@ use super::{
 
 /// Forgets every culling decision so republished allocations rebuild their records.
 pub(in crate::chunk) fn invalidate_publication(world: &mut World) {
-    let device = world.resource::<RenderDevice>().clone();
-    let queue = world.resource::<RenderQueue>().clone();
     if let Some(mut cull) = world.get_resource_mut::<GpuCull>() {
-        cull.invalidate_publication(&device, &queue);
+        cull.invalidate_publication();
     }
     if let Some(mut feedback) = world.get_resource_mut::<GpuCullFeedback>() {
         feedback.select(None, None);

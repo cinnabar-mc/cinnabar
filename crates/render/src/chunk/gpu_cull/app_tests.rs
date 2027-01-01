@@ -254,6 +254,12 @@ fn count_capable_devices_run_the_two_phase_cull_through_the_render_schedule() {
         Msaa::Sample4,
         camera_transform(),
     );
+    for _ in 0..4 {
+        frame(&mut app);
+    }
+    let empty = app.sub_app(RenderApp).world().resource::<GpuCull>();
+    assert!(!empty.ready);
+    assert!(empty.prepared_view.is_none());
     insert_meshes(&mut app, &KEYS);
     let keys = KEYS;
     for _ in 0..4 {
