@@ -109,7 +109,17 @@ pub struct SessionUi {
     pub(super) hurt_pending: bool, // a health drop the scene stack has not yet answered
     /// The open container's resolved display title from the last HUD capture;
     /// screen selection reads it where the world borrow is unavailable.
-    pub(super) container_screen_title: Option<String>,
+    pub(super) container_screen_title: Option<ContainerScreenTitle>,
+}
+
+/// A HUD-captured container title pinned to the storage generation that produced it, so a
+/// later window in the same session cannot inherit it before the next capture.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct ContainerScreenTitle {
+    /// `PlayerInventoryLedger::storage_generation` when the title was captured.
+    pub generation: Option<u64>,
+    /// The resolved display title.
+    pub title: String,
 }
 
 impl SessionUi {

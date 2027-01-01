@@ -251,7 +251,11 @@ pub fn container_screen_reference(
         player_runtime,
         runtime,
         block_entity,
-        runtime.container_screen_title(),
+        runtime.container_screen_title(
+            runtime
+                .inventory_ledger(player_runtime)
+                .storage_generation(),
+        ),
     )
     .map(|layout| layout.screen().0)
 }

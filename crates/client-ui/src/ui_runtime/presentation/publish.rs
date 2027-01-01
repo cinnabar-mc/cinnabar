@@ -136,7 +136,10 @@ pub fn capture_hud_frame(
             .filter(|world| world.mount_has_jump(unique))
             .map(|_| runtime.mount_jump_charge(now_millis))
     });
-    runtime_changed |= runtime.set_container_screen_title(container_screen_title.as_deref());
+    runtime_changed |= runtime.set_container_screen_title(
+        container_screen_title.as_deref(),
+        ledger.storage_generation(),
+    );
     runtime_changed |=
         runtime.observe_selected_item_identity_value(selected.identity(), now_millis);
     let sleeping = world
