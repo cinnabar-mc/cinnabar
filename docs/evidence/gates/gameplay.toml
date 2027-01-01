@@ -428,6 +428,22 @@ summary = "Entity-backed storage closes beyond 11.5 blocks, confirmed live only 
 closes_when = "A retail run sets each rule."
 
 [[gap]]
+id = "gameplay-mount-equip-window"
+kind = "unverified"
+gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
+paths = ["crates/protocol/src/inventory/equip.rs", "crates/client-world/src/actor_store/mount.rs"]
+summary = "UpdateEquip windows follow the 26.70 handler, rule count and chest metadata, without a matched retail run; accepted items and more than two rules are ignored."
+closes_when = "Matched retail runs agree on donkey, llama and server-menu windows."
+
+[[gap]]
+id = "gameplay-mount-screen-renderer"
+kind = "defect"
+gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
+paths = ["crates/client-ui/src/ui_runtime/presentation/forms/containers.rs"]
+summary = "The mount screen leaves live_horse_renderer empty, so the mount or a server menu's actor is not drawn."
+closes_when = "The screen draws its window actor as retail does."
+
+[[gap]]
 id = "gameplay-late-inventory-answers"
 kind = "defect"
 gate = "P5.5-INTERACTION-COMBAT-INVENTORY"

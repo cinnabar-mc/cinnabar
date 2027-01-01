@@ -38,6 +38,7 @@ impl<'a> ContainerAuthority<'a> {
         let state = runtime.screen_state();
         let screen = ScreenView {
             mount_equipment: state.mount_equipment,
+            mount_chest: state.mount_chest,
             anvil_name: &state.anvil_name,
             anvil_caret: None,
             cartography_name: &state.cartography_name,
@@ -221,9 +222,9 @@ pub(super) fn screen_layout(
         InventoryScreen::Personal | InventoryScreen::Creative => ScreenLayout::Personal { book },
         InventoryScreen::Workbench => ScreenLayout::Workbench { book },
         InventoryScreen::Storage(slots) => ScreenLayout::Station(storage_kind(slots, block_entity)),
-        InventoryScreen::Window(WindowKind::Horse, _) => {
-            ScreenLayout::Station(mount_kind(runtime.screen_state().mount_equipment))
-        }
+        InventoryScreen::Window(WindowKind::Horse(equipment), _) => ScreenLayout::Station(
+            mount_kind(runtime.screen_state().mount_equipment, equipment),
+        ),
         InventoryScreen::Window(kind, _) => ScreenLayout::Station(window_kind(kind)?),
         InventoryScreen::Book => ScreenLayout::Book,
     })
@@ -297,7 +298,7 @@ pub fn observe_station_block(
     else {
         return false;
     };
-    if kind == WindowKind::Horse {
+    if let WindowKind::Horse(rules) = kind {
         let identifier = ledger
             .window_actor()
             .and_then(|unique| world.container_actor(unique))
@@ -310,10 +311,17 @@ pub fn observe_station_block(
             .map_or(MountEquipment::Unresolved, |unique| {
                 world.actor_mount_equipment(unique)
             });
+        let chest = ledger
+            .window_actor()
+            .and_then(|unique| world.container_actor(unique))
+            .map(|actor| actor.mount_chest_slots(rules.slots()));
         let screen = runtime.screen_state_mut();
-        let changed = screen.mount_identifier != identifier || screen.mount_equipment != equipment;
+        let changed = screen.mount_identifier != identifier
+            || screen.mount_equipment != equipment
+            || screen.mount_chest != chest;
         screen.mount_identifier = identifier;
         screen.mount_equipment = equipment;
+        screen.mount_chest = chest;
         return changed;
     }
     let nbt = world.block_entity_compound(position.into());

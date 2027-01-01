@@ -6,8 +6,7 @@ use bedrock_protocol_1_26_70::packets::UpdateTrade;
 
 use super::ContainerIdentity;
 
-mod nbt;
-use nbt::Compound;
+use super::nbt::Compound;
 
 /// A named item in a trade, before the session registry resolves its numeric identity.
 #[derive(Debug, Clone, PartialEq, Eq)]

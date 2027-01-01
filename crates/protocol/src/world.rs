@@ -489,6 +489,10 @@ world_packets! {
         Some(event) => WorldEvent::OpenCommandBlock(event),
         None => WorldEvent::Inventory(normalize_container_open(packet)?),
     },
+    UpdateEquip(packet) => {
+        let Some(event) = crate::inventory::normalize_equip(&packet) else { return Ok(None); };
+        WorldEvent::Inventory(event)
+    },
     UpdateTrade(packet) => {
         let Some(event) = crate::inventory::normalize_trade(&packet) else { return Ok(None); };
         WorldEvent::Inventory(crate::InventoryEvent::Trade(event))

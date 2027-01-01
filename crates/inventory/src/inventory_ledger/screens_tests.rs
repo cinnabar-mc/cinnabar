@@ -213,7 +213,9 @@ fn horse_chest_accepted_response_settles_after_full_content() {
             slot_type: Some(protocol::CONTAINER_NAME_LEVEL_ENTITY),
             dynamic_id,
         };
-        let length = WindowKind::Horse
+        let length = ledger
+            .window_kind()
+            .unwrap()
             .content_lengths()
             .iter()
             .copied()

@@ -1,7 +1,7 @@
 //! Dispatch of resolved inventory-screen gestures onto the ledger: cells,
 //! screen widgets, result cells and the creative catalog.
 
-use protocol::{CreativeItem, NetworkItemStack, RecipeHandle, WindowKind};
+use protocol::{CreativeItem, HorseEquipment, NetworkItemStack, RecipeHandle, WindowKind};
 use std::collections::BTreeMap;
 
 use super::UiRuntime;
@@ -558,11 +558,18 @@ impl UiRuntime {
             }
             hit => match gesture_target(hit) {
                 Some(target) => {
-                    let equipment = self.screen_state().mount_equipment;
+                    let screen = self.screen_state();
+                    let (mount, chest) = (screen.mount_equipment, screen.mount_chest);
                     let ledger = self.inventory_ledger_mut(player_runtime);
-                    if ledger.window_kind() == Some(WindowKind::Horse) {
+                    if let Some(WindowKind::Horse(equipment)) = ledger.window_kind() {
                         ledger.begin_quick_move_with_storage_filter(target, |slot| {
-                            equipment.permits_inventory_slot(slot)
+                            match slot.checked_sub(u16::from(equipment.slots())) {
+                                Some(cell) => chest.is_none_or(|cells| cell < cells),
+                                None => {
+                                    equipment != HorseEquipment::Two
+                                        || mount.permits_inventory_slot(slot)
+                                }
+                            }
                         })
                     } else {
                         ledger.begin_quick_move(target)

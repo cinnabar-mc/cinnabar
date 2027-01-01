@@ -1,7 +1,7 @@
 //! Whole-stack shift-click: every eligible destination in one request.
 
 use assets::facts::ContainerRoles;
-use protocol::{NetworkItemStack, WindowKind};
+use protocol::{HorseEquipment, NetworkItemStack, WindowKind};
 
 use super::cells::{Cell, Held};
 use super::equipment::equipment_admission;
@@ -266,7 +266,12 @@ impl PlayerInventoryLedger {
         } else {
             let fact = self.item_facts.get(network_id);
             match window {
-                WindowKind::Horse => item_roles::horse_slot(fact)
+                WindowKind::Horse(equipment) => item_roles::horse_slot(fact)
+                    .and_then(|role| match equipment {
+                        HorseEquipment::None => None,
+                        HorseEquipment::One { role: only } => (role == only).then_some(0),
+                        HorseEquipment::Two => Some(role),
+                    })
                     .map(|slot| Cell::Storage(u16::from(slot)))
                     .map(QuickMoveInput::Single),
                 WindowKind::Loom => {
@@ -428,7 +433,9 @@ impl PlayerInventoryLedger {
             | WindowKind::Dropper
             | WindowKind::Hopper
             | WindowKind::Crafter => storage(0),
-            WindowKind::Horse if input.is_none() => storage(2),
+            WindowKind::Horse(equipment) if input.is_none() => {
+                storage(u16::from(equipment.slots()))
+            }
             WindowKind::Anvil => ui(&[1, 2]),
             WindowKind::Grindstone => ui(&[16, 17]),
             WindowKind::Stonecutter => ui(&[3]),

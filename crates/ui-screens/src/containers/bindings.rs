@@ -257,8 +257,12 @@ impl Rows {
                     furnace_book::data(source, frame, &mut data, cells.icons, furnace_cache);
                 }
                 for (collection, addressed) in kind.collections {
-                    let shown =
-                        container_data::collection_len(player_runtime, collection, addressed.len());
+                    let shown = container_data::collection_len(
+                        player_runtime,
+                        source.screen().mount_chest,
+                        collection,
+                        addressed.len(),
+                    );
                     let items = addressed[..shown]
                         .iter()
                         .map(|cell| {
@@ -309,7 +313,7 @@ struct StaticScreen {
     hotbar: [Option<f32>; 9],
     storage: Vec<Option<IconRef>>,
     storage_bars: Vec<Option<f32>>,
-    mount: assets::entity::mount::MountEquipment,
+    mount: (assets::entity::mount::MountEquipment, Option<u16>),
     crafting: Option<Box<CraftingInputs>>,
     data: Arc<DataSource>,
 }
@@ -360,7 +364,7 @@ impl StaticScreen {
                             | WindowKind::Dropper
                             | WindowKind::Dispenser
                             | WindowKind::Hopper
-                            | WindowKind::Horse
+                            | WindowKind::Horse(_)
                     )
                 ) && kind.collections.iter().all(|(_, cells)| {
                     cells.iter().all(|cell| matches!(cell, Cell::Storage(_)))
@@ -382,7 +386,7 @@ impl StaticScreen {
             hotbar: *items.hotbar_durability,
             storage: items.storage_icons.to_vec(),
             storage_bars: items.storage_durability.to_vec(),
-            mount: screen.mount_equipment,
+            mount: (screen.mount_equipment, screen.mount_chest),
             crafting,
             data: Arc::clone(data),
         }))
@@ -409,7 +413,7 @@ impl StaticScreen {
             && self.hotbar == *items.hotbar_durability
             && self.storage == items.storage_icons
             && self.storage_bars == items.storage_durability
-            && self.mount == screen.mount_equipment
+            && self.mount == (screen.mount_equipment, screen.mount_chest)
             && self.crafting.as_ref().is_none_or(|craft| {
                 craft.controller == screen.inventory
                     && craft.search == screen.search

@@ -417,6 +417,7 @@ pub(crate) fn apply(
     let sequence = t.motion.sequence;
     let inventory = &mut t.items.player.inventory;
     match event {
+        WorldEvent::Inventory(event) if !t.authority.admits_inventory(&event) => {}
         WorldEvent::Inventory(event) => {
             let event = match t.authority.block_network_id(t.authority.air_block_id()) {
                 Some(air) => event.without_air_blocks(air),

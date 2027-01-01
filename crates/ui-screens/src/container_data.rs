@@ -5,12 +5,12 @@
 //! the fraction clipped away, so a full bar binds `0`.
 
 use json_ui::{CollectionItem, DataSource, HitKind, HitRegion, Scalar};
-use protocol::WindowKind;
+use protocol::{HorseEquipment, WindowKind};
 
 use crate::container_actions::{BEACON_LEVEL_FOR, LOOM_PATTERNS, STONECUTTER_CELLS, Widget};
 use crate::container_source::{ContainerFrame, ContainerSource};
 use assets::entity::mount::{MountBody, MountSlots};
-use inventory::inventory_ledger::{ANVIL_TARGET_SLOT, InventoryTarget};
+use inventory::inventory_ledger::{ANVIL_TARGET_SLOT, InventoryTarget, PlayerInventoryLedger};
 use ui::IconRef;
 
 mod cartography;
@@ -86,8 +86,8 @@ pub(crate) fn station_globals(
                 property(1).map_or(0.0, |fuel| fuel / total),
             );
         }
-        WindowKind::Horse => {
-            let chest = ledger.storage_slot_count().unwrap_or(2).saturating_sub(2);
+        WindowKind::Horse(rules) => {
+            let chest = mount_chest_len(ledger, rules, source.screen().mount_chest);
             let equipment = source.screen().mount_equipment;
             let slots = equipment.slots().unwrap_or(MountSlots::EMPTY);
             let worn = slots.body != MountBody::None;
@@ -593,10 +593,24 @@ fn beacon_buttons(data: &mut DataSource, source: &dyn ContainerSource) {
     data.set_collection("cancel", button(true, false, String::new()));
 }
 
+/// The chest cells a mount shows: those its metadata declares, within the received content.
+fn mount_chest_len(
+    ledger: &PlayerInventoryLedger,
+    rules: HorseEquipment,
+    declared: Option<u16>,
+) -> usize {
+    let held = ledger
+        .storage_slot_count()
+        .unwrap_or(0)
+        .saturating_sub(usize::from(rules.slots()));
+    declared.map_or(held, |cells| held.min(usize::from(cells)))
+}
+
 /// How many cells of `collection` the open window fills; the mount chest shows
 /// only the columns the mount carries.
 pub(crate) fn collection_len(
     player_runtime: &player_state::PlayerState,
+    mount_chest: Option<u16>,
     collection: &str,
     cells: usize,
 ) -> usize {
@@ -610,10 +624,9 @@ pub(crate) fn collection_len(
         {
             ledger.storage_slot_count().unwrap_or(0).min(cells)
         }
-        (Some(WindowKind::Horse), "container_items") => ledger
-            .storage_slot_count()
-            .map_or(0, |count| count.saturating_sub(2))
-            .min(cells),
+        (Some(WindowKind::Horse(rules)), "container_items") => {
+            mount_chest_len(ledger, rules, mount_chest).min(cells)
+        }
         _ => cells,
     }
 }
@@ -728,6 +741,7 @@ pub(crate) mod banner_tests {
             player,
             screen: ScreenView {
                 mount_equipment: Default::default(),
+                mount_chest: None,
                 anvil_name: "",
                 anvil_caret: None,
                 cartography_name: "",
