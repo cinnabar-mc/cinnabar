@@ -29,6 +29,10 @@ pub struct HudModel {
     pub locator_bar: bool,
     pub exp_progress: f64,
     pub level: u32,
+    /// The built-in pack's stamina bar shows (only survival publishes stamina).
+    pub stamina_visible: bool,
+    /// Stamina filled fraction of its full range (already capped by hunger).
+    pub stamina_progress: f64,
     pub hotbar: Vec<HudSlot>,
     /// Not a vanilla binding: the built-in Java pack's offhand slot reads it as
     /// the `offhand_items` collection and `#offhand_visible`.
@@ -436,6 +440,7 @@ fn status_data(data: &mut DataSource, model: &HudModel, _: Option<&DataSource>) 
         ),
         ("#hotbar_elipses_left_visible", false),
         ("#hotbar_with_xp_bar", model.xp_bar),
+        ("#stamina_visible", model.stamina_visible),
         ("#hotbar_with_locator_bar", model.locator_bar),
         ("#hotbar_no_xp_bar", !model.xp_bar && !model.locator_bar),
         (
@@ -462,6 +467,10 @@ fn status_data(data: &mut DataSource, model: &HudModel, _: Option<&DataSource>) 
     data.set_global(
         "#exp_progress",
         Scalar::Num(1.0 - model.exp_progress.clamp(0.0, 1.0)),
+    );
+    data.set_global(
+        "#stamina_progress",
+        Scalar::Num(1.0 - model.stamina_progress.clamp(0.0, 1.0)),
     );
     data.set_global("#level_number", Scalar::Text(model.level.to_string()));
     data.set_global("#gamertag", Scalar::Text(String::new()));

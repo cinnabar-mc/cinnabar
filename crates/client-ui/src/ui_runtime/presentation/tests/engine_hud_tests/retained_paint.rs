@@ -125,10 +125,28 @@ fn each_visible_hud_change_paints_once() {
     fixture.next();
     fixture.runtime.session.hud.set_experience(4, 0.1);
     fixture.paints_once("an experience binding");
-    fixture.frame(|frame| frame.hotbar_stacks[3] = Some(item(5, 16)));
-    fixture.paints_once("a hotbar stack");
-    fixture.frame(|frame| frame.hotbar_cooldowns[0] = 0.5);
-    fixture.paints_once("a hotbar cooldown");
+    fixture
+        .runtime
+        .apply_local_attributes(
+            &mut fixture.player,
+            crate::ui_runtime::SequencedLocalAttributes {
+                session_id: 1,
+                fifo_sequence: 2,
+                local_millis: 20,
+                server_tick: fixture.now,
+                attributes: vec![protocol::ActorAttribute {
+                    name: Arc::from("minecraft:health"),
+                    min: 0.0,
+                    max: 20.0,
+                    current: 10.0,
+                    default: None,
+                    modifiers: Arc::from([]),
+                }]
+                .into(),
+            },
+        )
+        .unwrap();
+    fixture.paints_once("a health change");
     fixture.physical = [1600, 900];
     fixture.paints_once("a viewport");
 }

@@ -180,6 +180,12 @@ impl LocomotionState {
         self.controls.latched_buttons()
     }
 
+    /// Current stamina in `0.0..=MAX_STAMINA` units, for the HUD bar.
+    #[must_use]
+    pub fn stamina(&self) -> f32 {
+        self.controls.stamina()
+    }
+
     /// Ends touch's sprint toggle once its finger lifts or a screen opens. Frames that run no tick
     /// need this too, as either can happen on one.
     pub fn observe_touch(&mut self, frame: &PhysicsFrameInput) {
@@ -620,7 +626,8 @@ impl LocomotionState {
                 toggle_sprint: frame.toggle_sprint,
                 always_sprint: active && always_sprint,
                 toggle_sneak: frame.toggle_sneak,
-                sprint_blocked: facts.sprint_blocked,
+                sprint_blocked: facts.sprint_blocked || self.controls.stamina_blocked(),
+                hunger_fraction: facts.hunger_fraction,
                 sprint_start_blocked: facts.sprint_start_blocked,
                 flying: physics.mode() == sim::MovementMode::Flying,
                 in_water: physics.in_water() || physics.mode() == sim::MovementMode::Swimming,
@@ -702,7 +709,9 @@ impl LocomotionState {
                         soul_speed: facts.soul_speed,
                         swift_sneak: facts.swift_sneak,
                         swim_hunger_blocked: facts.swim_hunger_blocked,
-                        sprint_blocked: facts.sprint_blocked,
+                        sprint_blocked: facts.sprint_blocked
+                            || (self.controls.stamina_blocked()
+                                && physics.mode() != sim::MovementMode::Flying),
                         sprint_start_blocked: facts.sprint_start_blocked,
                         stop_sprinting: controlled.stop_sprinting,
                     },
@@ -810,7 +819,11 @@ impl LocomotionState {
         // The effect history already ends at the last tick of this span, even while the
         // outbox is still admitting its first tick.
         let completed = frame.samples.last().map_or(0, |sample| sample.tick);
+        let mut sprint_jumps = 0u32;
         for sample in frame.samples {
+            if sample.processed.jump_initiated && sample.processed.sprinting {
+                sprint_jumps += 1;
+            }
             let admitted = if withhold_input {
                 movement_ticker.withhold_respawn_input(sample)
             } else {
@@ -824,6 +837,7 @@ impl LocomotionState {
                 return SpanEnd::Failed;
             }
         }
+        self.controls.charge_sprint_jumps(sprint_jumps);
         if frame.blocked.is_none() {
             movement_effects.frame_remainder = Some(physics.tick_remainder());
         }

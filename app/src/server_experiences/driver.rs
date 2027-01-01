@@ -327,8 +327,12 @@ fn drive(
                     now_ms,
                 ) {
                     Ok(true) => {
-                        if std::env::var(server_experience::policy::DEVELOPER_ENV).as_deref()
-                            != Ok("1")
+                        // Android runs helpers in-process (see the runtime gate in
+                        // `advance_runtime`); it has no environment to switch either.
+                        let developer_enabled = cfg!(target_os = "android")
+                            || std::env::var(server_experience::policy::DEVELOPER_ENV).as_deref()
+                                == Ok("1");
+                        if !developer_enabled
                             || !std::env::current_exe().is_ok_and(|client| {
                                 mod_host::helper::developer_runtime_available(&client)
                             })
@@ -721,7 +725,11 @@ fn advance_runtime(
     let deployment_changed = service.select_deployment(grant);
     if !service.attempted && context.is_some() {
         service.attempted = true;
-        if std::env::var(server_experience::policy::DEVELOPER_ENV).as_deref() != Ok("1") {
+        // Android has no process environment to set: its in-process developer runtime is
+        // available there, still behind the signed offer's consent flow above.
+        let developer_enabled = cfg!(target_os = "android")
+            || std::env::var(server_experience::policy::DEVELOPER_ENV).as_deref() == Ok("1");
+        if !developer_enabled {
             extension.session.notice = Some(
                 "Cinnabar: restricted runtime unavailable; using server fallback. F9: dismiss"
                     .into(),

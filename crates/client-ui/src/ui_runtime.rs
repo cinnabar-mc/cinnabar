@@ -281,6 +281,13 @@ impl UiRuntime {
         &self.session.hud
     }
 
+    /// Publishes the client-managed stamina units; whether the published value changed.
+    pub fn set_stamina(&mut self, stamina: Option<f32>) -> bool {
+        let changed = self.session.hud.stamina() != stamina;
+        self.session.hud.set_stamina(stamina);
+        changed
+    }
+
     pub const fn chat(&self) -> &ChatStore {
         &self.session.chat
     }

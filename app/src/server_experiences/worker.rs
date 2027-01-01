@@ -27,7 +27,8 @@ pub(super) trait Worker: Sized {
 }
 
 impl Worker for Helper {
-    /// Starts the developer helper with the host-selected capabilities.
+    /// Starts the developer helper with the host-selected capabilities; on Android the
+    /// same helper protocol runs in-process because no helper binary can be exec'd.
     fn spawn(
         executable: &Path,
         bytes: Vec<u8>,
@@ -36,6 +37,12 @@ impl Worker for Helper {
         drawing: mod_host::presentation::Context,
         assets: std::collections::BTreeMap<String, Vec<u8>>,
     ) -> Result<Self> {
+        #[cfg(target_os = "android")]
+        {
+            let _ = executable;
+            Self::spawn_in_process(bytes, owner, capabilities, drawing, assets)
+        }
+        #[cfg(not(target_os = "android"))]
         Self::spawn_developer_with_assets(executable, bytes, owner, capabilities, drawing, assets)
     }
 

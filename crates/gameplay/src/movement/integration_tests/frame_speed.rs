@@ -31,7 +31,10 @@ fn speed_frame(sprint: semantic_input::ActionPhase) -> super::PhysicsFrameInput 
         fly_down_slow: Default::default(),
         touch_auto_jump: false,
         toggle_sneak: false,
-        facts: Default::default(),
+        facts: crate::movement::local_facts::LocalMovementFacts {
+            hunger_fraction: 1.0,
+            ..Default::default()
+        },
         item_use_modifier: None,
         hold: None,
     }

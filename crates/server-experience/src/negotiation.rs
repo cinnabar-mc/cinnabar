@@ -169,7 +169,9 @@ impl Pending {
         let hello = Hello {
             version: WIRE_VERSION,
             api: API_VERSION,
-            capabilities: if std::env::var(DEVELOPER_ENV).as_deref() == Ok("1") {
+            capabilities: if cfg!(target_os = "android")
+                || std::env::var(DEVELOPER_ENV).as_deref() == Ok("1")
+            {
                 crate::manifest::developer_permissions()
             } else {
                 Default::default()

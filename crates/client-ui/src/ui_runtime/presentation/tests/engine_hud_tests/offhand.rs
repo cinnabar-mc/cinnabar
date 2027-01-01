@@ -1,9 +1,9 @@
-//! The offhand frame and item stay aligned with the hotbar at every GUI scale.
+//! The built-in pack draws no offhand frame or item at any GUI scale.
 
 use super::*;
 use crate::ui_runtime::presentation::forms::{pack_harness, snapshot};
 
-/// Captures a HUD after the frame and item have reached their physical pixel bounds.
+/// Builds a HUD and asserts the old offhand frame and item bounds stay empty.
 fn capture_offhand(
     player: &player_state::PlayerState,
     presentation: &mut UiPresentationRuntime,
@@ -27,21 +27,19 @@ fn capture_offhand(
             y + 20.0 * scale,
         ],
     ];
-    let mut captured = None;
-    test_time::eventually("offhand frame and item become resident", || {
-        let input = build_at(player, presentation, runtime, 0, physical, 1.0);
-        let ready = expected.iter().all(|expected| {
-            quad_bounds(&input).any(|actual| {
+    let input = build_at(player, presentation, runtime, 0, physical, 1.0);
+    for expected in expected {
+        assert!(
+            !quad_bounds(&input).any(|actual| {
                 actual
                     .into_iter()
                     .zip(expected)
                     .all(|(actual, expected)| (actual - expected).abs() < 1e-3)
-            })
-        });
-        captured = Some(input);
-        ready
-    });
-    snapshot::write(&captured.unwrap(), name);
+            }),
+            "offhand art at {expected:?}"
+        );
+    }
+    snapshot::write(&input, name);
 }
 
 #[test]
@@ -69,7 +67,6 @@ fn snapshot_offhand_hud() {
     let mut presentation =
         UiPresentationRuntime::with_hud_and_icons(pack_harness::font(), hud, icons).unwrap();
     presentation.enable_json_ui(carrier).unwrap();
-    // The frame's expected bounds sit beside Java's flush hotbar.
     presentation.set_chat_settings_snapshot((Arc::new(java_hotbar_settings()), None));
     let mut player = player_state::PlayerState::new(1);
     let mut runtime = UiRuntime::new(1);

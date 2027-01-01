@@ -10,53 +10,60 @@
     "$cinnabar_additional_content|default": "common.base_screen_empty_panel"
   },
 
-  // The hotbar sits flush with the bottom edge unless the Bedrock hotbar setting raises it.
+  // The status columns stack vertically in the bottom-right corner: XP bar and
+  // level, stamina, armor, health, hunger, bubbles, left to right. The panel spans the
+  // screen width so its bottom-right is the corner while the item name stays
+  // centred on its bottom-middle. The hotbar is lifted only by the Bedrock setting.
   "centered_gui_elements_at_bottom_middle": {
     "type": "panel",
     "anchor_from": "bottom_middle",
     "anchor_to": "bottom_middle",
-    "$cinnabar_bottom_width": "$cinnabar_hotbar_width",
-    "size": [ "$cinnabar_bottom_width", 22 ],
+    "size": [ "100%", 22 ],
     "$cinnabar_hotbar_lift": 0,
     "variables": [
       {
         "requires": "$cinnabar_bedrock_hotbar",
         "$cinnabar_hotbar_lift": "$cinnabar_bedrock_hotbar_lift"
-      },
-      // As vanilla's touch layout does, the status rows and bars span the inventory button too.
-      {
-        "requires": "$cinnabar_touch_hotbar",
-        "$cinnabar_bottom_width": "$cinnabar_touch_hotbar_width"
       }
     ],
     "offset": [ 0, "$cinnabar_hotbar_lift" ],
     "controls": [
       {
         "heart_rend@hud.heart_renderer": {
-          "anchor_from": "bottom_left",
+          "anchor_from": "bottom_right",
           "anchor_to": "top_left",
-          "offset": [ 0, "$cinnabar_status_row_y" ]
+          "offset": [ -34, -1 ],
+          "orientation": "vertical"
         }
       },
       {
         "armor_rend@hud.armor_renderer": {
-          "anchor_from": "bottom_left",
+          "anchor_from": "bottom_right",
           "anchor_to": "top_left",
-          "offset": [ 0, "$cinnabar_status_row_y" ]
+          "offset": [ -44, -1 ],
+          "orientation": "vertical",
+          "bindings": [
+            {
+              "binding_name": "#show_survival_ui",
+              "binding_name_override": "#visible"
+            }
+          ]
         }
       },
       {
         "hunger_rend@hud.hunger_renderer": {
           "anchor_from": "bottom_right",
           "anchor_to": "top_left",
-          "offset": [ -1, "$cinnabar_status_row_y" ]
+          "offset": [ -24, -1 ],
+          "orientation": "vertical"
         }
       },
       {
         "horse_heart_rend@hud.horse_heart_renderer": {
           "anchor_from": "bottom_right",
           "anchor_to": "top_left",
-          "offset": [ -1, "$cinnabar_status_row_y" ],
+          "offset": [ -34, -1 ],
+          "orientation": "vertical",
           "bindings": [
             {
               "binding_name": "#survival_horse_hearts",
@@ -69,16 +76,18 @@
         "bubbles_rend@hud.bubbles_renderer": {
           "anchor_from": "bottom_right",
           "anchor_to": "top_left",
-          "offset": [ -1, -49 ]
+          "offset": [ -14, -1 ],
+          "orientation": "vertical"
         }
       },
       { "java_exp_bar@hud.java_exp_bar": {} },
+      { "java_stamina_bar@hud.java_stamina_bar": {} },
       {
         "java_locator_bar@hud.locator_bar": {
-          "size": "$cinnabar_progress_bar_size",
+          "size": [ 182, 5 ],
           "anchor_from": "bottom_middle",
           "anchor_to": "bottom_middle",
-          "offset": "$cinnabar_progress_bar_offset",
+          "offset": [ 0, -24 ],
           "layer": 10,
           "bindings": [{
             "binding_name": "#hotbar_with_locator_bar",
@@ -88,16 +97,16 @@
       },
       {
         "horse_jump_rend@hud.horse_jump_renderer": {
-          "size": "$cinnabar_progress_bar_size",
+          "size": [ 182, 5 ],
           "anchor_from": "bottom_middle",
           "anchor_to": "bottom_middle",
-          "offset": "$cinnabar_progress_bar_offset",
+          "offset": [ 0, -24 ],
           "layer": 7
         }
       },
       { "java_level@hud.java_level_number": {} },
-      { "hotbar_panel@hud.hotbar_panel": {} },
-      { "java_offhand@hud.java_offhand_slot": {} },
+      { "hotbar_panel@hud.hotbar_panel": { "ignored": true } },
+      { "java_offhand@hud.java_offhand_slot": { "ignored": true } },
       {
         "item_text_factory": {
           "type": "factory",
@@ -120,13 +129,15 @@
     ]
   },
 
-  // The bar spans the hotbar, 5 GUI px tall and 29 above the bottom edge.
+  // The vertical XP bar stands 5 GUI px wide and 182 tall at the corner's left,
+  // filling from the bottom up: `#exp_progress` is the fraction cut away, so
+  // clipping toward "down" keeps the filled bottom portion.
   "java_exp_bar": {
     "type": "panel",
-    "size": "$cinnabar_progress_bar_size",
-    "anchor_from": "bottom_middle",
-    "anchor_to": "bottom_middle",
-    "offset": "$cinnabar_progress_bar_offset",
+    "size": [ 5, 182 ],
+    "anchor_from": "bottom_right",
+    "anchor_to": "bottom_right",
+    "offset": [ -51, 0 ],
     "controls": [
       {
         "empty_progress_bar@hud.empty_progress_bar": {
@@ -137,13 +148,15 @@
       {
         "full_progress_bar@hud.full_progress_bar": {
           "size": [ "100%", "100%" ],
-          "layer": 2
+          "layer": 2,
+          "clip_direction": "down"
         }
       },
       {
         "progress_bar_nub@hud.progress_bar_nub": {
-          "size": [ "100% - 10px", "100%" ],
-          "layer": 3
+          "size": [ "100%", "100% - 10px" ],
+          "layer": 3,
+          "tiled": "y"
         }
       }
     ],
@@ -155,13 +168,32 @@
     ]
   },
 
-  // Leave room for the label's native one-pixel inset and its lower outline.
+  // The vertical stamina bar stands beside the XP bar: a native custom bar with
+  // a black track and ender-purple progress filling from the bottom up to the
+  // current stamina (already capped by hunger).
+  "java_stamina_bar": {
+    "type": "custom",
+    "renderer": "stamina_renderer",
+    "size": [ 5, 182 ],
+    "anchor_from": "bottom_right",
+    "anchor_to": "bottom_right",
+    "offset": [ -45, 0 ],
+    "bindings": [
+      {
+        "binding_name": "#stamina_visible",
+        "binding_name_override": "#visible"
+      }
+    ]
+  },
+
+  // The level sits left of the vertical XP bar, its right edge 2 px from the bar
+  // and its bottom on the screen bottom, leaving room for the lower outline.
   "java_level_number": {
     "type": "panel",
     "size": [ "100%cm", "100%cm" ],
-    "anchor_from": "bottom_middle",
-    "anchor_to": "top_middle",
-    "offset": [ 0, "($cinnabar_status_row_y - 1)" ],
+    "anchor_from": "bottom_right",
+    "anchor_to": "bottom_right",
+    "offset": [ -58, -1 ],
     "layer": 7,
     "controls": [
       { "outline_left@hud.java_level_label": { "offset": [ -1, 0 ], "color": [ 0.0, 0.0, 0.0 ] } },

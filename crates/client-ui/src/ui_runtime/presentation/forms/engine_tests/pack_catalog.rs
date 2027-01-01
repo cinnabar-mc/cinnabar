@@ -111,35 +111,29 @@ fn text<'a>(render: &'a ScreenRender, expected: &str) -> &'a DrawNode {
         .unwrap_or_else(|| panic!("HUD did not draw {expected}"))
 }
 
-fn hotbar_top(render: &ScreenRender) -> f64 {
-    render
-        .nodes
-        .iter()
-        .filter_map(|node| match &node.draw {
-            Draw::Custom { renderer, .. }
-                if renderer == json_ui::vanilla::Renderer::HotbarSlotsRenderer.as_str() =>
-            {
-                Some(node.dest.y)
-            }
-            _ => None,
-        })
-        .min_by(f64::total_cmp)
-        .expect("hotbar slots")
+/// Whether the render drew any hotbar slot art.
+fn draws_hotbar(render: &ScreenRender) -> bool {
+    render.nodes.iter().any(|node| {
+        matches!(&node.draw, Draw::Custom { renderer, .. }
+            if renderer == json_ui::vanilla::Renderer::HotbarSlotsRenderer.as_str())
+    })
 }
 
 #[test]
-fn resource_pack_hotbar_panel_patch_reaches_the_builtin_hud() {
-    let Some(vanilla) = vanilla("resource_pack_hotbar_panel_patch_reaches_the_builtin_hud") else {
+fn resource_pack_hotbar_panel_patch_stays_hidden_in_the_builtin_hud() {
+    let Some(vanilla) = vanilla("resource_pack_hotbar_panel_patch_stays_hidden_in_the_builtin_hud")
+    else {
         return;
     };
     let base = render(&layer_pack_catalog(&vanilla, &[]));
+    assert!(!draws_hotbar(&base));
     for target in [
         "hotbar_panel",
         "centered_gui_elements_at_bottom_middle/hotbar_panel",
     ] {
         let patch = serde_json::json!({"namespace":"hud", target: {"offset":[0,-30]}}).to_string();
         let patched = render(&layer_pack_catalog(&vanilla, &[layer(patch.as_bytes())]));
-        assert_eq!(hotbar_top(&patched), hotbar_top(&base) - 30.0, "{target}");
+        assert!(!draws_hotbar(&patched), "{target}");
     }
 }
 
@@ -163,8 +157,9 @@ fn server_chat_style_keeps_builtin_chat_geometry_and_color() {
 }
 
 #[test]
-fn partial_server_hud_style_keeps_item_name_clear_of_hotbar() {
-    let Some(vanilla) = vanilla("partial_server_hud_style_keeps_item_name_clear_of_hotbar") else {
+fn partial_server_hud_style_keeps_item_name_clear_of_the_bottom() {
+    let Some(vanilla) = vanilla("partial_server_hud_style_keeps_item_name_clear_of_the_bottom")
+    else {
         return;
     };
     let base = render(&layer_pack_catalog(&vanilla, &[]));
@@ -176,8 +171,8 @@ fn partial_server_hud_style_keeps_item_name_clear_of_hotbar() {
         "an unrelated style moved the item name"
     );
     assert!(
-        actual.dest.y + actual.dest.h < hotbar_top(&styled),
-        "selected-item name intersects the hotbar"
+        actual.dest.y + actual.dest.h < 270.0,
+        "selected-item name intersects the screen bottom"
     );
 }
 
@@ -279,7 +274,7 @@ fn builtin_chat_preserves_server_additional_content_and_main_hud() {
     let drawn = render(&layer_pack_catalog(&vanilla, &[overlay]));
     assert!(text(&drawn, "Server overlay").dest.x > 480.0 / 2.0);
     assert!(text(&drawn, "Chat line").dest.y > 270.0 / 2.0);
-    assert!(text(&drawn, "Selected item").dest.y < hotbar_top(&drawn));
+    assert!(text(&drawn, "Selected item").dest.y + text(&drawn, "Selected item").dest.h < 270.0);
 }
 
 #[test]

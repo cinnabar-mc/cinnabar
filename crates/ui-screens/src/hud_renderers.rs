@@ -25,7 +25,9 @@ mod status_motion;
 pub mod vignette;
 pub use hunger_animation::HungerAnimation;
 pub use mob_effects::{EffectIcon, MobEffects};
-pub use status::{HEART_COLUMNS, HEART_ROW_PITCH, HeartPaint, HungerPaint};
+pub use status::{
+    COLUMN_FIRST_RISE, COLUMN_PITCH, HEART_COLUMNS, HEART_ROW_PITCH, HeartPaint, HungerPaint,
+};
 
 /// The pack's standalone crosshair art, used ahead of the HUD icons sheet.
 pub const CROSSHAIR_TEXTURE: &str = "textures/ui/cross_hair";
@@ -35,6 +37,12 @@ const MOUNT_JUMP_TEXTURES: [&str; 2] = [
     "textures/ui/horse_jump_empty",
     "textures/ui/horse_jump_full",
 ];
+/// The built-in Java pack's vertical stamina bar.
+pub const STAMINA_RENDERER: &str = "stamina_renderer";
+/// Near-black of the stamina bar's whole track.
+const STAMINA_TRACK: [u8; 4] = [8, 8, 12, 255];
+/// Ender purple of the stamina bar's filled progress.
+const STAMINA_PROGRESS: [u8; 4] = [176, 84, 255, 255];
 pub const HUNGER_RENDERER: &str = "hunger_renderer";
 /// Vanilla's status effect column.
 pub const MOB_EFFECTS_RENDERER: &str = "mob_effects_renderer";
@@ -110,6 +118,9 @@ pub struct HudPaint {
     /// Jump-bar background and fill over the XP bar, with the filled fraction of the bar's
     /// width in `0.0..=1.0`, so a bar widened for the touch hotbar still fills completely.
     pub mount_jump: Option<(SheetSprite, SheetSprite, f32)>,
+    /// Client-managed stamina as `(filled, ceiling)` fractions of the full range,
+    /// already capped by hunger; the built-in pack draws it as a custom bar.
+    pub stamina: Option<(f32, f32)>,
     pub locator: Option<LocatorPaint>,
     pub hotbar_cooldowns: [f32; 9],
     pub crosshair: Option<SheetSprite>,
@@ -155,6 +166,7 @@ impl HudPaint {
             effects,
             java_effects,
             mount_jump,
+            stamina,
             locator,
             hotbar_cooldowns,
             crosshair,
@@ -169,6 +181,7 @@ impl HudPaint {
             && *effects == other.effects
             && *java_effects == other.java_effects
             && *mount_jump == other.mount_jump
+            && *stamina == other.stamina
             && *locator == other.locator
             && *hotbar_cooldowns == other.hotbar_cooldowns
             && *crosshair == other.crosshair
@@ -277,17 +290,35 @@ fn paint(
     let (key, data, dest) = (node.key, node.data, node.dest);
     let alpha = &|color: [u8; 4]| node.alpha(color);
     let top_left = [dest[0], dest[1]];
+    // The built-in Java pack opts its status controls into vertical columns; packs
+    // that place these renderers without the property keep the horizontal rows.
+    let vertical = data.get("orientation").and_then(Value::as_str) == Some("vertical");
     let cells = match node.renderer {
         "heart_renderer" => {
             let visible = visible_bounds(canvas);
             if visible[0] < visible[2] && visible[1] < visible[3] {
-                for cell in hud.hearts.visible_cells(top_left, canvas.px(), visible) {
-                    paint_cell(canvas, &cell, top_left, visible, alpha);
+                let cells: Vec<Cell> = if vertical {
+                    hud.hearts
+                        .visible_cells_vertical(top_left, canvas.px(), visible)
+                        .collect()
+                } else {
+                    hud.hearts
+                        .visible_cells(top_left, canvas.px(), visible)
+                        .collect()
+                };
+                for cell in &cells {
+                    paint_cell(canvas, cell, top_left, visible, alpha);
                 }
             }
             return PaintKind::Bottom;
         }
-        "armor_renderer" => (&hud.armor, top_left, PaintKind::Bottom),
+        "armor_renderer" => {
+            if vertical {
+                paint_cells(canvas, alpha, top_left, &vertical_cells(&hud.armor, 0));
+                return PaintKind::Bottom;
+            }
+            (&hud.armor, top_left, PaintKind::Bottom)
+        }
         HUNGER_RENDERER => {
             let updates = hunger_update.map_or(1, |advance| {
                 advance(
@@ -297,13 +328,36 @@ fn paint(
                 )
             });
             let visible = visible_bounds(canvas);
-            for cell in hud.hunger.cells(updates) {
-                paint_cell(canvas, &cell, top_left, visible, alpha);
+            let cells: Vec<Cell> = if vertical {
+                hud.hunger.cells_vertical(updates).collect()
+            } else {
+                hud.hunger.cells(updates).collect()
+            };
+            for cell in &cells {
+                paint_cell(canvas, cell, top_left, visible, alpha);
             }
             return PaintKind::Bottom;
         }
-        "bubbles_renderer" => (&hud.bubbles, top_left, PaintKind::Bottom),
-        "horse_heart_renderer" => (&hud.mount_hearts, top_left, PaintKind::Bottom),
+        "bubbles_renderer" => {
+            if vertical {
+                paint_cells(canvas, alpha, top_left, &vertical_cells(&hud.bubbles, 0));
+                return PaintKind::Bottom;
+            }
+            (&hud.bubbles, top_left, PaintKind::Bottom)
+        }
+        "horse_heart_renderer" => {
+            if vertical {
+                // Mount hearts continue the health column above the player's hearts.
+                paint_cells(
+                    canvas,
+                    alpha,
+                    top_left,
+                    &vertical_cells(&hud.mount_hearts, hud.hearts.total),
+                );
+                return PaintKind::Bottom;
+            }
+            (&hud.mount_hearts, top_left, PaintKind::Bottom)
+        }
         JAVA_MOB_EFFECTS_RENDERER => (&hud.java_effects, [dest[2], dest[1]], PaintKind::Effects),
         MOB_EFFECTS_RENDERER => {
             mob_effects::paint(canvas, &hud.effects, dest, alpha);
@@ -326,6 +380,20 @@ fn paint(
         }
         "hotbar_renderer" => {
             slot_art(canvas, data, dest, alpha);
+            return PaintKind::Bottom;
+        }
+        STAMINA_RENDERER => {
+            if let Some((filled, ceiling)) = hud.stamina {
+                let _ = canvas.solid(dest, alpha(STAMINA_TRACK));
+                let fraction = filled.min(ceiling).clamp(0.0, 1.0);
+                let height = (dest[3] - dest[1]) * fraction;
+                if height > 0.0 {
+                    let _ = canvas.solid(
+                        [dest[0], dest[3] - height, dest[2], dest[3]],
+                        alpha(STAMINA_PROGRESS),
+                    );
+                }
+            }
             return PaintKind::Bottom;
         }
         "horse_jump_renderer" => {
@@ -441,6 +509,45 @@ fn visible_bounds(canvas: &Canvas<'_>) -> [f32; 4] {
         clip[2].min(screen[2]),
         clip[3].min(screen[3]),
     ]
+}
+
+/// Paints captured horizontal-row cells when the control asks for a vertical column.
+fn paint_cells(
+    canvas: &mut Canvas<'_>,
+    alpha: &dyn Fn([u8; 4]) -> [u8; 4],
+    origin: [f32; 2],
+    cells: &[Cell],
+) {
+    let visible = visible_bounds(canvas);
+    if visible[0] < visible[2] && visible[1] < visible[3] {
+        for cell in cells {
+            paint_cell(canvas, cell, origin, visible, alpha);
+        }
+    }
+}
+
+/// Restacks a captured row as one vertical column: cells sharing a horizontal
+/// position keep that position's sequence slot, stacked bottom-to-top above `base`.
+fn vertical_cells(cells: &[Cell], base: u32) -> Vec<Cell> {
+    let mut slots: Vec<[f32; 2]> = Vec::new();
+    cells
+        .iter()
+        .map(|cell| {
+            let slot = match slots.iter().position(|at| *at == cell.at) {
+                Some(slot) => slot as u32,
+                None => {
+                    slots.push(cell.at);
+                    (slots.len() - 1) as u32
+                }
+            };
+            let mut cell = cell.clone();
+            cell.at = [
+                0.0,
+                -COLUMN_FIRST_RISE - (base + slot) as f32 * COLUMN_PITCH,
+            ];
+            cell
+        })
+        .collect()
 }
 
 /// Emits one cell only when its animated bounds intersect the visible region.

@@ -9,6 +9,17 @@ pub(super) const SPRINT_THRESHOLD: f32 = std::f32::consts::FRAC_1_SQRT_2;
 /// Food level at or below which survival sprinting is refused.
 pub const SPRINT_HUNGER_FLOOR: u16 = 6;
 
+/// Stamina capacity on a full hunger bar; the effective maximum scales with hunger.
+pub const MAX_STAMINA: f32 = client_world::MAX_STAMINA;
+/// Stamina drained per second while sprinting.
+const STAMINA_DRAIN_PER_SECOND: f32 = 20.0;
+/// Stamina regenerated per second once the rest delay has passed.
+const STAMINA_REGEN_PER_SECOND: f32 = 25.0;
+/// Sprint-free time before regeneration resumes.
+const STAMINA_REGEN_DELAY: Duration = Duration::from_millis(500);
+/// Extra stamina each jump initiated while sprinting costs, flat units of the full bar.
+const SPRINT_JUMP_STAMINA_COST: f32 = 5.0;
+
 /// One render frame of sprint/sneak-relevant facts.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct ControlObservation {
@@ -29,6 +40,8 @@ pub struct ControlObservation {
     pub toggle_sneak: bool,
     /// Hunger prevents both new and continuing sprints.
     pub sprint_blocked: bool,
+    /// Hunger as a fraction of its maximum; the stamina ceiling scales with it.
+    pub hunger_fraction: f32,
     /// Using an item prevents a new sprint without stopping an existing one.
     pub sprint_start_blocked: bool,
     /// Ability flight is active, where sneak means descend and never latches.
@@ -54,7 +67,7 @@ pub struct ControlOutput {
     pub sneak_toggles: bool,
 }
 
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy)]
 pub struct ControlModes {
     /// Touch's stick finger steered the player last frame.
     touch_steering: bool,
@@ -65,6 +78,34 @@ pub struct ControlModes {
     sneaking: bool,
     stop_sprinting: bool,
     started_by_sprint_control: bool,
+    /// Current stamina in `0.0..=MAX_STAMINA`, drained while sprinting.
+    stamina: f32,
+    /// Set when stamina empties: sprint stays off like a released key until a fresh press,
+    /// or until stamina refills while the sprint button is still held from before.
+    stamina_exhausted: bool,
+    /// Frame time of the previous update, for drain and regeneration amounts.
+    previous_now: Option<Duration>,
+    /// Frame time sprinting last drained stamina; regeneration waits out the delay from it.
+    last_sprint_now: Option<Duration>,
+}
+
+impl Default for ControlModes {
+    fn default() -> Self {
+        Self {
+            touch_steering: false,
+            sprinting: false,
+            sprint_toggled: false,
+            was_always_sprint: false,
+            sneak_toggled: false,
+            sneaking: false,
+            stop_sprinting: false,
+            started_by_sprint_control: false,
+            stamina: MAX_STAMINA,
+            stamina_exhausted: false,
+            previous_now: None,
+            last_sprint_now: None,
+        }
+    }
 }
 
 impl ControlModes {
@@ -112,8 +153,56 @@ impl ControlModes {
         }
     }
 
+    /// Current stamina in `0.0..=MAX_STAMINA` units.
+    #[must_use]
+    pub fn stamina(&self) -> f32 {
+        self.stamina
+    }
+
+    /// Whether stamina currently blocks sprinting, like the hunger floor blocks it.
+    #[must_use]
+    pub fn stamina_blocked(&self) -> bool {
+        self.stamina_exhausted || self.stamina <= 0.0
+    }
+
+    /// Charges the extra stamina for jumps the simulator initiated while sprinting.
+    ///
+    /// Held jump bunny-hops initiate a jump on every landing, so charging per
+    /// initiation — not per key press — costs every hop exactly once.
+    pub fn charge_sprint_jumps(&mut self, jumps: u32) {
+        if jumps == 0 {
+            return;
+        }
+        self.stamina = (self.stamina - SPRINT_JUMP_STAMINA_COST * jumps as f32).max(0.0);
+        if self.stamina <= 0.0 {
+            self.stamina_exhausted = true;
+            self.sprint_toggled = false;
+        }
+    }
+
     pub fn update(&mut self, observed: ControlObservation) -> ControlOutput {
+        let delta = observed
+            .now
+            .checked_sub(self.previous_now.unwrap_or(observed.now))
+            .unwrap_or_default();
+        self.previous_now = Some(observed.now);
+        let hunger_fraction = observed.hunger_fraction.clamp(0.0, 1.0);
+        let stamina_maximum = MAX_STAMINA * hunger_fraction;
+        self.stamina = self.stamina.min(stamina_maximum);
         let always_sprint = observed.always_sprint && !observed.resolved_movement;
+        // Emptying the bar deactivates sprint like running out of saturation: the toggle
+        // clears and sprint stays off until a fresh press, or until stamina refills to
+        // its effective maximum while the button is still held from before emptying —
+        // the ordinary held-sprint admission below then resumes it.
+        let stamina_full = stamina_maximum > 0.0 && self.stamina >= stamina_maximum;
+        if observed.sprint_pressed || (stamina_full && (observed.sprint_held || always_sprint)) {
+            self.stamina_exhausted = false;
+        }
+        if self.stamina <= 0.0 && stamina_maximum > 0.0 && !observed.flying {
+            self.stamina_exhausted = true;
+            self.sprint_toggled = false;
+        }
+        let stamina_blocked = !observed.flying && (self.stamina_exhausted || self.stamina <= 0.0);
         let moving_forward = observed.forward >= SPRINT_THRESHOLD;
         // Touch swaps its crouch button for another control on a mount, in flight and in water.
         let sneak_toggles = observed.toggle_sneak
@@ -173,6 +262,7 @@ impl ControlModes {
         let touch_released = observed.touch_input && self.started_by_sprint_control && !sprint_down;
         let can_sprint = directional
             && !observed.sprint_blocked
+            && !stamina_blocked
             && !touch_released
             && (self.sprinting || !observed.sprint_start_blocked);
         if !can_sprint {
@@ -187,6 +277,25 @@ impl ControlModes {
                 self.started_by_sprint_control = sprint_down;
             }
             self.sprinting = true;
+        }
+        if !observed.flying {
+            let seconds = delta.as_secs_f32();
+            if self.sprinting {
+                self.stamina = (self.stamina - STAMINA_DRAIN_PER_SECOND * seconds).max(0.0);
+                if self.stamina <= 0.0 && stamina_maximum > 0.0 {
+                    self.stamina_exhausted = true;
+                    self.sprint_toggled = false;
+                }
+                self.last_sprint_now = Some(observed.now);
+            } else if self.last_sprint_now.is_none_or(|last| {
+                observed
+                    .now
+                    .checked_sub(last)
+                    .is_some_and(|rested| rested >= STAMINA_REGEN_DELAY)
+            }) {
+                self.stamina =
+                    (self.stamina + STAMINA_REGEN_PER_SECOND * seconds).min(stamina_maximum);
+            }
         }
         ControlOutput {
             sprint_request: self.sprinting,
@@ -213,6 +322,7 @@ mod tests {
         ControlObservation {
             now: Duration::from_millis(millis),
             forward,
+            hunger_fraction: 1.0,
             ..ControlObservation::default()
         }
     }
@@ -253,6 +363,128 @@ mod tests {
                     ..frame(150, 0.5)
                 })
                 .sprint_request
+        );
+    }
+
+    /// Sprinting drains stamina; at zero it blocks sprinting until regeneration after the rest delay.
+    #[test]
+    fn stamina_drains_blocks_at_zero_and_regenerates_after_rest() {
+        let mut modes = ControlModes::default();
+        let sprinting = |millis| ControlObservation {
+            sprint_held: true,
+            ..frame(millis, 1.0)
+        };
+        // 100 units at 20/s: five seconds of sprinting empties the bar.
+        for millis in (0..=4_950).step_by(50) {
+            assert!(
+                modes.update(sprinting(millis)).sprint_request,
+                "sprinting at {millis} ms"
+            );
+        }
+        assert!(
+            modes.stamina() <= 1.0,
+            "nearly drained: {}",
+            modes.stamina()
+        );
+        assert!(
+            modes.update(sprinting(5_000)).sprint_request,
+            "the last unit still sprints"
+        );
+        assert_eq!(modes.stamina(), 0.0);
+        assert!(
+            !modes.update(sprinting(5_050)).sprint_request,
+            "an empty bar cannot sprint"
+        );
+        // Within the 0.5 s rest delay nothing regenerates yet.
+        let stopped = modes.update(frame(5_400, 1.0));
+        assert!(!stopped.sprint_request);
+        assert_eq!(modes.stamina(), 0.0, "still resting at 400 ms");
+        // After the delay regeneration runs and sprinting is possible again above zero.
+        let walking = modes.update(frame(5_600, 1.0));
+        assert!(!walking.sprint_request, "walking while regenerating");
+        assert!(modes.stamina() > 0.0, "regenerating: {}", modes.stamina());
+        assert!(
+            !modes.update(sprinting(5_650)).sprint_request,
+            "holding the key does not resume sprinting before the bar refills"
+        );
+        // Walking (no sprint held) refills the bar; the next held frame at full resumes
+        // sprinting through the ordinary held admission, with no fresh press.
+        let mut millis = 5_700;
+        while modes.stamina() < MAX_STAMINA {
+            modes.update(frame(millis, 1.0));
+            millis += 50;
+        }
+        assert_eq!(modes.stamina(), MAX_STAMINA);
+        assert!(
+            modes.update(sprinting(millis)).sprint_request,
+            "a still-held button resumes sprinting once the bar is full"
+        );
+    }
+
+    /// Hunger scales the stamina ceiling and clamps the current value down to it.
+    #[test]
+    fn hunger_scales_the_stamina_ceiling() {
+        let mut modes = ControlModes::default();
+        let half_hungry = |millis| ControlObservation {
+            hunger_fraction: 0.5,
+            ..frame(millis, 1.0)
+        };
+        modes.update(half_hungry(0));
+        assert_eq!(modes.stamina(), MAX_STAMINA * 0.5);
+        modes.update(ControlObservation {
+            hunger_fraction: 0.0,
+            ..frame(50, 1.0)
+        });
+        assert_eq!(modes.stamina(), 0.0, "no hunger, no stamina");
+        assert!(
+            !modes
+                .update(ControlObservation {
+                    sprint_held: true,
+                    hunger_fraction: 0.0,
+                    ..frame(100, 1.0)
+                })
+                .sprint_request,
+            "zero hunger cannot sprint on stamina"
+        );
+    }
+
+    /// Each initiated sprint jump costs extra stamina, held re-jumps included.
+    #[test]
+    fn sprint_jump_costs_extra_stamina() {
+        let mut modes = ControlModes::default();
+        modes.charge_sprint_jumps(0);
+        assert_eq!(modes.stamina(), MAX_STAMINA, "no jump, no charge");
+        modes.charge_sprint_jumps(1);
+        assert_eq!(modes.stamina(), MAX_STAMINA - SPRINT_JUMP_STAMINA_COST);
+        modes.charge_sprint_jumps(2);
+        assert_eq!(
+            modes.stamina(),
+            MAX_STAMINA - 3.0 * SPRINT_JUMP_STAMINA_COST,
+            "every held re-jump charges"
+        );
+        // A sprint jump that empties the bar engages the same exhaustion latch.
+        let mut low = ControlModes::default();
+        low.update(frame(0, 1.0));
+        for millis in (50..=4_950).step_by(50) {
+            low.update(ControlObservation {
+                sprint_held: true,
+                ..frame(millis, 1.0)
+            });
+        }
+        assert!(
+            low.stamina() <= SPRINT_JUMP_STAMINA_COST,
+            "low: {}",
+            low.stamina()
+        );
+        low.charge_sprint_jumps(1);
+        assert_eq!(low.stamina(), 0.0);
+        assert!(
+            !low.update(ControlObservation {
+                sprint_held: true,
+                ..frame(5_050, 1.0)
+            })
+            .sprint_request,
+            "the emptying jump blocks sprinting like draining to zero"
         );
     }
 
@@ -612,6 +844,7 @@ mod tests {
             sprint_pressed: true,
             sprint_held: true,
             forward: 1.0,
+            hunger_fraction: 1.0,
             ..Default::default()
         };
         for _ in 0..2 {

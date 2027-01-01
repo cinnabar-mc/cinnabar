@@ -12,7 +12,7 @@ mod abilities;
 mod instabuild;
 mod stat;
 
-pub use stat::LocalPlayerStat;
+pub use stat::{LocalPlayerStat, MAX_STAMINA};
 
 /// Session state consumed synchronously by movement and presentation.
 #[derive(Clone, Debug, Default)]

@@ -1,8 +1,8 @@
-//! The level's painted glyphs stay above the bar across GUI and DPI scales.
+//! The level's painted glyphs stay beside the vertical bar across GUI and DPI scales.
 
 use super::*;
 
-/// Measures the physical gap below the level's painted glyphs, including its outline.
+/// Measures the physical gap right of the level's painted glyphs, including its outline.
 fn level_gap(
     input: &render_model::UiRenderInput,
     presentation: &UiPresentationRuntime,
@@ -20,7 +20,11 @@ fn level_gap(
             _ => None,
         })
         .expect("visible level label");
-    let bar = named(nodes, "empty_progress_bar")[0];
+    let bar_left = named(nodes, "empty_progress_bar")
+        .into_iter()
+        .filter(|node| node.dest.h > 50.0)
+        .map(|node| node.dest.x)
+        .fold(f64::INFINITY, f64::min) as f32;
     let quads: Vec<_> = input
         .batches
         .iter()
@@ -38,7 +42,7 @@ fn level_gap(
         .filter(|quad| quad.iter().all(|vertex| vertex.color == color))
         .collect();
     assert!(!green.is_empty(), "the level must paint visible glyphs");
-    let bottom = quads
+    let right = quads
         .iter()
         .filter(|quad| {
             green.iter().any(|glyph| {
@@ -52,15 +56,15 @@ fn level_gap(
         })
         .map(|quad| {
             quad.iter()
-                .map(|vertex| vertex.position[1])
+                .map(|vertex| vertex.position[0])
                 .fold(f32::NEG_INFINITY, f32::max)
         })
         .fold(f32::NEG_INFINITY, f32::max);
-    bar.dest.y as f32 * scale - bottom
+    bar_left * scale - right
 }
 
 #[test]
-fn experience_level_glyphs_leave_a_gap_above_the_bar() {
+fn experience_level_glyphs_leave_a_gap_beside_the_bar() {
     let mut player = player_state::PlayerState::new(1);
     let snapshots = std::env::var_os("CINNABAR_FORM_SNAPSHOT_DIR").is_some();
     let font_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -71,7 +75,7 @@ fn experience_level_glyphs_leave_a_gap_above_the_bar() {
         Ok(bytes) => bytes,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             eprintln!(
-                "skipping experience_level_glyphs_leave_a_gap_above_the_bar: missing font fixture {}; run make assets",
+                "skipping experience_level_glyphs_leave_a_gap_beside_the_bar: missing font fixture {}; run make assets",
                 font_path.display()
             );
             return;
@@ -140,7 +144,7 @@ fn experience_level_glyphs_leave_a_gap_above_the_bar() {
                 let gap = level_gap(&input, &presentation, level, f32::from(scale));
                 assert!(
                     gap + 0.01 >= f32::from(scale),
-                    "level {level}, GUI scale {scale}, DPI {dpi}: outlined glyph gap {gap}px"
+                    "level {level}, GUI scale {scale}, DPI {dpi}: outlined glyph side gap {gap}px"
                 );
                 if level == 45 && dpi == 1.0 {
                     super::super::super::forms::snapshot::write(

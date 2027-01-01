@@ -294,10 +294,10 @@ fn colored_raster(width: u32, height: u32, rgba: [u8; 4]) -> Vec<u8> {
 }
 
 #[test]
-fn custom_pack_hotbar_toggle_and_pack_reorder_refresh_hud_live() {
+fn pack_reorder_refreshes_the_builtin_hud_live_without_a_hotbar() {
     let Some(mut presentation) = pack_harness::engine_presentation() else {
         eprintln!(
-            "skipping custom_pack_hotbar_toggle_and_pack_reorder_refresh_hud_live: fixture unavailable; requires installed local carriers (make assets)"
+            "skipping pack_reorder_refreshes_the_builtin_hud_live_without_a_hotbar: fixture unavailable; requires installed local carriers (make assets)"
         );
         return;
     };
@@ -359,10 +359,8 @@ fn custom_pack_hotbar_toggle_and_pack_reorder_refresh_hud_live() {
             .build(&player_runtime, &runtime, 1, [1280, 720], dpi)
             .unwrap(),
     );
-    assert_ne!(
-        pack_a_enabled, vanilla_hotbar_with_marker,
-        "enabled custom pack hotbar must override vanilla hotbar pixels"
-    );
+    // The built-in pack draws no hotbar, so pack hotbar textures override nothing.
+    assert_eq!(pack_a_enabled, vanilla_hotbar_with_marker);
 
     // Toggling off reverts the hotbar to vanilla immediately while keeping non-hotbar pack HUD.
     let mut settings = launcher::menu::settings_options::SettingsOptions::default();
@@ -388,19 +386,16 @@ fn custom_pack_hotbar_toggle_and_pack_reorder_refresh_hud_live() {
             .build(&player_runtime, &runtime, 3, [1280, 720], dpi)
             .unwrap(),
     );
-    assert_ne!(pack_b_enabled, pack_a_disabled);
-    assert_ne!(
-        pack_b_enabled, pack_a_enabled,
-        "reordered/replaced pack hotbar must apply immediately"
-    );
+    assert_eq!(pack_b_enabled, pack_a_disabled);
+    assert_eq!(pack_b_enabled, pack_a_enabled);
     assert_eq!(runtime.session_id(), 7);
 }
 
 #[test]
-fn gui_png_only_pack_themes_hud_hotbar_and_subpack_uidx_respects_toggle() {
+fn gui_png_only_pack_draws_no_hotbar_in_the_builtin_hud() {
     let Some(mut presentation) = pack_harness::engine_presentation() else {
         eprintln!(
-            "skipping gui_png_only_pack_themes_hud_hotbar_and_subpack_uidx_respects_toggle: fixture unavailable; requires installed local carriers (make assets)"
+            "skipping gui_png_only_pack_draws_no_hotbar_in_the_builtin_hud: fixture unavailable; requires installed local carriers (make assets)"
         );
         return;
     };
@@ -451,10 +446,8 @@ fn gui_png_only_pack_themes_hud_hotbar_and_subpack_uidx_respects_toggle() {
             .build(&player_runtime, &runtime, 1, [1280, 720], dpi)
             .unwrap(),
     );
-    assert_ne!(
-        pack_enabled, vanilla_image,
-        "textures/gui/gui.png must theme the in-game hotbar when CustomPackHotbar is enabled"
-    );
+    // The built-in pack draws no hotbar for gui.png to theme.
+    assert_eq!(pack_enabled, vanilla_image);
 
     // Turning CustomPackHotbar OFF must restore the exact vanilla HUD live.
     let mut settings = launcher::menu::settings_options::SettingsOptions::default();

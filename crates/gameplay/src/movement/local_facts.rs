@@ -50,6 +50,8 @@ pub struct LocalMovementFacts {
     pub swift_sneak: u8,
     /// Hunger bars sprinting on foot, and all but a camel's driver while riding.
     pub sprint_blocked: bool,
+    /// Hunger as a fraction of its maximum; the stamina ceiling scales with it.
+    pub hunger_fraction: f32,
     pub sprint_start_blocked: bool,
     /// Native swim continuation stops without usable food above the sprint floor,
     /// unless the movement abilities permit flight.
@@ -150,6 +152,9 @@ pub fn read(
     let hunger_below_floor = player.facts.hunger().map(|hunger| {
         u32::from(hunger.current()) <= u32::from(SPRINT_HUNGER_FLOOR) * u32::from(hunger.scale())
     });
+    let hunger_fraction = player.facts.hunger().map_or(1.0, |hunger| {
+        f32::from(hunger.current()) / f32::from(hunger.maximum().max(1))
+    });
     let level = |item: Option<&protocol::NetworkItemStack>, enchantment: Enchantment| {
         item.and_then(|item| {
             protocol::item_enchantment_level(&item.extra_data, i16::from(enchantment.wire_value()))
@@ -227,6 +232,7 @@ pub fn read(
         } else {
             !can_fly && hunger_below_floor.unwrap_or(true)
         },
+        hunger_fraction,
         sprint_start_blocked: item_in_use,
     }
 }

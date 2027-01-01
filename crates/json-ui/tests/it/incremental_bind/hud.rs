@@ -248,8 +248,10 @@ fn hud_changes_rebuild_only_their_subtree() {
         let touched = pair.refresh(hud_data_source(&model), name);
         let paths = &touched.rebuilt;
         assert!(!paths.is_empty(), "{name}: nothing rebuilt");
+        // The chat stack restacks its visible lines, so a chat change legitimately
+        // places more than a score or title change; half the screen is the bound.
         assert!(
-            touched.placed * 4 < total,
+            touched.placed * 2 < total,
             "{name}: placed {} of {total} controls",
             touched.placed
         );

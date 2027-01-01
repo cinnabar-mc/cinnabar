@@ -147,10 +147,10 @@ fn prepared_server_catalogs_resolve_no_hud_on_the_frame() {
 }
 
 #[test]
-fn retained_semantics_keep_hotbar_hits_during_idle_and_text_updates() {
+fn retained_semantics_stay_idle_during_idle_and_text_updates() {
     let Some(mut presentation) = crate::test_support::engine_presentation() else {
         eprintln!(
-            "skipping retained_semantics_keep_hotbar_hits_during_idle_and_text_updates: missing local UI carrier (make assets)"
+            "skipping retained_semantics_stay_idle_during_idle_and_text_updates: missing local UI carrier (make assets)"
         );
         return;
     };
@@ -171,13 +171,13 @@ fn retained_semantics_keep_hotbar_hits_during_idle_and_text_updates() {
         )
         .unwrap();
     let frame = presentation.screens.touch.hud.as_ref().unwrap();
-    let hit = frame
-        .hits
-        .iter()
-        .find(|hit| hit.collection.as_deref() == Some("hotbar_items"))
-        .expect("the hotbar has touch targets");
-    let point = [hit.rect.x + hit.rect.w * 0.5, hit.rect.y + hit.rect.h * 0.5];
-    let slot = hit.collection_index;
+    assert!(
+        !frame
+            .hits
+            .iter()
+            .any(|hit| hit.collection.as_deref() == Some("hotbar_items")),
+        "the built-in HUD draws no hotbar touch targets"
+    );
     let before = presentation.hud_component_constructions();
     for now in [1, 2, 3] {
         if now == 3 {
@@ -195,11 +195,6 @@ fn retained_semantics_keep_hotbar_hits_during_idle_and_text_updates() {
                 ui::DpiScale::new(1.0).unwrap(),
             )
             .unwrap();
-        let frame = presentation.screens.touch.hud.as_ref().unwrap();
-        let hit =
-            json_ui::hit_test(&frame.hits, point).expect("the same point selects a hotbar slot");
-        assert_eq!(hit.collection.as_deref(), Some("hotbar_items"));
-        assert_eq!(hit.collection_index, slot);
         let after = presentation.hud_component_constructions();
         let expected = json_ui::HudChanges {
             text: now == 3,
