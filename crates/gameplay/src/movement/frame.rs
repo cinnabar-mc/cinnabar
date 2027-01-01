@@ -621,7 +621,6 @@ impl LocomotionState {
                 touch_input: input_mode == protocol::PlayerInputMode::Touch,
                 sprint_pressed: sprint.pressed,
                 sprint_held: sprint.held,
-                jump_pressed: jump.pressed,
                 sneak_pressed: sneak.pressed,
                 sneak_held: sneak.held,
                 toggle_sprint: frame.toggle_sprint,
@@ -820,7 +819,11 @@ impl LocomotionState {
         // The effect history already ends at the last tick of this span, even while the
         // outbox is still admitting its first tick.
         let completed = frame.samples.last().map_or(0, |sample| sample.tick);
+        let mut sprint_jumps = 0u32;
         for sample in frame.samples {
+            if sample.processed.jump_initiated && sample.processed.sprinting {
+                sprint_jumps += 1;
+            }
             let admitted = if withhold_input {
                 movement_ticker.withhold_respawn_input(sample)
             } else {
@@ -834,6 +837,7 @@ impl LocomotionState {
                 return SpanEnd::Failed;
             }
         }
+        self.controls.charge_sprint_jumps(sprint_jumps);
         if frame.blocked.is_none() {
             movement_effects.frame_remainder = Some(physics.tick_remainder());
         }

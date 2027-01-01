@@ -17,7 +17,7 @@ const STAMINA_DRAIN_PER_SECOND: f32 = 20.0;
 const STAMINA_REGEN_PER_SECOND: f32 = 25.0;
 /// Sprint-free time before regeneration resumes.
 const STAMINA_REGEN_DELAY: Duration = Duration::from_millis(500);
-/// Extra stamina a jump pressed while sprinting costs, flat units of the full bar.
+/// Extra stamina each jump initiated while sprinting costs, flat units of the full bar.
 const SPRINT_JUMP_STAMINA_COST: f32 = 5.0;
 
 /// One render frame of sprint/sneak-relevant facts.
@@ -33,8 +33,6 @@ pub struct ControlObservation {
     pub touch_input: bool,
     pub sprint_pressed: bool,
     pub sprint_held: bool,
-    /// Jump went down this frame; a sprinting jump costs extra stamina.
-    pub jump_pressed: bool,
     pub sneak_pressed: bool,
     pub sneak_held: bool,
     pub toggle_sprint: bool,
@@ -167,6 +165,21 @@ impl ControlModes {
         self.stamina_exhausted || self.stamina <= 0.0
     }
 
+    /// Charges the extra stamina for jumps the simulator initiated while sprinting.
+    ///
+    /// Held jump bunny-hops initiate a jump on every landing, so charging per
+    /// initiation — not per key press — costs every hop exactly once.
+    pub fn charge_sprint_jumps(&mut self, jumps: u32) {
+        if jumps == 0 {
+            return;
+        }
+        self.stamina = (self.stamina - SPRINT_JUMP_STAMINA_COST * jumps as f32).max(0.0);
+        if self.stamina <= 0.0 {
+            self.stamina_exhausted = true;
+            self.sprint_toggled = false;
+        }
+    }
+
     pub fn update(&mut self, observed: ControlObservation) -> ControlOutput {
         let delta = observed
             .now
@@ -267,9 +280,6 @@ impl ControlModes {
         }
         if !observed.flying {
             let seconds = delta.as_secs_f32();
-            if self.sprinting && observed.jump_pressed {
-                self.stamina = (self.stamina - SPRINT_JUMP_STAMINA_COST).max(0.0);
-            }
             if self.sprinting {
                 self.stamina = (self.stamina - STAMINA_DRAIN_PER_SECOND * seconds).max(0.0);
                 if self.stamina <= 0.0 && stamina_maximum > 0.0 {
@@ -438,24 +448,20 @@ mod tests {
         );
     }
 
-    /// A jump pressed while sprinting costs extra stamina; walking jumps are free.
+    /// Each initiated sprint jump costs extra stamina, held re-jumps included.
     #[test]
     fn sprint_jump_costs_extra_stamina() {
         let mut modes = ControlModes::default();
-        let sprint_jump = |millis| ControlObservation {
-            sprint_held: true,
-            jump_pressed: true,
-            ..frame(millis, 1.0)
-        };
-        assert!(modes.update(sprint_jump(0)).sprint_request);
+        modes.charge_sprint_jumps(0);
+        assert_eq!(modes.stamina(), MAX_STAMINA, "no jump, no charge");
+        modes.charge_sprint_jumps(1);
         assert_eq!(modes.stamina(), MAX_STAMINA - SPRINT_JUMP_STAMINA_COST);
-        // The same press while walking costs nothing.
-        let mut walking = ControlModes::default();
-        walking.update(ControlObservation {
-            jump_pressed: true,
-            ..frame(0, 1.0)
-        });
-        assert_eq!(walking.stamina(), MAX_STAMINA);
+        modes.charge_sprint_jumps(2);
+        assert_eq!(
+            modes.stamina(),
+            MAX_STAMINA - 3.0 * SPRINT_JUMP_STAMINA_COST,
+            "every held re-jump charges"
+        );
         // A sprint jump that empties the bar engages the same exhaustion latch.
         let mut low = ControlModes::default();
         low.update(frame(0, 1.0));
@@ -470,7 +476,7 @@ mod tests {
             "low: {}",
             low.stamina()
         );
-        low.update(sprint_jump(5_000));
+        low.charge_sprint_jumps(1);
         assert_eq!(low.stamina(), 0.0);
         assert!(
             !low.update(ControlObservation {
