@@ -696,6 +696,9 @@ jobs:
           go test ./core/...
           unset GOFLAGS
           go vet ./core/...
+      - name: Prepare protocol registry Rust fixture
+        # Keep cold compiler compilation outside Go's test-binary deadline.
+        run: cargo build -p asset-compiler --bin registryc --locked
       - name: Test and vet protocol registry tools
         env:
           GOFLAGS: ${{ env.RACE_TEST_FLAGS }}
