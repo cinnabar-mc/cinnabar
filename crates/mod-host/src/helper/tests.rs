@@ -41,11 +41,15 @@ fn delayed_helper(executable: &Path) -> (Helper, mpsc::Sender<()>) {
     let (release, gate) = mpsc::channel();
     let (entered, started) = mpsc::channel();
     let since = Instant::now();
-    let helper = Helper::spawn_pending(executable, supervisor::Launch::Developer, move || {
-        entered.send(())?;
-        gate.recv_timeout(Duration::from_secs(5))?;
-        Ok(startup())
-    })
+    let helper = Helper::spawn_pending(
+        Some(executable.to_owned()),
+        supervisor::Launch::Developer,
+        move || {
+            entered.send(())?;
+            gate.recv_timeout(Duration::from_secs(5))?;
+            Ok(startup())
+        },
+    )
     .unwrap();
     assert!(since.elapsed() < Duration::from_secs(1));
     started.recv_timeout(Duration::from_secs(5)).unwrap();

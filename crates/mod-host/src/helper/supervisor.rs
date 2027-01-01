@@ -8,10 +8,11 @@ use super::{
 use anyhow::{Result, bail, ensure};
 use server_experience::policy::*;
 use std::{
-    io::{BufRead, BufReader, Read},
+    collections::VecDeque,
+    io::{BufRead, BufReader, Read, Write},
     path::PathBuf,
-    process::{Child, ChildStderr, ChildStdin, ChildStdout, Command, Stdio},
-    sync::{Arc, Mutex, mpsc},
+    process::{Child, Command, Stdio},
+    sync::{Arc, Condvar, Mutex, mpsc},
     time::{Duration, Instant},
 };
 
@@ -22,6 +23,9 @@ pub(super) enum Launch {
     Developer,
     /// The restricted helper: contained before `exec` and locked down before it serves.
     Restricted,
+    /// The same helper loop on a thread in this process, over in-memory pipes (Android
+    /// cannot exec a helper binary); cancellation closes the pipes instead of killing.
+    InProcess,
 }
 
 #[derive(Default)]
@@ -29,6 +33,10 @@ struct State {
     child: Option<Child>,
     /// The restricted child's containment, released only once the child has been reaped.
     containment: Option<super::restricted::Containment>,
+    /// The in-process serve thread, joined on reap.
+    thread: Option<std::thread::JoinHandle<()>>,
+    /// A second handle to the client-to-guest pipe, dropped by `cancel` to hang up.
+    pipe: Option<PipeWriter>,
     revoked: bool,
 }
 
@@ -39,7 +47,7 @@ impl Process {
     /// Starts the supervisor and reports preparation, launch and IPC failures through polling.
     /// The helper's stderr goes to `log`, cut and rate-limited.
     pub(super) fn start(
-        executable: PathBuf,
+        executable: Option<PathBuf>,
         launch: Launch,
         prepare: impl FnOnce() -> Result<Start> + Send + 'static,
         requests: mpsc::Receiver<Dispatch>,
@@ -84,14 +92,54 @@ impl Process {
         Ok(process)
     }
 
+    /// Starts the helper loop on a thread in this process over in-memory pipes.
+    fn launch_in_process(
+        &self,
+    ) -> Result<(
+        Box<dyn Write + Send>,
+        Box<dyn Read + Send>,
+        Box<dyn Read + Send>,
+    )> {
+        ensure!(!self.0.lock().unwrap().revoked, "helper startup revoked");
+        let (client_write, serve_read) = pipe_pair();
+        let (serve_write, client_read) = pipe_pair();
+        let thread = std::thread::Builder::new()
+            .name("experience-guest".into())
+            .spawn(move || {
+                let _ = super::serve_over(serve_read, serve_write);
+            })?;
+        let mut state = self.0.lock().unwrap();
+        if state.revoked {
+            drop(state);
+            drop(client_write);
+            let _ = thread.join();
+            bail!("helper startup revoked");
+        }
+        state.pipe = Some(client_write.clone());
+        state.thread = Some(thread);
+        Ok((
+            Box::new(client_write) as Box<dyn Write + Send>,
+            Box::new(client_read) as Box<dyn Read + Send>,
+            Box::new(std::io::empty()) as Box<dyn Read + Send>,
+        ))
+    }
+
     /// Publishes a launched child only if cancellation has not revoked the pending helper.
     fn launch(
         &self,
-        executable: PathBuf,
+        executable: Option<PathBuf>,
         launch: Launch,
-    ) -> Result<(ChildStdin, ChildStdout, ChildStderr)> {
+    ) -> Result<(
+        Box<dyn Write + Send>,
+        Box<dyn Read + Send>,
+        Box<dyn Read + Send>,
+    )> {
+        if launch == Launch::InProcess {
+            return self.launch_in_process();
+        }
         ensure!(!self.0.lock().unwrap().revoked, "helper startup revoked");
-        let mut command = Command::new(executable);
+        let mut command =
+            Command::new(executable.expect("process helpers carry their executable path"));
         #[cfg(all(windows, not(debug_assertions)))]
         {
             use std::os::windows::process::CommandExt;
@@ -117,6 +165,7 @@ impl Process {
                 command.arg(super::restricted::RESTRICTED_COMMAND);
                 containment = Some(super::restricted::contain(&mut command)?);
             }
+            Launch::InProcess => unreachable!("in-process helpers return above"),
         }
         let mut child = command
             .stdin(Stdio::piped())
@@ -139,13 +188,19 @@ impl Process {
         }
         state.child = Some(child);
         state.containment = containment;
-        Ok((input, output, stderr))
+        Ok((
+            Box::new(input) as Box<dyn Write + Send>,
+            Box::new(output) as Box<dyn Read + Send>,
+            Box::new(stderr) as Box<dyn Read + Send>,
+        ))
     }
 
     /// Cancels a pending launch or kills its published process without waiting for startup.
     pub(super) fn cancel(&self) {
         let mut state = self.0.lock().unwrap();
         state.revoked = true;
+        // Dropping the held writer hangs up the in-process guest's input pipe.
+        state.pipe.take();
         if let Some(child) = &mut state.child {
             let _ = child.kill();
         }
@@ -159,14 +214,119 @@ impl Process {
             .name("experience-reap".into())
             .spawn(move || {
                 // The containment drops at the end of this closure, after the child is reaped.
-                let (child, _containment) = {
+                let (child, _containment, thread) = {
                     let mut state = process.0.lock().unwrap();
-                    (state.child.take(), state.containment.take())
+                    (
+                        state.child.take(),
+                        state.containment.take(),
+                        state.thread.take(),
+                    )
                 };
                 if let Some(mut child) = child {
                     let _ = child.wait();
                 }
+                if let Some(thread) = thread {
+                    let _ = thread.join();
+                }
             });
+    }
+}
+
+/// One direction of an in-memory byte pipe shared between supervisor and guest threads.
+struct PipeShared {
+    state: Mutex<PipeState>,
+    ready: Condvar,
+}
+
+#[derive(Default)]
+struct PipeState {
+    buffer: VecDeque<u8>,
+    writers: usize,
+    closed: bool,
+}
+
+/// The writing end of a [`pipe_pair`]; dropping the last writer closes the pipe.
+pub(super) struct PipeWriter {
+    shared: Arc<PipeShared>,
+}
+
+/// The reading end of a [`pipe_pair`]; reads block until data or the last writer drops.
+pub(super) struct PipeReader {
+    shared: Arc<PipeShared>,
+}
+
+/// Creates a connected writer/reader pair with an unbounded buffer: IPC frames are
+/// length-bounded by the supervisor's frame limits, so writers never block.
+fn pipe_pair() -> (PipeWriter, PipeReader) {
+    let shared = Arc::new(PipeShared {
+        state: Mutex::new(PipeState {
+            buffer: VecDeque::new(),
+            writers: 1,
+            closed: false,
+        }),
+        ready: Condvar::new(),
+    });
+    (
+        PipeWriter {
+            shared: Arc::clone(&shared),
+        },
+        PipeReader { shared },
+    )
+}
+
+impl Clone for PipeWriter {
+    fn clone(&self) -> Self {
+        self.shared.state.lock().unwrap().writers += 1;
+        Self {
+            shared: Arc::clone(&self.shared),
+        }
+    }
+}
+
+impl Drop for PipeWriter {
+    fn drop(&mut self) {
+        let mut state = self.shared.state.lock().unwrap();
+        state.writers -= 1;
+        if state.writers == 0 {
+            state.closed = true;
+            self.shared.ready.notify_all();
+        }
+    }
+}
+
+impl Write for PipeWriter {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        let mut state = self.shared.state.lock().unwrap();
+        if state.closed {
+            return Err(std::io::ErrorKind::BrokenPipe.into());
+        }
+        state.buffer.extend(buf.iter().copied());
+        drop(state);
+        self.shared.ready.notify_all();
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl Read for PipeReader {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let mut state = self.shared.state.lock().unwrap();
+        loop {
+            if !state.buffer.is_empty() {
+                let count = state.buffer.len().min(buf.len());
+                for slot in &mut buf[..count] {
+                    *slot = state.buffer.pop_front().expect("counted bytes");
+                }
+                return Ok(count);
+            }
+            if state.closed {
+                return Ok(0);
+            }
+            state = self.shared.ready.wait(state).unwrap();
+        }
     }
 }
 
@@ -208,6 +368,32 @@ pub(super) fn forward_stderr(stderr: impl Read, lines: &mpsc::SyncSender<String>
     }
     if dropped > 0 {
         let _ = lines.try_send(summary(dropped));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Read as _;
+
+    /// Bytes round-trip, and the reader sees EOF only once every writer clone drops.
+    #[test]
+    fn pipe_delivers_until_the_last_writer_drops() {
+        let (mut writer, mut reader) = pipe_pair();
+        let mut clone = writer.clone();
+        writer.write_all(b"hello").unwrap();
+        let mut buf = [0u8; 5];
+        reader.read_exact(&mut buf).unwrap();
+        assert_eq!(&buf, b"hello");
+        drop(writer);
+        clone.write_all(b"lo").unwrap();
+        let mut rest = Vec::new();
+        let reading = std::thread::spawn(move || {
+            reader.read_to_end(&mut rest).unwrap();
+            rest
+        });
+        drop(clone);
+        assert_eq!(reading.join().unwrap(), b"lo");
     }
 }
 

@@ -12,7 +12,7 @@ use server_experience::{
 };
 use std::{
     io::{Read, Write},
-    path::Path,
+    path::{Path, PathBuf},
     sync::{Mutex, mpsc},
     time::{Duration, Instant},
 };
@@ -66,6 +66,10 @@ pub fn media_executable(client: &Path) -> std::path::PathBuf {
 
 /// Checks the developer launcher before offering component execution.
 pub fn developer_runtime_available(client: &Path) -> bool {
+    // Android runs the helper in-process; no beside-the-executable binary is needed.
+    if cfg!(target_os = "android") {
+        return true;
+    }
     let Ok(metadata) = std::fs::metadata(developer_executable(client)) else {
         return false;
     };
@@ -321,17 +325,21 @@ impl Helper {
         drawing.check(drawing.epoch)?;
         ensure!(bytes.len() <= MAX_COMPONENT_BYTES, "component too large");
         let component = crypto::hex(bytes);
-        Self::spawn_pending(executable, supervisor::Launch::Restricted, move || {
-            Ok(Start {
-                protocol: HELPER_PROTOCOL,
-                owner,
-                capabilities,
-                epoch: drawing.epoch,
-                drawing,
-                component,
-                assets: Default::default(),
-            })
-        })
+        Self::spawn_pending(
+            Some(executable.to_owned()),
+            supervisor::Launch::Restricted,
+            move || {
+                Ok(Start {
+                    protocol: HELPER_PROTOCOL,
+                    owner,
+                    capabilities,
+                    epoch: drawing.epoch,
+                    drawing,
+                    component,
+                    assets: Default::default(),
+                })
+            },
+        )
     }
 
     /// Returns a pending developer helper; its supervisor prepares and launches the process.
@@ -342,10 +350,7 @@ impl Helper {
         capabilities: Capabilities,
         drawing: crate::presentation::Context,
     ) -> Result<Self> {
-        ensure!(
-            std::env::var(DEVELOPER_ENV).as_deref() == Ok("1"),
-            "developer helper disabled"
-        );
+        ensure!(developer_enabled(), "developer helper disabled");
         ensure!(bytes.len() <= MAX_COMPONENT_BYTES, "component too large");
         Self::spawn_developer_with_assets(
             executable,
@@ -366,10 +371,7 @@ impl Helper {
         drawing: crate::presentation::Context,
         assets: std::collections::BTreeMap<String, Vec<u8>>,
     ) -> Result<Self> {
-        ensure!(
-            std::env::var(DEVELOPER_ENV).as_deref() == Ok("1"),
-            "developer helper disabled"
-        );
+        ensure!(developer_enabled(), "developer helper disabled");
         drawing.check(drawing.epoch)?;
         ensure!(bytes.len() <= MAX_COMPONENT_BYTES, "component too large");
         ensure!(
@@ -380,7 +382,45 @@ impl Helper {
             assets.keys().all(|path| capabilities.assets.contains(path)),
             "unowned drawing asset"
         );
-        Self::spawn_pending(executable, supervisor::Launch::Developer, move || {
+        Self::spawn_pending(
+            Some(executable.to_owned()),
+            supervisor::Launch::Developer,
+            move || {
+                Ok(Start {
+                    protocol: HELPER_PROTOCOL,
+                    owner,
+                    capabilities,
+                    epoch: drawing.epoch,
+                    drawing,
+                    component: crypto::hex(&bytes),
+                    assets,
+                })
+            },
+        )
+    }
+
+    /// Starts the same helper protocol on a thread inside this process, over in-memory
+    /// pipes instead of a child process. Android cannot exec a helper binary, so its
+    /// client parts run this way; the guest still only sees host imports and fuel limits.
+    pub fn spawn_in_process(
+        bytes: Vec<u8>,
+        owner: Principal,
+        capabilities: Capabilities,
+        drawing: crate::presentation::Context,
+        assets: std::collections::BTreeMap<String, Vec<u8>>,
+    ) -> Result<Self> {
+        ensure!(developer_enabled(), "developer helper disabled");
+        drawing.check(drawing.epoch)?;
+        ensure!(bytes.len() <= MAX_COMPONENT_BYTES, "component too large");
+        ensure!(
+            assets.values().map(Vec::len).sum::<usize>() as u64 <= capabilities.scope.memory_bytes,
+            "drawing asset memory budget exceeded"
+        );
+        ensure!(
+            assets.keys().all(|path| capabilities.assets.contains(path)),
+            "unowned drawing asset"
+        );
+        Self::spawn_pending(None, supervisor::Launch::InProcess, move || {
             Ok(Start {
                 protocol: HELPER_PROTOCOL,
                 owner,
@@ -395,7 +435,7 @@ impl Helper {
 
     /// Transfers startup work to supervision and begins the deadline before returning.
     fn spawn_pending(
-        executable: &Path,
+        executable: Option<PathBuf>,
         launch: supervisor::Launch,
         prepare: impl FnOnce() -> Result<Start> + Send + 'static,
     ) -> Result<Self> {
@@ -403,14 +443,8 @@ impl Helper {
         let (requests, receiver) = mpsc::sync_channel(1);
         let (sender, responses) = mpsc::sync_channel(1);
         let (lines, log) = mpsc::sync_channel(4 * MAX_LOG_LINES_PER_SECOND);
-        let process = supervisor::Process::start(
-            executable.to_owned(),
-            launch,
-            prepare,
-            receiver,
-            sender,
-            lines,
-        )?;
+        let process =
+            supervisor::Process::start(executable, launch, prepare, receiver, sender, lines)?;
         Ok(Self {
             process,
             requests,
@@ -495,6 +529,12 @@ impl Drop for Helper {
     }
 }
 
+/// Whether developer experiences may run here: the env switch on desktop, always on Android
+/// (where no process environment exists to set it and consent still gates every grant).
+pub(crate) fn developer_enabled() -> bool {
+    cfg!(target_os = "android") || std::env::var(DEVELOPER_ENV).as_deref() == Ok("1")
+}
+
 /// Runs only as the private helper entry point; there are no inherited game handles.
 pub fn serve_developer() -> Result<()> {
     ensure!(
@@ -515,8 +555,13 @@ pub fn serve_restricted() -> Result<()> {
 /// Reads the start, instantiates the component and answers dispatches until the client hangs
 /// up.
 fn serve() -> Result<()> {
-    let mut input = std::io::stdin().lock();
-    let mut output = std::io::stdout().lock();
+    let input = std::io::stdin().lock();
+    let output = std::io::stdout().lock();
+    serve_over(input, output)
+}
+
+/// The helper loop over any transport: stdio for the child process, memory pipes in-process.
+pub(super) fn serve_over(mut input: impl Read, mut output: impl Write) -> Result<()> {
     let startup: Start = read_frame(&mut input, MAX_STARTUP_IPC)?;
     let bundle = startup.owner.bundle.clone();
     let started = (|| {
