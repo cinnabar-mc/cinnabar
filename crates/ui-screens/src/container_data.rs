@@ -93,7 +93,7 @@ pub(crate) fn station_globals(
             let worn = slots.body != MountBody::None;
             let equip = u32::from(slots.saddle) + u32::from(worn);
             data.set_grid_dimensions("#equip_grid_dimensions", [1, equip]);
-            data.set_grid_dimensions("#inv_grid_dimensions", [(chest / 3) as u32, 3]);
+            data.set_grid_dimensions("#inv_grid_dimensions", [chest.div_ceil(3) as u32, 3]);
             data.set_global("#is_chested", Scalar::Bool(chest > 0));
             let body = |kind: MountBody| slots.body == kind;
             for (name, shown) in [

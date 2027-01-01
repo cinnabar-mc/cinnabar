@@ -283,6 +283,42 @@ pub fn beacon_pyramid_level(
     Some(4)
 }
 
+/// Refreshes mount equipment and chest limits for the currently open window.
+pub fn observe_mount_window(
+    player_runtime: &player_state::PlayerState,
+    runtime: &mut UiRuntime,
+    world: client_world::ui_read::InventoryUi<'_>,
+) -> bool {
+    let ledger = runtime.inventory_ledger(player_runtime);
+    let Some(WindowKind::Horse(rules)) = ledger.window_kind() else {
+        return false;
+    };
+    let identifier = ledger
+        .window_actor()
+        .and_then(|unique| world.container_actor(unique))
+        .and_then(|actor| match &actor.kind {
+            protocol::ActorKind::Entity { identifier } => Some(identifier.clone()),
+            protocol::ActorKind::Player { .. } => None,
+        });
+    let equipment = ledger
+        .window_actor()
+        .map_or(MountEquipment::Unresolved, |unique| {
+            world.actor_mount_equipment(unique)
+        });
+    let chest = ledger
+        .window_actor()
+        .and_then(|unique| world.container_actor(unique))
+        .map(|actor| actor.mount_chest_slots(rules.slots()));
+    let screen = runtime.screen_state_mut();
+    let changed = screen.mount_identifier != identifier
+        || screen.mount_equipment != equipment
+        || screen.mount_chest != chest;
+    screen.mount_identifier = identifier;
+    screen.mount_equipment = equipment;
+    screen.mount_chest = chest;
+    changed
+}
+
 /// Returns whether the open station or mount supplied new screen state.
 pub fn observe_station_block(
     player_runtime: &player_state::PlayerState,
@@ -298,31 +334,8 @@ pub fn observe_station_block(
     else {
         return false;
     };
-    if let WindowKind::Horse(rules) = kind {
-        let identifier = ledger
-            .window_actor()
-            .and_then(|unique| world.container_actor(unique))
-            .and_then(|actor| match &actor.kind {
-                protocol::ActorKind::Entity { identifier } => Some(identifier.clone()),
-                protocol::ActorKind::Player { .. } => None,
-            });
-        let equipment = ledger
-            .window_actor()
-            .map_or(MountEquipment::Unresolved, |unique| {
-                world.actor_mount_equipment(unique)
-            });
-        let chest = ledger
-            .window_actor()
-            .and_then(|unique| world.container_actor(unique))
-            .map(|actor| actor.mount_chest_slots(rules.slots()));
-        let screen = runtime.screen_state_mut();
-        let changed = screen.mount_identifier != identifier
-            || screen.mount_equipment != equipment
-            || screen.mount_chest != chest;
-        screen.mount_identifier = identifier;
-        screen.mount_equipment = equipment;
-        screen.mount_chest = chest;
-        return changed;
+    if matches!(kind, WindowKind::Horse(_)) {
+        return observe_mount_window(player_runtime, runtime, world);
     }
     let nbt = world.block_entity_compound(position.into());
     let integer = |key: &str| nbt.as_ref().and_then(|nbt| nbt.integer(key));

@@ -192,3 +192,40 @@ fn equip_window_quick_moves_follow_its_rules_and_chest() {
         assert_eq!(ledger.displayed_stack(9).is_some(), destination.is_none());
     }
 }
+
+#[test]
+fn mount_quick_move_respects_the_last_visible_llama_chest_cell() {
+    for (occupied, chest_has_room) in [(2, true), (3, false)] {
+        let (mut player, mut runtime) =
+            equip_fixture("minecraft:apple", HorseEquipment::One { role: 1 }, 16);
+        runtime.screen_state_mut().mount_chest = Some(3);
+        let ledger = runtime.inventory_ledger_mut(&mut player);
+        let mut full = ledger.displayed_stack(0).unwrap().clone();
+        full.count = 64;
+        let mut slots = vec![NetworkItemStack::empty(); 16];
+        for (cell, stack) in slots.iter_mut().enumerate().skip(1).take(occupied) {
+            full.stack_network_id = 20 + cell as i32;
+            *stack = full.clone();
+        }
+        ledger.apply(&InventoryEvent::Content(InventoryContentEvent {
+            container: ContainerIdentity::window(5),
+            slots: slots.into(),
+            storage_item: NetworkItemStack::empty(),
+        }));
+
+        runtime.perform_pointer_action(
+            &mut player,
+            PointerAction::QuickMove(InventoryCellHit::Player(0)),
+        );
+
+        let ledger = runtime.inventory_ledger(&player);
+        assert_eq!(
+            ledger
+                .target_stack(InventoryTarget::Storage(3))
+                .map(|stack| stack.count),
+            if chest_has_room { Some(1) } else { Some(64) },
+        );
+        assert!(ledger.target_stack(InventoryTarget::Storage(4)).is_none());
+        assert_eq!(ledger.displayed_stack(9).is_some(), !chest_has_room);
+    }
+}

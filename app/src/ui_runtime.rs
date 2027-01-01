@@ -52,12 +52,27 @@ pub(crate) mod tests;
 pub(crate) fn drain_inventory_authority(
     mut player_runtime: bevy::prelude::ResMut<client_state::PlayerRuntime>,
     mut runtime: bevy::prelude::ResMut<UiRuntimeResource>,
+    world: Option<bevy::prelude::Res<session_world::ClientWorld>>,
 ) {
-    if runtime
+    let inventory_changed = runtime
         .bypass_change_detection()
-        .drain_pending_inventory(player_runtime.bypass_change_detection())
-    {
+        .drain_pending_inventory(player_runtime.bypass_change_detection());
+    // Replacing a window resets its mount metadata. Input in this frame needs the new
+    // chest limit before publication observes the replacement.
+    let mount_changed = world
+        .as_deref()
+        .and_then(session_world::ClientWorld::stream)
+        .is_some_and(|stream| {
+            client_ui::ui_runtime::presentation::forms::containers::observe_mount_window(
+                &player_runtime,
+                runtime.bypass_change_detection(),
+                stream.authority().inventory_ui(),
+            )
+        });
+    if inventory_changed || mount_changed {
         runtime.set_changed();
+    }
+    if inventory_changed {
         player_runtime.set_changed();
     }
 }

@@ -432,8 +432,24 @@ id = "gameplay-mount-equip-window"
 kind = "unverified"
 gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
 paths = ["crates/protocol/src/inventory/equip.rs", "crates/client-world/src/actor_store/mount.rs"]
-summary = "UpdateEquip windows follow the 26.70 handler, rule count and chest metadata, without a matched retail run; accepted items and more than two rules are ignored."
-closes_when = "Matched retail runs agree on donkey, llama and server-menu windows."
+summary = "UpdateEquip window admission, equipment layout and chest sizing lack a matched retail run."
+closes_when = "Matched retail runs agree on donkey, llama and server-menu windows, including storage grids with a partial column."
+
+[[gap]]
+id = "gameplay-mount-equip-accepted-items"
+kind = "defect"
+gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
+paths = ["crates/protocol/src/inventory/equip.rs"]
+summary = "Mount equipment rules ignore their accepted-item lists."
+closes_when = "Equipment slot admission honors the accepted-item lists as retail does."
+
+[[gap]]
+id = "gameplay-mount-equip-extra-rules"
+kind = "defect"
+gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
+paths = ["crates/protocol/src/inventory/equip.rs"]
+summary = "Mount windows with more than two equipment rules do not open."
+closes_when = "Mount windows with more than two rules open and address equipment and chest cells as retail does."
 
 [[gap]]
 id = "gameplay-mount-screen-renderer"

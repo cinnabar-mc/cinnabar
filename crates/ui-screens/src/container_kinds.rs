@@ -54,8 +54,8 @@ const STORAGE_CELLS: [Cell; protocol::MAX_GENERIC_STORAGE_SLOTS] = storage_run(0
 const VIRTUAL_CONTAINER_CELLS: [Cell; protocol::MAX_VIRTUAL_CONTAINER_SLOTS] = storage_run(0);
 const NINE: [Cell; 9] = storage_run(0);
 const FIVE: [Cell; 5] = storage_run(0);
-/// The largest chest a mount carries; smaller ones show a prefix.
-pub const MOUNT_CHEST: [Cell; 15] = storage_run(2);
+/// Storage cells after two leading equipment cells.
+const MOUNT_CHEST: &[Cell] = STORAGE_CELLS.split_at(2).1;
 
 const fn kind(
     screen: &'static str,
@@ -271,17 +271,17 @@ pub fn mount_kind(equipment: MountEquipment, rules: HorseEquipment) -> &'static 
     ]);
     const BOTH: ContainerKind = horse(&[
         ("horse_equip_items", &[Cell::Storage(0), Cell::Storage(1)]),
-        ("container_items", &MOUNT_CHEST),
+        ("container_items", MOUNT_CHEST),
     ]);
     const SADDLE: ContainerKind = horse(&[
         ("horse_equip_items", &[Cell::Storage(0)]),
-        ("container_items", &MOUNT_CHEST),
+        ("container_items", MOUNT_CHEST),
     ]);
     const BODY: ContainerKind = horse(&[
         ("horse_equip_items", &[Cell::Storage(1)]),
-        ("container_items", &MOUNT_CHEST),
+        ("container_items", MOUNT_CHEST),
     ]);
-    const BARE: ContainerKind = horse(&[("container_items", &MOUNT_CHEST)]);
+    const BARE: ContainerKind = horse(&[("container_items", MOUNT_CHEST)]);
     match rules {
         HorseEquipment::None => return &STORAGE,
         HorseEquipment::One { .. } => return &SINGLE,
