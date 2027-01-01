@@ -122,7 +122,15 @@ fn draw_decoration(
     let center_x = f64::from(side) / 2.0 + f64::from(decoration.x) / 2.0;
     let center_y = f64::from(side) / 2.0 + f64::from(decoration.y) / 2.0;
     let angle = f64::from(decoration.rotation & 0x0f) * (std::f64::consts::PI / 8.0);
-    let (sin, cos) = angle.sin_cos();
+    let (mut sin, mut cos) = angle.sin_cos();
+    // Keep quarter turns exact so odd half-pixel offsets cannot cross a texel boundary.
+    for value in [&mut sin, &mut cos] {
+        if value.abs() < 1e-12 {
+            *value = 0.0;
+        } else if (value.abs() - 1.0).abs() < 1e-12 {
+            *value = value.signum();
+        }
+    }
     let extent = 4.0 * (sin.abs() + cos.abs());
     let min_x = (center_x - extent).floor() as i32 - 1;
     let max_x = (center_x + extent).ceil() as i32 + 1;
@@ -260,6 +268,21 @@ mod tests {
         assert_eq!(pixel(&left, 67, 64), [0, 0, 0, 0]);
         assert_eq!(pixel(&right, 59, 64), [0, 0, 0, 0]);
         assert_eq!(pixel(&right, 67, 64), [255, 255, 255, 255]);
+    }
+
+    #[test]
+    fn quarter_turns_at_odd_offsets_sample_exact_texels() {
+        let icon = texture(8, 8, |x, y| {
+            if x == 6 && y == 1 {
+                [255, 0, 0, 255]
+            } else {
+                [0, 255, 0, 255]
+            }
+        });
+        let canvas = map_canvas(&pixels(), &[decoration(17, 1, -1, 8, -1)], true, |_| {
+            Some(icon.clone())
+        });
+        assert_eq!(pixel(&canvas, 62, 61), [255, 0, 0, 255]);
     }
 
     #[test]
