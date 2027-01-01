@@ -27,6 +27,7 @@ impl UiPresentationRuntime {
                 &Default::default(),
             );
         }
+        self.player_heads_signature = None;
     }
 
     /// Whether the player list the last build drew has a newly finished head to show.

@@ -49,7 +49,11 @@ pub fn render_prepared_ui(
     } else if presentation.publication.frame_reuse == FrameReuse::Off {
         Reuse::Build(UiRebuildCause::ReuseCheck.into())
     } else {
-        presentation.reuse_for(&inputs, prepared.now_millis)
+        presentation.reuse_for(
+            &inputs,
+            prepared.now_millis,
+            super::super::player_heads::stale(presentation, &runtime.session.player_roster),
+        )
     };
     let glyph_seed = presentation.pending_glyph_seed(prepared.now_millis);
     let reposed = if reuse == Reuse::Repose {

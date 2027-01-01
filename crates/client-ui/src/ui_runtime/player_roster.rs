@@ -229,19 +229,57 @@ impl PlayerRoster {
             .collect()
     }
 
-    /// The published raster key of the roster entry named `name`, ignoring ASCII case, once
-    /// its head portrait has finished.
-    pub fn head_key_named(&self, name: &str) -> Option<String> {
+    /// Whether `signature` from [`Self::head_signature`] still describes the roster, compared
+    /// without allocating so per-frame callers can skip the rebuild.
+    pub fn head_signature_is(&self, signature: &[HeadSignatureEntry]) -> bool {
+        self.entries.len() == signature.len()
+            && self.entries.iter().zip(signature).zip(&self.rows).all(
+                |(((name, _, uuid), cached), row)| {
+                    name.as_ref() == cached.name.as_ref()
+                        && *uuid == cached.uuid
+                        && cached.head
+                            == row
+                                .portrait
+                                .as_ref()
+                                .and_then(|portrait| portrait.page())
+                                .map(|page| (page.dimensions(), page.identity()))
+                },
+            )
+    }
+
+    /// Whether any roster entry has a finished head `head_pages` would publish.
+    pub fn has_finished_heads(&self) -> bool {
         self.entries
             .iter()
             .zip(&self.rows)
-            .find(|((entry, _, _), _)| entry.eq_ignore_ascii_case(name))
-            .and_then(|((entry, _, _), row)| {
-                row.portrait
-                    .as_ref()
-                    .filter(|portrait| portrait.page().is_some())
-                    .and_then(|_| player_head_key(entry))
+            .any(|((name, _, _), row)| {
+                player_head_key(name).is_some()
+                    && row
+                        .portrait
+                        .as_ref()
+                        .is_some_and(|portrait| portrait.page().is_some())
             })
+    }
+
+    /// The published raster key of the roster entry named `name`, once its head portrait has
+    /// finished. An exact name wins over a case-insensitive one when both are listed.
+    pub fn head_key_named(&self, name: &str) -> Option<String> {
+        let entry = self
+            .entries
+            .iter()
+            .zip(&self.rows)
+            .find(|((entry, _, _), _)| entry.as_ref() == name)
+            .or_else(|| {
+                self.entries
+                    .iter()
+                    .zip(&self.rows)
+                    .find(|((entry, _, _), _)| entry.eq_ignore_ascii_case(name))
+            })?;
+        let ((entry, _, _), row) = entry;
+        row.portrait
+            .as_ref()
+            .filter(|portrait| portrait.page().is_some())
+            .and_then(|_| player_head_key(entry))
     }
 
     /// Controls both tab-list and name-tag badges without changing API visibility or answers.
@@ -593,5 +631,29 @@ mod tests {
         ]);
         roster.set_portraits(|uuid| (*uuid == [1; 16]).then_some(&portrait));
         assert_eq!(finished, roster.head_signature());
+    }
+
+    /// An exact roster name wins over an earlier case-insensitive match.
+    #[test]
+    fn head_key_named_prefers_the_exact_name() {
+        let mut roster = PlayerRoster::default();
+        roster.set_entries(vec![
+            ("ALEX".into(), "11".into(), [1; 16]),
+            ("Alex".into(), "22".into(), [2; 16]),
+        ]);
+        let portrait = finished_portrait();
+        roster.set_portraits(|_| Some(&portrait));
+        assert_eq!(
+            roster.head_key_named("Alex").as_deref(),
+            Some("client-raster:player-heads/Alex")
+        );
+        assert_eq!(
+            roster.head_key_named("ALEX").as_deref(),
+            Some("client-raster:player-heads/ALEX")
+        );
+        assert_eq!(
+            roster.head_key_named("alex").as_deref(),
+            Some("client-raster:player-heads/ALEX")
+        );
     }
 }

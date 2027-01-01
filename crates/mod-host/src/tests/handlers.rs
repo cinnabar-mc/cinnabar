@@ -446,6 +446,23 @@ fn the_largest_chat_row_can_be_scanned_and_returned_whole() {
     assert!(host.has_chat_message_handler());
 }
 
+/// Non-BMP sender fields at the byte cap round-trip through the component ABI unchanged.
+#[test]
+fn a_max_size_utf16_sender_round_trips() {
+    let (_dir, mut host) = chat_message_handler("", true);
+    // Each character is a UTF-16 surrogate pair and four UTF-8 bytes.
+    let fill = "🦀".repeat(mod_api::MAX_CHAT_MESSAGE_BYTES / "🦀".len());
+    assert_eq!(fill.len(), mod_api::MAX_CHAT_MESSAGE_BYTES);
+    let row = ChatMessageContext {
+        sender: Some(ChatSender {
+            name: fill.clone(),
+            head: Some(fill),
+        }),
+        ..whisper()
+    };
+    assert_eq!(host.handle_chat_message(row.clone()).unwrap(), row);
+}
+
 #[test]
 fn invalid_chat_results_and_imports_quarantine_and_report_the_component() {
     let [oversized, uncopied] = [

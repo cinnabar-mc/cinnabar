@@ -886,9 +886,12 @@ interface chat-handling {
         /// The claimed author name: the server-supplied `source` for ordinary rows, or the
         /// signed message's own author claim, which the server has not verified.
         name: string,
-        /// The `client-raster:` key of the sender's finished roster head portrait, present when
-        /// the sender is a listed player whose head has finished drawing. An `image` control
-        /// binds it through `#texture`; absent senders and unfinished portraits report none.
+        /// The `client-raster:player-heads/<name>` key of the sender's finished roster head
+        /// portrait, present when the sender is a listed player whose head has finished
+        /// drawing; the name matches the roster name exactly, then ASCII-case-insensitively.
+        /// An `image` control binds it through `#texture`, and a portrait that finishes
+        /// after the row still resolves on a later frame. Absent senders, unlisted names
+        /// and unfinished portraits report none.
         head: option<string>,
     }
     /// One received row before the HUD and chat history show it. Only `text` and `cancelled` are

@@ -147,8 +147,15 @@ impl UiPresentationRuntime {
     }
 
     /// How the last built frame serves `inputs` at `now_millis`, given unchanged revisioned
-    /// inputs. Collects completed asynchronous work first, as a build would.
-    pub(super) fn reuse_for(&mut self, inputs: &CapturedInputs, now_millis: u64) -> Reuse {
+    /// inputs. Collects completed asynchronous work first, as a build would. `heads_stale`
+    /// reports roster heads the last build did not publish, such as portraits that finished
+    /// while the tab list stayed closed.
+    pub(super) fn reuse_for(
+        &mut self,
+        inputs: &CapturedInputs,
+        now_millis: u64,
+        heads_stale: bool,
+    ) -> Reuse {
         let build = |cause: UiRebuildCause| Reuse::Build(cause.into());
         let first = build(UiRebuildCause::FirstFrame);
         let reuse = self
@@ -187,7 +194,7 @@ impl UiPresentationRuntime {
         if matches!(reuse, Reuse::Build(_)) {
             return reuse;
         }
-        if self.collect_async_work() {
+        if self.collect_async_work() || heads_stale {
             return build(UiRebuildCause::AsyncWork);
         }
         if !self.native_hud_holds(now_millis) {

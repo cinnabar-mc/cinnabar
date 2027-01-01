@@ -358,6 +358,14 @@ to newest. Adding capabilities appends their stable revision while retaining old
 supported entries. Breaking changes remove revisions that can no longer run.
 Local installation still admits binaries through the native compatibility checks.
 
+## Chat sender identity
+
+`chat-message-context` gained a read-only `sender { name, head }` record, changing
+the `handle-chat-message` signature and retiring earlier revisions.
+`compatibility-revisions.json` lists only the new revision. Components that export
+`handle-chat-message` built against an older WIT fail to load; rebuild them against
+the current WIT. Mods that do not export the handler are unaffected.
+
 ## Removed packet delay
 
 Updates no longer accept API revisions that exposed `gameplay.set-packet-delay`
