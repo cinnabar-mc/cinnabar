@@ -329,11 +329,9 @@ impl UiRuntime {
         if unchanged {
             return false;
         }
-        self.session.container_screen_title = title.map(|title| {
-            session::ContainerScreenTitle {
-                generation,
-                title: title.to_string(),
-            }
+        self.session.container_screen_title = title.map(|title| session::ContainerScreenTitle {
+            generation,
+            title: title.to_string(),
         });
         true
     }

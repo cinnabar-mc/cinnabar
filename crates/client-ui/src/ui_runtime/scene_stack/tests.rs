@@ -535,12 +535,7 @@ fn open_storage_window_sized_from(
     .enumerate()
     {
         runtime
-            .enqueue_inventory_event(
-                player,
-                session,
-                first_sequence + sequence as u64,
-                event,
-            )
+            .enqueue_inventory_event(player, session, first_sequence + sequence as u64, event)
             .unwrap();
     }
     runtime.drain_pending_inventory(player);
