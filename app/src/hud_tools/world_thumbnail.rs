@@ -43,6 +43,8 @@ struct WorldThumbnailCapture {
     finished: Receiver<Thumbnail>,
 }
 
+impl session_scope::ProcessScoped for WorldThumbnailCapture {}
+
 impl Default for WorldThumbnailCapture {
     fn default() -> Self {
         let (encoded, finished) = crossbeam_channel::unbounded();
