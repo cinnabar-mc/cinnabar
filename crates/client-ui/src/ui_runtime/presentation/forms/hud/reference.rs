@@ -61,14 +61,16 @@ pub(super) fn hud_model(
         )
     });
     let experience = runtime.hud().experience();
-    let title = visible(runtime.hud().title(), now).map(|title| {
+    let title = runtime.hud().title_request().map(|title| {
         let fade_in = title.fade_in_millis;
         let fade_out = title.fade_out_millis;
         let total = title.expires_millis.saturating_sub(title.started_millis);
         HudTitle {
             creation_id: title.fifo_sequence,
             title: bounded_text(&title.text, protocol::MAX_UI_TEXT_BYTES).to_owned(),
-            subtitle: visible(runtime.hud().subtitle(), now)
+            subtitle: runtime
+                .hud()
+                .subtitle_request()
                 .map(|subtitle| {
                     bounded_text(&subtitle.text, protocol::MAX_UI_TEXT_BYTES).to_owned()
                 })

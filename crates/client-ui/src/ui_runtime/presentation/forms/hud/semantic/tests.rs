@@ -689,8 +689,10 @@ fn timed_text_preserves_requests_and_reacts_to_expiry_and_time_jumps() {
     let title = cache.model.title.as_ref().unwrap();
     assert_eq!((title.creation_id, title.born, title.stay), (5, 0.15, 0.4));
     fixture.now = 650;
+    fixture.runtime.session.hud.expire(650);
     fixture.check(&mut cache);
-    assert!(cache.model.title.is_none());
+    assert!(fixture.runtime.session.hud.title().is_none());
+    assert_eq!(cache.model.title.as_ref().unwrap().creation_id, 5);
 }
 
 #[test]
@@ -1035,8 +1037,12 @@ fn title_controller_inputs_survive_native_title_expiry_without_truncation() {
     assert_eq!(cache.model.title.as_ref().unwrap().title, text);
     assert_eq!(cache.model.actionbar.as_ref().unwrap().text, text);
     fixture.now = 60_000;
+    fixture.runtime.session.hud.expire(60_000);
     fixture.check(&mut cache);
-    assert!(cache.model.title.is_none());
+    assert!(fixture.runtime.session.hud.title().is_none());
+    let title = cache.model.title.as_ref().unwrap();
+    assert_eq!(title.title, text);
+    assert_eq!(title.subtitle, "retained subtitle");
     assert_eq!(cache.model.title_text.as_deref(), Some(text.as_str()));
     assert_eq!(
         cache.model.subtitle_text.as_deref(),
