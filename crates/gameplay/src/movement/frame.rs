@@ -626,7 +626,7 @@ impl LocomotionState {
                 toggle_sprint: frame.toggle_sprint,
                 always_sprint: active && always_sprint,
                 toggle_sneak: frame.toggle_sneak,
-                sprint_blocked: facts.sprint_blocked,
+                sprint_blocked: facts.sprint_blocked || self.controls.stamina_blocked(),
                 hunger_fraction: facts.hunger_fraction,
                 sprint_start_blocked: facts.sprint_start_blocked,
                 flying: physics.mode() == sim::MovementMode::Flying,
@@ -709,7 +709,9 @@ impl LocomotionState {
                         soul_speed: facts.soul_speed,
                         swift_sneak: facts.swift_sneak,
                         swim_hunger_blocked: facts.swim_hunger_blocked,
-                        sprint_blocked: facts.sprint_blocked,
+                        sprint_blocked: facts.sprint_blocked
+                            || (self.controls.stamina_blocked()
+                                && physics.mode() != sim::MovementMode::Flying),
                         sprint_start_blocked: facts.sprint_start_blocked,
                         stop_sprinting: controlled.stop_sprinting,
                     },

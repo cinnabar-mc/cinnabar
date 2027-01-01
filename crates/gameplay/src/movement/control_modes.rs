@@ -157,6 +157,12 @@ impl ControlModes {
         self.stamina
     }
 
+    /// Whether stamina currently blocks sprinting, like the hunger floor blocks it.
+    #[must_use]
+    pub fn stamina_blocked(&self) -> bool {
+        self.stamina_exhausted || self.stamina <= 0.0
+    }
+
     pub fn update(&mut self, observed: ControlObservation) -> ControlOutput {
         let delta = observed
             .now
