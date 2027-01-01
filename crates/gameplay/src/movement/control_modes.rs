@@ -78,8 +78,8 @@ pub struct ControlModes {
     started_by_sprint_control: bool,
     /// Current stamina in `0.0..=MAX_STAMINA`, drained while sprinting.
     stamina: f32,
-    /// Set when stamina empties: sprint stays off like a released key until a fresh press
-    /// (or, under always-sprint, until stamina recovers half its effective maximum).
+    /// Set when stamina empties: sprint stays off like a released key until a fresh press,
+    /// or until stamina refills while the sprint button is still held from before.
     stamina_exhausted: bool,
     /// Frame time of the previous update, for drain and regeneration amounts.
     previous_now: Option<Duration>,
@@ -174,11 +174,11 @@ impl ControlModes {
         self.stamina = self.stamina.min(stamina_maximum);
         let always_sprint = observed.always_sprint && !observed.resolved_movement;
         // Emptying the bar deactivates sprint like running out of saturation: the toggle
-        // clears and sprint stays off until a fresh press (always-sprint instead resumes
-        // once stamina recovers half its effective maximum).
-        if observed.sprint_pressed
-            || (always_sprint && stamina_maximum > 0.0 && self.stamina >= stamina_maximum * 0.5)
-        {
+        // clears and sprint stays off until a fresh press, or until stamina refills to
+        // its effective maximum while the button is still held from before emptying —
+        // the ordinary held-sprint admission below then resumes it.
+        let stamina_full = stamina_maximum > 0.0 && self.stamina >= stamina_maximum;
+        if observed.sprint_pressed || (stamina_full && (observed.sprint_held || always_sprint)) {
             self.stamina_exhausted = false;
         }
         if self.stamina <= 0.0 && stamina_maximum > 0.0 && !observed.flying {
@@ -388,16 +388,19 @@ mod tests {
         assert!(modes.stamina() > 0.0, "regenerating: {}", modes.stamina());
         assert!(
             !modes.update(sprinting(5_650)).sprint_request,
-            "holding the key does not resume sprinting after emptying"
+            "holding the key does not resume sprinting before the bar refills"
         );
+        // Walking (no sprint held) refills the bar; the next held frame at full resumes
+        // sprinting through the ordinary held admission, with no fresh press.
+        let mut millis = 5_700;
+        while modes.stamina() < MAX_STAMINA {
+            modes.update(frame(millis, 1.0));
+            millis += 50;
+        }
+        assert_eq!(modes.stamina(), MAX_STAMINA);
         assert!(
-            modes
-                .update(ControlObservation {
-                    sprint_pressed: true,
-                    ..sprinting(5_700)
-                })
-                .sprint_request,
-            "a fresh press resumes sprinting above zero"
+            modes.update(sprinting(millis)).sprint_request,
+            "a still-held button resumes sprinting once the bar is full"
         );
     }
 
