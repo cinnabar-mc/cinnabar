@@ -78,6 +78,9 @@ pub struct ControlModes {
     started_by_sprint_control: bool,
     /// Current stamina in `0.0..=MAX_STAMINA`, drained while sprinting.
     stamina: f32,
+    /// Set when stamina empties: sprint stays off like a released key until a fresh press
+    /// (or, under always-sprint, until stamina recovers half its effective maximum).
+    stamina_exhausted: bool,
     /// Frame time of the previous update, for drain and regeneration amounts.
     previous_now: Option<Duration>,
     /// Frame time sprinting last drained stamina; regeneration waits out the delay from it.
@@ -96,6 +99,7 @@ impl Default for ControlModes {
             stop_sprinting: false,
             started_by_sprint_control: false,
             stamina: MAX_STAMINA,
+            stamina_exhausted: false,
             previous_now: None,
             last_sprint_now: None,
         }
@@ -162,8 +166,20 @@ impl ControlModes {
         let hunger_fraction = observed.hunger_fraction.clamp(0.0, 1.0);
         let stamina_maximum = MAX_STAMINA * hunger_fraction;
         self.stamina = self.stamina.min(stamina_maximum);
-        let stamina_exhausted = self.stamina <= 0.0 && !observed.flying;
         let always_sprint = observed.always_sprint && !observed.resolved_movement;
+        // Emptying the bar deactivates sprint like running out of saturation: the toggle
+        // clears and sprint stays off until a fresh press (always-sprint instead resumes
+        // once stamina recovers half its effective maximum).
+        if observed.sprint_pressed
+            || (always_sprint && stamina_maximum > 0.0 && self.stamina >= stamina_maximum * 0.5)
+        {
+            self.stamina_exhausted = false;
+        }
+        if self.stamina <= 0.0 && stamina_maximum > 0.0 && !observed.flying {
+            self.stamina_exhausted = true;
+            self.sprint_toggled = false;
+        }
+        let stamina_blocked = !observed.flying && (self.stamina_exhausted || self.stamina <= 0.0);
         let moving_forward = observed.forward >= SPRINT_THRESHOLD;
         // Touch swaps its crouch button for another control on a mount, in flight and in water.
         let sneak_toggles = observed.toggle_sneak
@@ -223,7 +239,7 @@ impl ControlModes {
         let touch_released = observed.touch_input && self.started_by_sprint_control && !sprint_down;
         let can_sprint = directional
             && !observed.sprint_blocked
-            && !stamina_exhausted
+            && !stamina_blocked
             && !touch_released
             && (self.sprinting || !observed.sprint_start_blocked);
         if !can_sprint {
@@ -243,6 +259,10 @@ impl ControlModes {
             let seconds = delta.as_secs_f32();
             if self.sprinting {
                 self.stamina = (self.stamina - STAMINA_DRAIN_PER_SECOND * seconds).max(0.0);
+                if self.stamina <= 0.0 && stamina_maximum > 0.0 {
+                    self.stamina_exhausted = true;
+                    self.sprint_toggled = false;
+                }
                 self.last_sprint_now = Some(observed.now);
             } else if self.last_sprint_now.is_none_or(|last| {
                 observed
@@ -361,8 +381,17 @@ mod tests {
         assert!(!walking.sprint_request, "walking while regenerating");
         assert!(modes.stamina() > 0.0, "regenerating: {}", modes.stamina());
         assert!(
-            modes.update(sprinting(5_650)).sprint_request,
-            "sprinting resumes above zero"
+            !modes.update(sprinting(5_650)).sprint_request,
+            "holding the key does not resume sprinting after emptying"
+        );
+        assert!(
+            modes
+                .update(ControlObservation {
+                    sprint_pressed: true,
+                    ..sprinting(5_700)
+                })
+                .sprint_request,
+            "a fresh press resumes sprinting above zero"
         );
     }
 
