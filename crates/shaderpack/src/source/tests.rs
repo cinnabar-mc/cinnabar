@@ -129,6 +129,23 @@ fn ingestion_rejects_oversized_files_including_unused_ones() {
     ));
 }
 
+/// Lookup tables use any extension and can be larger than any shader source.
+#[test]
+fn binary_tables_of_any_name_and_size_do_not_stop_a_pack() {
+    let root = TempPack::new();
+    let table = [0_u8; 1000];
+    std::fs::write(root.0.join("shaders/sky.lut"), table).unwrap();
+    let archive = root.0.join("pack.zip");
+    write_zip(&archive, &[("shaders/sky.lut", &table)]);
+    for source in [
+        PackSource::open_dir(&root.0, small_limits()).unwrap(),
+        PackSource::open_zip(&archive, small_limits()).unwrap(),
+    ] {
+        assert_eq!(source.files().count(), 0);
+        assert_eq!(source.read_bytes("sky.lut").unwrap(), table);
+    }
+}
+
 #[test]
 fn ingestion_bounds_total_text_entries_and_archive_size() {
     let root = TempPack::new();

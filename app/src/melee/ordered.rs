@@ -170,7 +170,11 @@ pub(crate) fn press(
             attack: Some((picked.crosshair, press.clone())),
             mining_target: destroy.as_ref(),
             allow_mining_start: true,
-            attack_held: input.edge.buttons.held(Action::Attack),
+            attack_held: (input.edge.buttons.held(Action::Attack) && !input.released)
+                || context
+                    .mod_interaction
+                    .as_ref()
+                    .is_some_and(|request| request.block_mining),
             authority,
             now_millis: now,
             local_runtime_id: press.local_runtime_id,

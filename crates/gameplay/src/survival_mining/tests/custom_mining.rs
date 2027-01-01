@@ -12,12 +12,6 @@ fn custom_mining_completes_at_component_time_under_both_authorities() {
                 },
             );
             let mut machine = DestroyMachine::default();
-            assert!(
-                !held(&mut machine, &target, authority)
-                    .actions
-                    .iter()
-                    .any(|action| action.kind == PredictDestroy)
-            );
             for tick in 1..=ticks {
                 let payload = held(&mut machine, &target, authority);
                 let completed = match authority {

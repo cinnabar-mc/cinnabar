@@ -60,6 +60,9 @@ const BINARY_EXTENSIONS: &[&str] = &[
     "ogg", "wav", "mp3", "ttf", "otf", "zip", "jar", "class", "psd", "webp",
 ];
 
+/// How much of a file is searched for a NUL byte, which only binary data holds.
+const BINARY_PROBE_BYTES: usize = 8 * 1024;
+
 /// Maximum bytes read from one shader-pack text file.
 pub(crate) const MAX_TEXT_FILE_BYTES: usize = 8 * 1024 * 1024;
 
@@ -408,24 +411,32 @@ impl Budget {
         Ok(())
     }
 
-    /// Reads one file within the per-file and remaining total limits; `None` for binary data
-    /// (a NUL byte in the first 8 KiB). Text loses its BOM and invalid UTF-8 is replaced.
-    fn text(&mut self, reader: impl Read, path: &Path) -> Result<Option<String>, PackError> {
+    /// Reads one file within the per-file and remaining total limits, or `None` for binary data,
+    /// such as a lookup table larger than any text file, after its probe. Text loses its BOM and
+    /// invalid UTF-8 is replaced.
+    fn text(&mut self, mut reader: impl Read, path: &Path) -> Result<Option<String>, PackError> {
         let limit = self
             .limits
             .file_bytes
             .min(self.limits.total_bytes - self.bytes);
-        let bytes = read_bounded(reader, limit).map_err(|error| match error.kind() {
+        let failed = |error: io::Error| match error.kind() {
             io::ErrorKind::FileTooLarge => limit_error(path, "text byte"),
             _ => PackError::Io {
                 path: path.to_path_buf(),
                 error,
             },
-        })?;
-        self.bytes += bytes.len();
-        if bytes.iter().take(8192).any(|&b| b == 0) {
+        };
+        let probe = read_bounded(
+            reader.by_ref().take(BINARY_PROBE_BYTES.min(limit) as u64),
+            limit,
+        )
+        .map_err(failed)?;
+        if probe.contains(&0) {
+            self.bytes += probe.len();
             return Ok(None);
         }
+        let bytes = read_bounded(probe.as_slice().chain(reader), limit).map_err(failed)?;
+        self.bytes += bytes.len();
         let bytes = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&bytes);
         Ok(Some(String::from_utf8_lossy(bytes).into_owned()))
     }

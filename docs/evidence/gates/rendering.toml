@@ -706,8 +706,8 @@ closes_when = "Each case behaves on a phone."
 id = "rendering-android-turnip"
 kind = "unverified"
 paths = ["app/src/app/render_setup/turnip.rs", "packaging/android/build-adrenotools.sh"]
-summary = "The packaged Turnip driver and its loader are unverified on phones, including a failed load and a crash."
-closes_when = "Adreno 6xx and 7xx phones play in-world on Turnip, and both failures lead to GLES."
+summary = "The packaged Turnip driver plays in-world on one Adreno 730 phone; Adreno 6xx, a failed load and a crash are unverified."
+closes_when = "An Adreno 6xx phone plays in-world on Turnip, and both failures lead to GLES."
 
 [[gap]]
 id = "rendering-windows-opengl"
@@ -879,17 +879,31 @@ summary = "Only triangle geometry shaders are supported, without full acceptance
 closes_when = "Each loads and draws as in Iris."
 
 [[gap]]
+id = "rendering-shader-pack-tessellation"
+kind = "defect"
+paths = ["crates/shaderpack/src/translate.rs", "crates/shaderpack/src/transform/interface.rs"]
+summary = "Programs draw without their tessellation stages, so displaced snow and leaves stay flat, and one whose tessellation renames the vertex outputs fails."
+closes_when = "Tessellated terrain draws as in Iris."
+
+[[gap]]
+id = "rendering-shader-pack-workgroup-memory"
+kind = "defect"
+paths = ["crates/render/src/shaderpack/loader.rs"]
+summary = "One compute pass over the GPU's workgroup memory rejects the whole pack, as Photon's SH Skylight does at 32 KiB."
+closes_when = "The rest of the pack loads."
+
+[[gap]]
 id = "rendering-shader-pack-translation"
 kind = "defect"
 paths = ["crates/shaderpack/src/translate.rs", "crates/shaderpack/src/preprocess.rs", "crates/shaderpack/src/expr.rs"]
-summary = "GLSL translation lacks void comma expressions, sample interpolation, full preprocessing, complete Iris type checking and return overloads, aggregate array bounds, packed and bit-cast folding, centerDepthSmooth expressions, stage-local resolution and isolation for loose uniforms, and whole-boolean-array and partial-row conversion."
+summary = "GLSL translation lacks void comma expressions, sample interpolation, full preprocessing with `##` token pasting, complete Iris type checking and return overloads, aggregate array bounds, packed and bit-cast folding, centerDepthSmooth expressions, stage-local resolution and isolation for loose uniforms, and whole-boolean-array and partial-row conversion."
 closes_when = "A conformance case for each translates."
 
 [[gap]]
 id = "rendering-shader-pack-frame"
 kind = "defect"
 paths = ["crates/shaderpack/src/flips.rs", "crates/render-scene/src/shaderpack.rs"]
-summary = "The pack frame lacks stage pre-flips and explicit-flip order, the hand glint before deferred passes, geometry-host celestial, no-depth-write and private-depth layers, actor and leather masks, multitexture, dissolve, beam and additive layers, layers behind pack glass or water, autofocus on cutout, liquids and entities, and opaque-only depth without geometry programs."
+summary = "The pack frame lacks `begin` passes, stage pre-flips and explicit-flip order, the hand glint before deferred passes, geometry-host celestial, no-depth-write and private-depth layers, actor and leather masks, multitexture, dissolve, beam and additive layers, layers behind pack glass or water, autofocus on cutout, liquids and entities, and opaque-only depth without geometry programs."
 closes_when = "Each composes as in Iris."
 
 [[gap]]

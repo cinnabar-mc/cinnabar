@@ -273,7 +273,7 @@ pub struct ScaleRule {
 
 /// `texture.<stage>.<sampler>=<value>`; stage e.g. "gbuffers", "deferred", "composite",
 /// "shadowcomp", "prepare". `texture.noise` yields stage "noise" with sampler "noisetex",
-/// the uniform it binds.
+/// the uniform it binds, and `customTexture.<sampler>` stage "custom".
 #[derive(serde::Serialize, serde::Deserialize, Debug, Clone, PartialEq)]
 pub struct CustomTexture {
     /// Program stage group the binding applies to.
@@ -295,13 +295,19 @@ impl CustomTexture {
     }
 
     /// Whether this directive replaces a shared texture unit rather than a declared sampler.
-    /// `texture.noise` configures the noise texture itself, including for raw data.
+    /// `texture.noise` configures the noise texture itself, including for raw data, and
+    /// `customTexture` always names a sampler of its own.
     pub fn is_unit_override(&self) -> bool {
-        !matches!(self.source, TextureSource::Raw { .. }) || self.stage == "noise"
+        match self.stage.as_str() {
+            "noise" => true,
+            "custom" => false,
+            _ => !matches!(self.source, TextureSource::Raw { .. }),
+        }
     }
 
-    /// The reflected binding key. Raw stage directives have a separate name so they cannot
-    /// replace the texture unit read by other samplers, including unbound ones.
+    /// The reflected binding key. Raw stage directives and `customTexture` have a separate
+    /// name so they cannot replace the texture unit read by other samplers, including unbound
+    /// ones.
     pub fn binding_name(&self) -> String {
         if self.is_unit_override() {
             crate::buffers::canonical_sampler_name(self.uniform())
@@ -310,9 +316,10 @@ impl CustomTexture {
         }
     }
 
-    /// Whether it binds in programs of `group` (`texture.noise` binds everywhere).
+    /// Whether it binds in programs of `group` (`texture.noise` and `customTexture` bind
+    /// everywhere).
     pub fn applies_to(&self, group: ProgramGroup) -> bool {
-        self.stage == group.texture_stage() || self.stage == "noise"
+        self.stage == group.texture_stage() || matches!(self.stage.as_str(), "noise" | "custom")
     }
 
     /// Whether an earlier flip in the stage has released this binding, given `released`
@@ -320,8 +327,7 @@ impl CustomTexture {
     /// a colour buffer in it no longer replaces the buffer. Iris renames a raw texture's
     /// samplers in the stage's source instead, so flips never release it.
     pub fn released_by(&self, released: u32) -> bool {
-        !matches!(self.source, TextureSource::Raw { .. })
-            && crate::flips::sampler_released(released, self.uniform())
+        self.is_unit_override() && crate::flips::sampler_released(released, self.uniform())
     }
 
     /// Its filtering, as Iris reads it: `blur` and `clamp` from `<path>.mcmeta`, defaulting

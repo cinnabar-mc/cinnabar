@@ -2,16 +2,19 @@
 
 use shaderpack::{ComputeDispatch, ProgramGroup};
 
-/// Returns the extent used to execute a compute program, including the shadow fallback.
+/// Returns the extent used to execute a compute program, including the shadow fallback. Iris
+/// dispatches `setup` programs over one pixel.
 pub(super) fn extent(
     group: ProgramGroup,
     screen: [u32; 2],
     shadow_resolution: Option<u32>,
 ) -> [u32; 2] {
-    if group == ProgramGroup::ShadowComposite {
-        shadow_resolution.map_or(screen, |resolution| [resolution; 2])
-    } else {
-        screen
+    match group {
+        ProgramGroup::Setup => [1; 2],
+        ProgramGroup::ShadowComposite => {
+            shadow_resolution.map_or(screen, |resolution| [resolution; 2])
+        }
+        _ => screen,
     }
 }
 
@@ -70,6 +73,7 @@ mod tests {
                 "the screen has the opposite dispatch admission result"
             );
             assert_eq!(extent(ProgramGroup::ShadowComposite, screen, None), screen);
+            assert_eq!(extent(ProgramGroup::Setup, screen, Some(shadow)), [1, 1]);
             assert_eq!(
                 extent(ProgramGroup::Composite, screen, Some(shadow)),
                 screen

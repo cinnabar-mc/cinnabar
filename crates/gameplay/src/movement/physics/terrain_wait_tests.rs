@@ -392,6 +392,71 @@ fn corrections_replay_waiting_ticks_in_place() {
     );
 }
 
+#[test]
+fn touch_flight_double_tap_window_ages_through_terrain_wait() {
+    use client_world::game_mode_capabilities::FlightAuthority;
+
+    for (waiting_ticks, stops) in [(4, true), (5, false)] {
+        for replay in [false, true] {
+            let world = Ground::default();
+            let mut physics = LocalPhysicsController::default();
+            let position = [0.5, 4.0 + PLAYER_NETWORK_OFFSET, 0.5];
+            physics.reanchor_network_position(position, 100, false);
+            let flight = |pressed| {
+                (
+                    MovementInput {
+                        sneaking: pressed,
+                        ..Default::default()
+                    },
+                    PhysicsSampleContext {
+                        mode_intent: ModeIntent {
+                            can_fly: true,
+                            flight: FlightAuthority::Mutable(true),
+                            ..Default::default()
+                        },
+                        input_mode: PlayerInputMode::Touch,
+                        input: crate::movement::TickInput {
+                            sneak_down: pressed,
+                            ..Default::default()
+                        },
+                        ..Default::default()
+                    },
+                )
+            };
+            let first = tick(&mut physics, flight(true), &world).unwrap();
+            let released = tick(&mut physics, flight(false), &world).unwrap();
+            let history = physics.history_len();
+            physics.place_teleport([1.5, position[1], 0.5], released.tick, false);
+            assert_eq!(physics.history_len(), history);
+
+            world.missing.set(true);
+            for _ in 0..waiting_ticks {
+                let waited = tick(&mut physics, flight(false), &world).unwrap();
+                assert!(waited.input.terrain_wait.is_some());
+            }
+            if replay {
+                correct(
+                    &mut physics,
+                    released.position,
+                    released.tick,
+                    false,
+                    &world,
+                );
+            }
+            world.missing.set(false);
+            let resumed = tick(&mut physics, flight(true), &world).unwrap();
+            assert_eq!(resumed.tick - first.tick, waiting_ticks + 2);
+            let flags = encoding::input_flags(&resumed, encoding::HeldInput::default());
+            assert!(flags.bits() & PlayerInputFlags::CHANGE_HEIGHT.bits() != 0);
+            assert_eq!(
+                flags.bits() & PlayerInputFlags::STOP_FLYING.bits() != 0,
+                stops,
+                "replay={replay}, wait={waiting_ticks}"
+            );
+        }
+    }
+}
+
 /// Replayed waiting ticks keep the held sprint and move vector after the device lets go of sprint
 /// and presses sneak, so the next tick reports no sprint edge.
 #[test]

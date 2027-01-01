@@ -87,7 +87,6 @@ impl LocalPhysicsController {
         }
         movement_speed.adopt_server_sprinting(Some(self.modes.sprinting()));
         let sneak_request = input.sneaking;
-        input.sneak_control = Some(sneak_request);
         input.descent_request = Some(input_requests::descent_request(
             context.input_mode,
             sneak_request,
@@ -140,6 +139,11 @@ impl LocalPhysicsController {
                 .filter(|captured| captured.fall_distance() != state.fall_distance())
                 .map(|_| state.fall_distance());
             let mut context = context.for_tick(tick_index);
+            let touch_descend_held = context
+                .input
+                .touch_descend_held
+                .filter(|_| context.input_mode == PlayerInputMode::Touch)
+                .map(|_| context.input.touch_descend_down());
             input.item_use_movement_modifier = context
                 .release_use_modifier
                 .filter(|(through_tick, _)| state.tick < *through_tick)
@@ -257,6 +261,7 @@ impl LocalPhysicsController {
                 liquid_contact_height: input.liquid_contact_height,
                 jump_edge: self.jump.jump_edge_pending,
                 jump_down: context.input.jump_down() || self.jump.jump_pulse_pending,
+                touch_descend_down: context.input.touch_descend_down(),
                 spinning: state.spins_through(&input),
             };
             match self.modes.select(context.mode_intent, observed, world) {
@@ -280,6 +285,7 @@ impl LocalPhysicsController {
                 Err(_) if input.immobile => {
                     // Missing terrain cannot turn an authoritative freeze into a blocked tick.
                     self.modes = previous_modes;
+                    self.modes.wait_flight_tick();
                     input.mode = self.modes.mode();
                     input.travel_mode = None;
                     input.glide_ascent = false;
@@ -287,6 +293,7 @@ impl LocalPhysicsController {
                 }
                 Err(error) => mode_error = Some(error),
             }
+            input_requests::apply_sneak_control(&mut input, sneak_request, touch_descend_held);
             if input.skip_travel {
                 self.modes.keep_sprint_origin(&previous_modes);
             }
@@ -379,6 +386,7 @@ impl LocalPhysicsController {
                     turn(&mut input, &mut context, aim);
                 }
                 self.modes = previous_modes;
+                self.modes.wait_flight_tick();
                 movement_speed = previous_speed;
                 // A respawn or reanchor changes only one of the tracker and the held controls.
                 // Replays read the tracker, so it takes the sprint this tick reports.
@@ -470,6 +478,7 @@ impl LocalPhysicsController {
                         touch_auto_jump,
                         requested_sneak: sneak_request,
                         sneak_down: context.input.sneak_down,
+                        touch_descend_held,
                         requested_sprint: sprint_request,
                         sprint_down: context.input.sprint_down,
                         server_sprinting: tick_input.server_sprinting.or(self
@@ -517,6 +526,7 @@ impl LocalPhysicsController {
                         input.sprinting,
                     );
                     processed.mode = input.mode;
+                    processed.spectator = input.spectator;
                     processed.pose_flags = Some(self.modes.pose_flags());
                     processed.spinning = state.spin_attack_ticks.is_some();
                     processed.spin_started = input.riptide.is_some()

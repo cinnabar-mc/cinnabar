@@ -13,14 +13,15 @@ pub struct FlipPass<'a> {
     pub name: &'a str,
     pub group: ProgramGroup,
     pub kind: ProgramKind,
-    /// Bit per colour buffer the pass draws into.
-    pub writes: u32,
+    /// Bit per colour buffer in the draw-buffer list, including those its shader never writes.
+    pub draw_buffers: u32,
 }
 
 /// Bit per colour buffer each of `passes` (full-screen passes in frame order) flips, as Iris
-/// does after the pass: every buffer it writes unless `flip.<program>.<buffer>=false`, plus
-/// every `flip.<program>.<buffer>=true`. A program's compute dispatches run before its draw,
-/// so its rules apply after the draw. `final` writes the screen and flips nothing.
+/// does after the pass: every buffer in its draw-buffer list unless
+/// `flip.<program>.<buffer>=false`, plus every `flip.<program>.<buffer>=true`. A program's
+/// compute dispatches run before its draw, so its rules apply after the draw. `final` writes
+/// the screen and flips nothing.
 pub fn pass_flips(passes: &[FlipPass<'_>], rules: &[FlipRule]) -> Vec<u32> {
     passes
         .iter()
@@ -32,7 +33,7 @@ pub fn pass_flips(passes: &[FlipPass<'_>], rules: &[FlipRule]) -> Vec<u32> {
                 || !passes
                     .iter()
                     .any(|next| next.name == pass.name && next.kind == ProgramKind::Render);
-            let mut flip = pass.writes;
+            let mut flip = pass.draw_buffers;
             for rule in rules
                 .iter()
                 .filter(|r| finishes_pass && r.program == pass.name)
@@ -103,21 +104,14 @@ pub(crate) fn program_releases(programs: &[ProgramTranslation], rules: &[FlipRul
         .enumerate()
         .filter(|(_, p)| p.enabled && full_screen(p.program.group))
         .filter_map(|(index, p)| {
-            let writes = p
-                .reflection
-                .as_ref()?
-                .color_outputs
-                .iter()
-                .filter_map(|o| o.buffer)
-                .filter(|&b| b < MAX_COLOR_BUFFERS)
-                .fold(0, |mask, b| mask | (1 << b));
+            p.reflection.as_ref()?;
             Some((
                 index,
                 FlipPass {
                     name: &p.program.name,
                     group: p.program.group,
                     kind: p.program.kind,
-                    writes,
+                    draw_buffers: p.draw_buffer_mask(),
                 },
             ))
         })

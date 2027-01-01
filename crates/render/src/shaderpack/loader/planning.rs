@@ -1,10 +1,10 @@
 //! Device-independent buffer usage and storage sizing for translated pack programs.
 
-use super::super::plan::{MAX_COLOR_BUFFERS, PlannedProgram, color_buffer_of};
+use super::super::plan::{MAX_COLOR_BUFFERS, PassStep, PlannedProgram, color_buffer_of};
 use super::super::uniforms::PackSettings;
 use shaderpack::{
-    BlendMode, BufferId, ProgramKind, ProgramReflection, ProgramTranslation, ShaderProperties,
-    StageKind,
+    BlendMode, BufferId, ProgramGroup, ProgramKind, ProgramReflection, ProgramTranslation,
+    ShaderProperties, StageKind,
 };
 
 /// Destination buffer per fragment output location.
@@ -110,6 +110,7 @@ pub(super) fn planned(
         group: program.program.group,
         kind: program.program.kind,
         outputs,
+        draw_buffers: program.draw_buffer_mask(),
         reads: reflection
             .textures
             .iter()
@@ -120,6 +121,43 @@ pub(super) fn planned(
         mipmaps,
         partial,
     })
+}
+
+/// The translated compute programs of `group`, whose other programs only log a warning.
+pub(super) fn dispatched<'a>(
+    programs: &'a [ProgramTranslation],
+    group: ProgramGroup,
+    pack: &str,
+) -> Vec<&'a ProgramTranslation> {
+    programs
+        .iter()
+        .filter(|p| p.enabled && p.program.group == group)
+        .filter(|p| {
+            let compute = p.program.kind == ProgramKind::Compute && p.reflection.is_some();
+            if !compute {
+                bevy::log::warn!(
+                    target: "cinnabar::shaderpack",
+                    pack, program = %p.program.name,
+                    "skipped: only translated {} compute programs run", group.texture_stage()
+                );
+            }
+            compute
+        })
+        .collect()
+}
+
+/// One step for each of `programs`, reading the main side of every buffer.
+pub(super) fn dispatches(programs: std::ops::Range<usize>) -> Vec<PassStep> {
+    programs
+        .map(|program| PassStep {
+            program,
+            read_alt: 0,
+            writes: vec![],
+            full_write: 0,
+            mipmaps: vec![],
+            mipmapped: 0,
+        })
+        .collect()
 }
 
 /// Storage bindings: the reflected minimum, raised to the pack's complete requested words.
@@ -165,7 +203,6 @@ fn storage_binding_size(minimum: u32, declared: u64) -> Result<u64, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use shaderpack::ProgramGroup;
 
     #[test]
     fn quad_positions_after_texcoords_allow_load_skipping_and_exchange() {
@@ -195,6 +232,29 @@ mod tests {
             assert_eq!(frame.post[0].full_write, 1 << 1, "{position}");
             assert_eq!(frame.exchange, [1], "{position}");
         }
+    }
+
+    #[test]
+    fn a_program_plans_every_buffer_its_directive_lists() {
+        let pack = shaderpack::ShaderPack::new(shaderpack::PackSource::from_files([
+            (
+                "deferred.vsh",
+                "#version 120\nvoid main() { gl_Position = ftransform(); }",
+            ),
+            (
+                "deferred.fsh",
+                "#version 120\n/* DRAWBUFFERS:05 */\nvoid main() { gl_FragData[0] = vec4(1.0); }",
+            ),
+            (
+                "deferred1.csh",
+                "#version 430\nlayout(local_size_x=1) in;\nlayout(std430, binding=0) buffer Data { uint value; } data;\nvoid main() { data.value = 1u; }\n",
+            ),
+        ]));
+        let translation = pack.translate(&Default::default());
+        let (_, plans) = super::super::runnable_programs(&translation).unwrap();
+        assert_eq!(plans[0].outputs, [Some(0)]);
+        assert_eq!(plans[0].draw_buffers, (1 << 0) | (1 << 5));
+        assert_eq!(plans[1].draw_buffers, 0, "a dispatch draws into nothing");
     }
 
     #[test]

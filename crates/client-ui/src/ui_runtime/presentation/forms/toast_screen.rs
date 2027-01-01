@@ -134,7 +134,7 @@ fn next_toast_change(hud: &ui::HudStore, now: u64, step: u64) -> Option<u64> {
         .min()
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 impl UiPresentationRuntime {
     /// The toast screen's last laid-out draw nodes, in virtual px.
     pub fn toast_draw_nodes(&self) -> &[json_ui::DrawNode] {

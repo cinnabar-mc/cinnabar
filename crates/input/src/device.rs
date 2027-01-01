@@ -153,13 +153,12 @@ impl Default for TouchControlLayout {
                 crate::touch::DPAD,
                 crate::touch::INVENTORY,
                 crate::touch::CHAT,
-                crate::touch::EMOTE,
                 crate::touch::UTILITIES,
-                crate::touch::DEBUG_OVERLAY,
-                crate::touch::PLAYER_LIST,
                 crate::touch::DISMISS_UTILITIES,
                 crate::touch::BUTTON_LOOK,
             ]
+            .into_iter()
+            .chain(crate::touch::UTILITY_CHOICES)
             .map(|hit_id| TouchControl {
                 hit_id,
                 kind: TouchControlKind::Button,

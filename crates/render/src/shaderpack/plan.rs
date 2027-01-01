@@ -4,12 +4,13 @@
 //!
 //! OptiFine/Iris flip semantics: every buffer has a main and an alternate texture and starts
 //! the frame unflipped (reads main). A deferred/composite pass reads each buffer's current
-//! side and draws into the other side; afterwards each buffer it wrote flips, unless
-//! `flip.<program>.<buffer>=false`, and `flip.<program>.<buffer>=true` also flips a buffer
-//! the pass did not write. The plan is identical every frame. Buffers that end the frame
-//! flipped either exchange their two textures (when the next frame never observes the
-//! difference) or are copied back to main after `final` unless the next frame clears them
-//! anyway, so the next frame starts unflipped.
+//! side and draws into the other side; afterwards each buffer in its draw-buffer list flips,
+//! written or not, unless `flip.<program>.<buffer>=false`, and
+//! `flip.<program>.<buffer>=true` also flips a buffer outside the list. The plan is
+//! identical every frame. Buffers that end the frame flipped either exchange their two
+//! textures (when the next frame never observes the difference) or are copied back to main
+//! after `final` unless the next frame clears them anyway, so the next frame starts
+//! unflipped.
 
 use shaderpack::{BufferDirectives, BufferFormat, BufferId, FlipRule, ProgramGroup, SizeValue};
 
@@ -78,6 +79,8 @@ pub(crate) struct PlannedProgram {
     pub kind: shaderpack::ProgramKind,
     /// Destination buffer per fragment output location; empty for compute programs.
     pub outputs: Vec<Option<u32>>,
+    /// Bit per buffer in the draw-buffer list: the pass flips it even if no output writes it.
+    pub draw_buffers: u32,
     /// Buffers referenced through samplers or images.
     pub reads: Vec<u32>,
     /// Buffers whose `MipmapEnabled` directive this program declares.
@@ -259,11 +262,7 @@ pub(crate) fn plan_frame(
             name: &program.name,
             group: program.group,
             kind: program.kind,
-            writes: program
-                .outputs
-                .iter()
-                .flatten()
-                .fold(0, |mask, b| mask | (1 << b)),
+            draw_buffers: program.draw_buffers,
         })
         .collect();
     let flips = shaderpack::pass_flips(&passes, flips);
@@ -283,7 +282,8 @@ pub(crate) fn plan_frame(
                     .map(|b| (b, read_alt & (1 << b) == 0))
             })
             .collect();
-        let full_write = passes[index].writes & !program.partial;
+        let written = program.outputs.iter().flatten();
+        let full_write = written.fold(0, |mask, b| mask | (1 << b)) & !program.partial;
         let mut full_write = if is_final {
             program
                 .outputs
@@ -520,6 +520,7 @@ mod tests {
             group,
             kind: shaderpack::ProgramKind::Render,
             outputs: outputs.iter().map(|b| Some(*b)).collect(),
+            draw_buffers: outputs.iter().fold(0, |mask, b| mask | (1 << b)),
             reads: vec![],
             mipmaps: vec![],
             partial: 0,
@@ -613,6 +614,29 @@ mod tests {
         assert_eq!(plan.post[1].read_alt, 0, "colortex3 did not flip");
         assert_eq!(plan.post[2].read_alt, (1 << 2) | (1 << 5));
         assert_eq!(plan.swap_back, [2, 5]);
+    }
+
+    #[test]
+    fn a_listed_buffer_no_output_writes_still_flips() {
+        let mut deferred = program("deferred", ProgramGroup::Deferred, &[0]);
+        deferred.draw_buffers |= 1 << 5;
+        let mut composite1 = program("composite1", ProgramGroup::Composite, &[5]);
+        composite1.reads = vec![5];
+        let programs = [
+            deferred,
+            program("composite", ProgramGroup::Composite, &[4]),
+            composite1,
+            program("final", ProgramGroup::Final, &[0]),
+        ];
+        let mut plan = plan_frame(&programs, &[flip("composite", "colortex5", true)]).unwrap();
+        assert_eq!(plan.post[0].writes, [Some((0, true))]);
+        assert_eq!(plan.post[0].full_write, 1, "colortex5 keeps its pixels");
+        assert_eq!(plan.post[1].read_alt, (1 << 0) | (1 << 5));
+        assert_eq!(plan.post[2].read_alt & (1 << 5), 0, "last frame's side");
+        assert_eq!(plan.post[2].writes, [Some((5, true))]);
+        exchange_swap_back(&mut plan, &programs, &[]).unwrap();
+        let carried = [plan.swap_back, plan.exchange].concat();
+        assert!(carried.contains(&5), "colortex5 reaches the next frame");
     }
 
     #[test]

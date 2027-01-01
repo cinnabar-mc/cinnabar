@@ -32,6 +32,11 @@ stage_kinds! {
 }
 
 impl StageKind {
+    /// Whether this is a tessellation control or evaluation stage.
+    pub(crate) fn tessellates(self) -> bool {
+        matches!(self, StageKind::TessControl | StageKind::TessEval)
+    }
+
     /// Finds the stage kind associated with a shader file extension.
     fn from_extension(ext: &str) -> Option<StageKind> {
         StageKind::ALL.into_iter().find(|s| s.extension() == ext)

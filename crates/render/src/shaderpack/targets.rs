@@ -687,6 +687,7 @@ pub(crate) struct ViewBindings {
     pub prepare: Vec<[Groups; 2]>,
     pub post: Vec<[Groups; 2]>,
     pub shadowcomp: Vec<[Groups; 2]>,
+    pub setup: Vec<[Groups; 2]>,
     /// Parallel to `PackGpu::draws`; groups follow the atlas through [`Self::bind_draws`].
     pub draws: Vec<DrawBinding>,
     /// Only this view's geometry and shadow depth are copied through these pipelines.
@@ -762,6 +763,7 @@ impl ViewBindings {
         let prepare = groups(&pack.frame.prepare);
         let post = groups(&pack.frame.post);
         let shadowcomp = groups(&pack.shadowcomp);
+        let setup = groups(&pack.setup);
         let draws = pack
             .draws
             .iter()
@@ -801,6 +803,7 @@ impl ViewBindings {
             prepare,
             post,
             shadowcomp,
+            setup,
             draws,
             depth_copies: Default::default(),
             downsample,

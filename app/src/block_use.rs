@@ -6,7 +6,7 @@
 //! use lives in `item_use`.
 
 use client_interaction::block_use::{
-    BlockUseRuntime, FramePick, held_block_store_id, player_rotation, verified_use_selection,
+    BlockUseRuntime, FramePick, player_rotation, verified_use_selection,
 };
 
 use bevy::{
@@ -37,7 +37,7 @@ mod build;
 pub(crate) mod ordered;
 
 use gameplay::block_use::{
-    LocalUse, RepeatClock, UseFacts, UsePlan, UsePose, UseScene, use_packets,
+    LocalUse, RepeatClock, UseFacts, UsePlan, UsePose, UseScene, held_placement_block, use_packets,
 };
 
 /// Only a routed touch hold can reserve Use for eating. A mouse or controller may
@@ -82,6 +82,27 @@ pub(crate) struct BlockUseContext<'w, 's> {
     physics: Option<Res<'w, client_interaction::movement::LocalPhysicsController>>,
     /// Dust from the local brush's strokes on blocks.
     brush_dust: bevy::prelude::MessageWriter<'w, crate::particles::LocalBrushDust>,
+}
+
+impl BlockUseContext<'_, '_> {
+    /// Checks the melee delay, allowing a block placement to follow an admitted actor attack.
+    fn blocks_use_after_attack(&self, places_block: bool) -> bool {
+        let now = u64::try_from(self.time.elapsed().as_millis()).unwrap_or(u64::MAX);
+        if places_block {
+            self.melee.blocks_placement_at(now)
+        } else {
+            self.melee.blocks_use_at(now)
+        }
+    }
+
+    /// Retires a press suppressed by the melee delay instead of replaying it later.
+    fn suppress_after_attack(&self, runtime: &mut BlockUseRuntime, places_block: bool) -> bool {
+        if !self.blocks_use_after_attack(places_block) {
+            return false;
+        }
+        runtime.clear_press();
+        true
+    }
 }
 
 /// Drains physical interactions before physics, then evaluates the buffered held picks.

@@ -7,13 +7,23 @@ fn drawn(group: ProgramGroup) -> bool {
     runs(group)
         || matches!(
             group,
-            ProgramGroup::Gbuffers | ProgramGroup::Shadow | ProgramGroup::ShadowComposite
+            ProgramGroup::Setup
+                | ProgramGroup::Gbuffers
+                | ProgramGroup::Shadow
+                | ProgramGroup::ShadowComposite
         )
 }
 
 /// Logs a program's diagnostics; failures of programs this host runs are warnings.
 pub(super) fn log_program(pack: &str, program: &ProgramTranslation) {
     let required = program.enabled && drawn(program.program.group);
+    if required && program.untessellated() {
+        bevy::log::info!(
+            target: "cinnabar::shaderpack",
+            pack, program = %program.program.name,
+            "drawn without its tessellation shaders"
+        );
+    }
     for diagnostic in program.all_diagnostics() {
         let location = diagnostic
             .location

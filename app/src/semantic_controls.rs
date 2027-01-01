@@ -266,24 +266,26 @@ impl SemanticInputRuntime {
         frame
             .controllers
             .sort_by_key(|controller| controller.device_id);
-        let known_controller_activity_changed = frame.controllers.iter().any(|current| {
-            !current.button_edges.pressed.is_empty() || !current.button_edges.released.is_empty()
-        }) || {
-            let previous = &self.previous.controllers;
-            self.router.controller_activity_changed(
-                previous.iter().filter(|previous| {
-                    frame
-                        .controllers
-                        .iter()
-                        .any(|current| current.device_id == previous.device_id)
-                }),
-                frame.controllers.iter().filter(|current| {
-                    previous
-                        .iter()
-                        .any(|previous| previous.device_id == current.device_id)
-                }),
-            )
-        };
+        let known_controller_activity_changed = frame
+            .controllers
+            .iter()
+            .any(|current| !current.button_edges.pressed.is_empty())
+            || {
+                let previous = &self.previous.controllers;
+                self.router.controller_activity_changed(
+                    previous.iter().filter(|previous| {
+                        frame
+                            .controllers
+                            .iter()
+                            .any(|current| current.device_id == previous.device_id)
+                    }),
+                    frame.controllers.iter().filter(|current| {
+                        previous
+                            .iter()
+                            .any(|previous| previous.device_id == current.device_id)
+                    }),
+                )
+            };
         let known_controller_activity =
             known_controller_activity_changed.then(|| self.next_activity());
         for current in &mut frame.controllers {
@@ -602,6 +604,56 @@ mod tests {
             runtime.previous.controllers[0].activity_sequence,
             controller_activity
         );
+    }
+
+    /// Letting go of Cancel or a trigger after a menu cannot take movement from a new key.
+    #[test]
+    fn controller_releases_after_a_menu_do_not_steal_new_keyboard_movement() {
+        for key_first in [false, true] {
+            let mut runtime = SemanticInputRuntime::default();
+            runtime.set_context(semantic_input::InputContext::UiFocused);
+            let mut frame = DeviceFrame {
+                controllers: vec![ControllerFrame {
+                    device_id: 7,
+                    buttons: vec![1],
+                    axes: [0.0, -1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0],
+                    ..Default::default()
+                }],
+                ..Default::default()
+            };
+            runtime.route_and_finalize(frame.clone()).unwrap();
+            runtime.set_context(semantic_input::InputContext::Gameplay);
+            let closing = runtime.route_and_finalize(frame.clone()).unwrap();
+            assert_eq!(closing.movement, [0.0; 2]);
+
+            let mut keyboard = semantic_input::KeyboardMouseFrame {
+                keys: vec![0x1a],
+                ..Default::default()
+            };
+            keyboard.key_edges.pressed.push(0x1a);
+            frame.keyboard_mouse = Some(keyboard);
+            if key_first {
+                let walking = runtime.route_and_finalize(frame.clone()).unwrap();
+                assert_eq!(walking.movement, [0.0, 1.0]);
+                frame.keyboard_mouse.as_mut().unwrap().key_edges = Default::default();
+            }
+            let pad = &mut frame.controllers[0];
+            pad.buttons.clear();
+            pad.button_edges.released.push(1);
+            for trigger in [0.5, 0.0, 0.0] {
+                frame.controllers[0].axes[4] = trigger;
+                let walking = runtime.route_and_finalize(frame.clone()).unwrap();
+                assert_eq!(walking.input_mode, InputMode::KeyboardMouse);
+                assert_eq!(walking.movement, [0.0, 1.0]);
+                assert_eq!(walking.phases[Action::Sneak as usize], Default::default());
+                frame.keyboard_mouse.as_mut().unwrap().key_edges = Default::default();
+                frame.controllers[0].button_edges = Default::default();
+            }
+            frame.controllers[0].axes[1] = -0.5;
+            let moved = runtime.route_and_finalize(frame).unwrap();
+            assert_eq!(moved.input_mode, InputMode::GamePad);
+            assert!(moved.movement[1] < 0.0);
+        }
     }
 
     #[test]

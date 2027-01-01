@@ -8,7 +8,7 @@
 
 mod planning;
 
-use planning::{pack_settings, planned, storage_sizes};
+use planning::{dispatched, dispatches, pack_settings, planned, storage_sizes};
 #[path = "load_diagnostics.rs"]
 mod diagnostics;
 use diagnostics::{failure_line, log_program};
@@ -48,7 +48,7 @@ use std::sync::Arc;
 use wgpu::{TextureFormat, TextureUsages};
 
 /// Bumped when translated output or the cache layout changes, invalidating cached data.
-const CACHE_VERSION: u32 = 4;
+const CACHE_VERSION: u32 = 5;
 
 /// The GPU pipeline of one program.
 pub(crate) enum ProgramPipeline {
@@ -164,6 +164,8 @@ pub(crate) struct PackGpu {
     pub draws: Vec<GeometryDraw>,
     /// The expanded vertex the pack's terrain draws read.
     pub terrain_layout: super::geometry::TerrainLayout,
+    /// `setup*` compute passes, run once per view before its first frame.
+    pub setup: Vec<PassStep>,
     /// `shadowcomp*` compute passes after the shadow pass.
     pub shadowcomp: Vec<PassStep>,
     /// Present when some shadow draw resolved.
@@ -204,7 +206,7 @@ impl PackGpu {
 
 /// Full-screen groups whose programs must all translate for the pack to load. Geometry
 /// programs (`gbuffers_*`, `shadow*`) fall back along Iris's chains instead, and
-/// `shadowcomp*` compute passes are optional.
+/// `setup*` and `shadowcomp*` compute passes are optional.
 fn runs(group: ProgramGroup) -> bool {
     matches!(
         group,
@@ -449,22 +451,8 @@ fn build_translation(
     );
     let (geometry, selected_draws) =
         select_draws(&translation.programs, |kind| kind.drawn_by(&effects));
-    let shadowcomp: Vec<&ProgramTranslation> = translation
-        .programs
-        .iter()
-        .filter(|p| p.enabled && p.program.group == ProgramGroup::ShadowComposite)
-        .filter(|p| {
-            let compute = p.program.kind == ProgramKind::Compute && p.reflection.is_some();
-            if !compute {
-                bevy::log::warn!(
-                    target: "cinnabar::shaderpack",
-                    pack = name, program = %p.program.name,
-                    "skipped: only translated shadowcomp compute programs run"
-                );
-            }
-            compute
-        })
-        .collect();
+    let shadowcomp = dispatched(&translation.programs, ProgramGroup::ShadowComposite, name);
+    let setup = dispatched(&translation.programs, ProgramGroup::Setup, name);
     bevy::log::info!(
         target: "cinnabar::shaderpack",
         pack = name, folder = %config.folder,
@@ -475,11 +463,12 @@ fn build_translation(
             .collect::<Vec<_>>(),
         "translated in {:.0?}", started.elapsed()
     );
-    // Full-screen programs first (frame-plan indices), then geometry, then shadowcomp.
+    // Full-screen programs first (frame-plan indices), then geometry, shadowcomp and setup.
     let all: Vec<&ProgramTranslation> = runnable
         .iter()
         .chain(&geometry)
         .chain(&shadowcomp)
+        .chain(&setup)
         .copied()
         .collect();
     let reflections: Vec<&ProgramReflection> =
@@ -823,16 +812,9 @@ fn build_translation(
             .iter()
             .any(|d| d.kind.shadow())
             .then(|| shadow_maps(gpu, shadow_slots, &translation.buffers, shadowtex0));
-        let shadowcomp = (runnable.len() + geometry.len()..programs.len())
-            .map(|program| PassStep {
-                program,
-                read_alt: 0,
-                writes: vec![],
-                full_write: 0,
-                mipmaps: vec![],
-                mipmapped: 0,
-            })
-            .collect();
+        let first_setup = programs.len() - setup.len();
+        let shadowcomp = dispatches(runnable.len() + geometry.len()..first_setup);
+        let setup = dispatches(first_setup..programs.len());
         let block_ids = block_ids.filter(|_| !draws.is_empty());
         let atlas_placeholder = constants
             .placeholder(ATLAS_FORMAT, shaderpack::TextureDimension::D2, false)?
@@ -955,6 +937,7 @@ fn build_translation(
                 .find_map(|d| d.layout)
                 .unwrap_or(super::geometry::TerrainLayout::WIDE),
             draws,
+            setup,
             shadowcomp,
             shadow,
             shadow_terrain: translation.properties.get("shadowTerrain") != Some("false"),

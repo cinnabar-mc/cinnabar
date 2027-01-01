@@ -4,9 +4,10 @@
 //!
 //! Flow: the app writes `ShaderPackRequest`; a worker thread translates the pack and builds
 //! raw wgpu pipelines from the naga modules (see `pipelines`, `draws`), publishing
-//! `ShaderPackStatus` and the loaded pack. Cameras marked `ShaderPackRendering` then run the
-//! frame as Iris does (see `passes`): the `shadow*` programs over resident terrain, actors
-//! and block entities into the shadow maps, `shadowcomp*` compute passes, `prepare*`,
+//! `ShaderPackStatus` and the loaded pack. Cameras marked `ShaderPackRendering` run its
+//! `setup*` compute passes once, then each frame as Iris does (see `passes`): the `shadow*`
+//! programs over resident terrain, actors and block entities into the shadow maps,
+//! `shadowcomp*` compute passes, `prepare*`,
 //! `gbuffers_skybasic` over the sky discs, opaque terrain with the `gbuffers_terrain*`
 //! programs, actors (`gbuffers_entities`, `spidereyes`, `armor_glint`), block entities
 //! (`gbuffers_block`) and the hand (`gbuffers_hand`), `deferred*`, translucent terrain,

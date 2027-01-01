@@ -86,6 +86,8 @@ pub(crate) struct ViewState {
     pub center_depth: Option<CenterDepth>,
     /// Whether a frame has seen the player's biome: see [`Self::enter_world`].
     in_world: bool,
+    /// Whether the pack's `setup*` passes have filled this view's resources.
+    set_up: bool,
 }
 
 impl ViewState {
@@ -151,6 +153,7 @@ impl ViewState {
             effects: Default::default(),
             center_depth,
             in_world: false,
+            set_up: false,
         };
         state
             .targets
@@ -453,6 +456,10 @@ pub(crate) fn record_frame(
         .clears
         .begin(&pack, &state.targets, io.fog_color, geometry.is_some());
     let timestamps = io.timestamps;
+    if !std::mem::replace(&mut state.set_up, true) {
+        let size = super::dispatch::extent(ProgramGroup::Setup, state.targets.screen_size, None);
+        run_steps(encoder, state, Steps::Setup, size, None);
+    }
     if let Some(geometry) = geometry {
         bind_geometry(device, state, geometry);
         super::actors::prepare(device, queue, encoder, state, &geometry.actors);
@@ -635,6 +642,7 @@ fn write_depth_parameters(queue: &Queue, buffer: &wgpu::Buffer, io: &FrameIo<'_>
 /// Which of the pack's pass lists to run.
 #[derive(Clone, Copy)]
 enum Steps {
+    Setup,
     Shadowcomp,
     Prepare,
     Deferred,
@@ -652,6 +660,11 @@ fn run_steps(
     let pack = Arc::clone(&state.pack);
     let start = pack.frame.composite_start;
     let (steps, groups, stage) = match steps {
+        Steps::Setup => (
+            &pack.setup[..],
+            &state.bindings.setup[..],
+            RuntimeStage::GpuShaderpackOpaque,
+        ),
         Steps::Shadowcomp => (
             &pack.shadowcomp[..],
             &state.bindings.shadowcomp[..],
@@ -819,7 +832,7 @@ fn generate_mipmaps(
 
 /// Runs one program; render passes whose attachments disagree in size are skipped (logged
 /// once per program), as OpenGL cannot draw into them either. Render-relative compute
-/// dispatches scale `size` (the screen, or the shadow map for `shadowcomp`).
+/// dispatches scale `size` ([`super::dispatch::extent`] of the program's group).
 #[allow(clippy::too_many_arguments, reason = "one pass's frame state")]
 fn run_step(
     encoder: &mut CommandEncoder,

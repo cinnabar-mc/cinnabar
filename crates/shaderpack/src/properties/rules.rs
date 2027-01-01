@@ -70,6 +70,12 @@ fn apply_rule(
             sampler,
             source: texture_source(value)?,
         });
+    } else if let Some(sampler) = key.strip_prefix("customTexture.") {
+        properties.custom_textures.push(CustomTexture {
+            stage: "custom".to_owned(),
+            sampler: name(sampler, "sampler")?,
+            source: texture_source(value)?,
+        });
     } else if let Some(image) = key.strip_prefix("image.") {
         properties.images.push(custom_image(image, value)?);
     } else if let Some(target) = key.strip_prefix("uniform.") {

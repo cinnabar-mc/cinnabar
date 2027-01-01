@@ -410,7 +410,10 @@ impl MovementTicker {
             .map(|sample| {
                 let tick = sample.snapshot.tick;
                 let on_ground = sample.evidence.grounded_before_tick;
-                (tick, self.motion_before_tick(tick, on_ground))
+                (
+                    tick,
+                    self.motion_before_tick(tick, on_ground, sample.mining_effects),
+                )
             })
             .collect()
     }
@@ -424,6 +427,7 @@ impl MovementTicker {
         &self,
         tick: u64,
         on_ground: bool,
+        effects: Option<super::MiningEffects>,
     ) -> crate::survival_mining::TickMotion {
         let moved = tick
             .checked_sub(1)
@@ -433,6 +437,7 @@ impl MovementTicker {
             });
         crate::survival_mining::TickMotion {
             on_ground,
+            effects,
             moved: if moved.is_finite() { moved.sqrt() } else { 0.0 },
         }
     }

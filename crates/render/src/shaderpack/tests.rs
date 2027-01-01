@@ -10,6 +10,7 @@ mod dot;
 #[cfg(target_os = "windows")]
 mod fxc;
 mod geometry_frames;
+mod iris_additions;
 mod partial;
 mod prepass;
 

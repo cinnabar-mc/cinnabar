@@ -16,6 +16,7 @@ mod legacy;
 mod options;
 mod progress;
 mod samplers;
+mod tessellation;
 mod translation_protections;
 mod zip_source;
 

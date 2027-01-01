@@ -513,8 +513,9 @@ impl<'a> ConstantBuilder<'a> {
         Ok(texture)
     }
 
-    /// The stage's custom texture for reflected binding `name` and `dimension`.
-    /// Plain overrides share texture-unit aliases; raw bindings keep their own name and shape.
+    /// The custom texture of `group`'s stage, or of every stage, for reflected binding `name`
+    /// and `dimension`. Plain overrides share texture-unit aliases; raw bindings keep their
+    /// own name and shape.
     /// OptiFine binds each shape on its own target of the unit, so
     /// `texture.composite.colortex0 = x.dat
     /// TEXTURE_3D` replaces only a `sampler3D colortex0` and a `sampler2D colortex0` still
@@ -522,7 +523,7 @@ impl<'a> ConstantBuilder<'a> {
     /// ([`shaderpack::CustomTexture::released_by`] with the program's `released`).
     fn custom(
         &mut self,
-        stage: &str,
+        group: ProgramGroup,
         name: &str,
         dimension: TextureDimension,
         released: u32,
@@ -534,11 +535,14 @@ impl<'a> ConstantBuilder<'a> {
             .iter()
             .rev()
             .find(|t| {
-                t.stage == stage && t.binding_name() == name && t.source.dimension() == dimension
+                t.stage != "noise"
+                    && t.applies_to(group)
+                    && t.binding_name() == name
+                    && t.source.dimension() == dimension
             })
             .filter(|t| !t.released_by(released))?;
         let key = Key::Custom {
-            stage: stage.to_string(),
+            stage: found.stage.clone(),
             binding: name.to_owned(),
             dimension,
             unit_override: found.is_unit_override(),

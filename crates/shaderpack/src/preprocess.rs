@@ -309,6 +309,18 @@ impl<'a> Expander<'a> {
     }
 }
 
+/// Whether the token at `offset` follows only names on an `#if` or `#elif` line. They are macros
+/// with empty values then, because any other name would have been the operand expected here.
+fn lacks_first_operand(text: &str, offset: usize) -> bool {
+    let start = text[..offset].rfind('\n').map_or(0, |newline| newline + 1);
+    let before = scan_line(&text[start..offset], &mut false).code;
+    let Some(directive) = before.trim_start().strip_prefix('#') else {
+        return false;
+    };
+    let mut words = directive.split_whitespace();
+    matches!(words.next(), Some("if" | "elif")) && words.all(is_identifier)
+}
+
 /// The macro name a `#define` line defines.
 fn defined_name(trimmed: &str) -> Option<&str> {
     let rest = trimmed.strip_prefix('#')?.trim_start();
@@ -590,6 +602,13 @@ fn preprocess_limited(
             Ok(token) => token,
             Err((PreprocessorError::EndifOutsideOfBlock, location)) => {
                 unmatched_endif = Some(line_of(location.start));
+                continue;
+            }
+            // `#if NAME == false` after `#define NAME`: JCPP reports the operator, takes the
+            // condition as false and carries on. pp-rs has left the group inactive too.
+            Err((PreprocessorError::UnexpectedToken(TokenValue::Punct(_)), location))
+                if lacks_first_operand(text, location.start as usize) =>
+            {
                 continue;
             }
             Err((error, location)) => {

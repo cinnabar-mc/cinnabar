@@ -851,6 +851,34 @@ fn frontend_iris_empty_condition() {
     assert!(result.tokens.iter().any(|t| t.ident() == Some("selected")));
 }
 
+/// JCPP, which Iris runs, takes a condition as false when empty macros leave it no first operand.
+#[test]
+fn a_condition_that_starts_with_an_empty_macro_is_false() {
+    for condition in [
+        "#if EMPTY == false",
+        "#if == 1",
+        "#if EMPTY /* note */ EMPTY && 1",
+        "#if 0\n#elif EMPTY != 1",
+    ] {
+        let source = format!(
+            "#define EMPTY\n{condition}\nint chosen;\n#else\nint skipped;\n#endif\nint tail;"
+        );
+        let pp = run(&[("a.fsh", &source)], "a.fsh", &[]);
+        let names: Vec<_> = pp.tokens.iter().filter_map(Tok::ident).collect();
+        assert_eq!(names, ["int", "skipped", "int", "tail"], "{condition}");
+    }
+}
+
+/// An operator with an operand before it is a real mistake, and keeps its diagnostic.
+#[test]
+fn other_malformed_conditions_still_fail() {
+    for condition in ["#if 1 == == 1", "#define EMPTY\n#if (EMPTY == 1)"] {
+        let source = PackSource::from_files([("a.fsh", condition)]);
+        let expanded = expand(&source, "a.fsh", &[], &OptionValues::new()).unwrap();
+        assert!(preprocess(expanded, &[]).is_err(), "{condition}");
+    }
+}
+
 #[test]
 fn frontend_iris_trailing_conditional_tokens() {
     let result = run(

@@ -29,7 +29,6 @@ pub(crate) fn resolve_bindings(
     images: &[CustomImage],
     image_formats: &[TextureFormat],
 ) -> Result<ProgramBindings, String> {
-    let stage = group.texture_stage();
     let geometry = matches!(group, ProgramGroup::Gbuffers | ProgramGroup::Shadow);
     let textures = reflection
         .textures
@@ -37,7 +36,7 @@ pub(crate) fn resolve_bindings(
         .map(|t| {
             let wanted = sample_kind(t.sample_type);
             let fits = |format: TextureFormat| wanted.is_none_or(|k| k == format_kind(format));
-            let custom = constants.custom(stage, &t.name, t.dimension, released);
+            let custom = constants.custom(group, &t.name, t.dimension, released);
             let source = if let Some((index, format)) = custom {
                 Some(TextureSource::Constant { index, format })
             } else if let Some(layer) = atlas_layer(&t.name).filter(|_| geometry) {
@@ -58,8 +57,8 @@ pub(crate) fn resolve_bindings(
                     }
                 })
             } else if let Some(index) = match t.name.as_str() {
-                "shadowtex0" | "shadow" | "watershadow" => Some(0),
-                "shadowtex1" => Some(1),
+                "shadowtex0" | "shadowtex0HW" | "shadow" | "watershadow" => Some(0),
+                "shadowtex1" | "shadowtex1HW" => Some(1),
                 _ => None,
             } {
                 let (index, format) = constants.shadow(index, t.sample_type)?;

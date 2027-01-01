@@ -618,3 +618,20 @@ fn listing_keeps_only_matching_tests_with_their_binaries() {
         }]
     );
 }
+
+#[test]
+fn nextest_listing_only_exposes_completed_cargo_messages() {
+    let listing = r#"{"rust-suites":{}}"#;
+    let artifact = r#"{"reason":"compiler-artifact","fresh":true,"filenames":["/target/perf/build/meshing/0123456789abcdef/out/libmeshing.rlib"]}"#;
+    let finished = r#"{"reason":"build-finished","success":true}"#;
+    let messages = format!("{artifact}\n{finished}");
+    let stdout = format!("{messages}\n{listing}\n");
+    assert_eq!(split_listing(&stdout), (Some(messages.as_str()), listing));
+
+    let stdout = format!("{artifact}\n{listing}\n");
+    assert_eq!(split_listing(&stdout), (None, listing));
+    let failed = r#"{"reason":"build-finished","success":false}"#;
+    let stdout = format!("{artifact}\n{failed}\n{listing}\n");
+    assert_eq!(split_listing(&stdout), (None, listing));
+    assert_eq!(split_listing(listing), (None, listing));
+}

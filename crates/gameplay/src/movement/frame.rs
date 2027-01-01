@@ -135,6 +135,8 @@ pub struct LocomotionState {
     controls: ControlModes,
     /// Last active device; suspended input keeps reporting it.
     input_mode: protocol::PlayerInputMode,
+    /// Last routed touch Sneak hold, retained when no input snapshot is available.
+    touch_sneak_held: bool,
     previous_blocker: Option<String>,
     /// A deferred press belongs to one session and one vehicle.
     pending_dismount: Option<PendingDismount>,
@@ -217,6 +219,7 @@ impl LocomotionState {
     /// Clears input latches when local prediction is inactive.
     pub fn reset(&mut self) {
         self.controls.reset();
+        self.touch_sneak_held = false;
         self.pending_dismount = None;
         self.holds_ticks = false;
         self.touch_sprint_steering = TouchSprintSteering::Off;
@@ -531,6 +534,7 @@ impl LocomotionState {
         } = frame;
         if active {
             self.input_mode = input_mode;
+            self.touch_sneak_held = input_mode == protocol::PlayerInputMode::Touch && sneak.held;
         }
         let input_mode = self.input_mode;
         // Vanilla normalizes what the locks leave, so a locked side never shortens the other axis.
@@ -718,6 +722,8 @@ impl LocomotionState {
                         sprint_down: controlled.sprint_down,
                         kept_sprint: false,
                         sneak_down: input.sneaking,
+                        touch_descend_held: (input_mode == protocol::PlayerInputMode::Touch)
+                            .then_some(self.touch_sneak_held),
                         // A gamepad's sneak control is vanilla's toggle-sneak
                         // control under either sneak setting.
                         sneak_toggle_down: (controlled.sneak_toggles
@@ -801,12 +807,16 @@ impl LocomotionState {
             physics.deactivate();
             return SpanEnd::Failed;
         }
+        // The effect history already ends at the last tick of this span, even while the
+        // outbox is still admitting its first tick.
+        let completed = frame.samples.last().map_or(0, |sample| sample.tick);
         for sample in frame.samples {
             let admitted = if withhold_input {
                 movement_ticker.withhold_respawn_input(sample)
             } else {
                 let aim = assisted_aim.take().or(interaction_aim);
-                movement_ticker.enqueue_completed_physics_at(sample, Some(now), aim)
+                let (before, _) = movement_effects.mining_tick(sample.tick, completed);
+                movement_ticker.enqueue_completed_physics_at(sample, Some(now), aim, Some(before))
             };
             if let Err(fault) = admitted {
                 debug!(?fault, "local Physics movement authority failed closed");

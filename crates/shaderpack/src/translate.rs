@@ -1,5 +1,6 @@
 //! One program through include expansion, preprocessing, transform, naga and reflection.
 
+use crate::buffers::MAX_COLOR_BUFFERS;
 use crate::compile::{CompiledStage, OutputMap, compile};
 use crate::diagnostics::{Diagnostic, Phase};
 use crate::options::{OptionKind, OptionValues, PackOption};
@@ -34,7 +35,8 @@ pub struct ProgramTranslation {
     /// For a disabled program translated in force mode: the option values and macros that
     /// made its rule hold, as (name, value).
     pub forced: Vec<(String, String)>,
-    /// Per stage file, in pipeline order; empty for a disabled program that was not forced.
+    /// Per stage file, in pipeline order, without left out tessellation stages; empty for a
+    /// disabled program that was not forced.
     pub stages: Vec<StageTranslation>,
     /// Program-level problems: missing stages, stages that disagree on the interface.
     pub diagnostics: Vec<Diagnostic>,
@@ -59,6 +61,23 @@ impl ProgramTranslation {
         self.reflection.is_some()
     }
 
+    /// Whether the vertex stage feeds the fragment stage in place of tessellation stages, which
+    /// naga cannot compile. The surface they would displace then stays flat.
+    pub fn untessellated(&self) -> bool {
+        !self.stages.is_empty() && leaves_out_tessellation(&self.program)
+    }
+
+    /// Bit per colour buffer in [`Self::draw_buffers`]; none for a compute program.
+    pub fn draw_buffer_mask(&self) -> u32 {
+        if self.program.kind != ProgramKind::Render {
+            return 0;
+        }
+        let buffers = self.draw_buffers.iter();
+        buffers
+            .filter(|&&b| b < MAX_COLOR_BUFFERS)
+            .fold(0, |mask, b| mask | (1 << b))
+    }
+
     /// Stage and program diagnostics together.
     pub fn all_diagnostics(&self) -> impl Iterator<Item = &Diagnostic> {
         self.stages
@@ -67,6 +86,13 @@ impl ProgramTranslation {
             .flatten()
             .chain(&self.diagnostics)
     }
+}
+
+/// Whether `program` is translated without its tessellation stages. A geometry stage reads what
+/// those write, so a program with one needs them.
+fn leaves_out_tessellation(program: &ProgramSource) -> bool {
+    let has = |wanted: fn(StageKind) -> bool| program.stages.iter().any(|(s, _)| wanted(*s));
+    has(StageKind::tessellates) && !has(|stage| stage == StageKind::Geometry)
 }
 
 /// Inputs shared by every program of one translation.
@@ -177,13 +203,18 @@ pub(crate) fn translate_program(
             }
         }
     }
+    let untessellated = leaves_out_tessellation(program);
     let mut fragment_targets = None;
     let mut vertex_targets = None;
     let mut preprocessed = Vec::new();
-    for (i, (stage, path)) in program.stages.iter().enumerate() {
+    for (stage, path) in &program.stages {
         if (cx.cancelled)() {
             return out;
         }
+        if untessellated && stage.tessellates() {
+            continue;
+        }
+        let i = out.stages.len();
         out.stages.push(StageTranslation {
             stage: *stage,
             path: path.clone(),
@@ -234,10 +265,10 @@ pub(crate) fn translate_program(
         unknown.retain(|name| attempted.insert(name.clone()));
         if !out.diagnostics.is_empty()
             || unknown.is_empty()
-            || program
+            || out
                 .stages
                 .iter()
-                .any(|(stage, _)| !matches!(stage, StageKind::Vertex | StageKind::Fragment))
+                .any(|s| !matches!(s.stage, StageKind::Vertex | StageKind::Fragment))
         {
             break drafts;
         }
@@ -345,6 +376,13 @@ fn compile_stages(
                 ]);
             }
         }
+    }
+    if out.untessellated() && !iface.links_directly() {
+        out.diagnostics.push(Diagnostic::new(
+            Phase::Link,
+            "tessellation shaders are not supported, and the vertex shader cannot replace them",
+        ));
+        return (drafts, HashSet::new());
     }
     let ubo = match merge_uniforms(drafts.iter().map(|(_, draft, _)| draft)) {
         Ok(ubo) => ubo,

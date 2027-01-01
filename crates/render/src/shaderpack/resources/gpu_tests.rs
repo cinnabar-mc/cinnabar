@@ -327,6 +327,51 @@ fn custom_storage_images_reject_mismatched_dimensions() {
     }
 }
 
+#[test]
+fn hardware_shadow_samplers_compare_the_same_shadow_maps() {
+    let Some(gpu) = gpu() else { return };
+    let pack = ShaderPack::new(shaderpack::PackSource::from_files([
+        (
+            "composite.vsh",
+            "#version 430 compatibility\nvoid main() { gl_Position = ftransform(); }",
+        ),
+        (
+            "composite.fsh",
+            "#version 430 compatibility\n\
+             uniform sampler2DShadow shadowtex0, shadowtex1, shadowtex0HW, shadowtex1HW;\n\
+             void main() { gl_FragData[0] = vec4(\n\
+             texture(shadowtex0, vec3(0.5)), texture(shadowtex1, vec3(0.5)),\n\
+             texture(shadowtex0HW, vec3(0.5)), texture(shadowtex1HW, vec3(0.5))); }",
+        ),
+    ]));
+    let translation = pack.translate(&Default::default());
+    let reflection = translation.programs[0]
+        .reflection
+        .as_ref()
+        .expect("shadow sampler fixture");
+    let vanilla = VanillaTextures::default();
+    let mut constants = ConstantBuilder::new(&gpu, &pack, &translation, &vanilla, gpu.support());
+    let bindings = bindings::resolve_bindings(
+        &mut constants,
+        ProgramGroup::Composite,
+        0,
+        reflection,
+        &[None; MAX_COLOR_BUFFERS as usize],
+        0,
+        TextureFormat::R32Float,
+        &[],
+        &[],
+    )
+    .unwrap();
+    let bound = |name: &str| {
+        let at = reflection.textures.iter().position(|t| t.name == name);
+        bindings.textures[at.unwrap()]
+    };
+    assert_eq!(bound("shadowtex0HW"), bound("shadowtex0"));
+    assert_eq!(bound("shadowtex1HW"), bound("shadowtex1"));
+    assert_ne!(bound("shadowtex0HW"), bound("shadowtex1HW"));
+}
+
 /// Encodes two different rows so their upload order is observable.
 fn png() -> Vec<u8> {
     let mut bytes = vec![];
@@ -416,26 +461,31 @@ fn custom_textures_match_both_spellings_of_buffer_aliases() {
         let mut builder = ConstantBuilder::new(&gpu, &pack, &translation, &vanilla, gpu.support());
         assert!(
             builder
-                .custom("composite", &binding, TextureDimension::D2, 0)
+                .custom(ProgramGroup::Composite, &binding, TextureDimension::D2, 0)
                 .is_some(),
             "{property} aliases {sampler}"
         );
         // A flip releases images bound to colour buffers, never to shadow buffers.
         assert_eq!(
             builder
-                .custom("composite", &binding, TextureDimension::D2, u32::MAX)
+                .custom(
+                    ProgramGroup::Composite,
+                    &binding,
+                    TextureDimension::D2,
+                    u32::MAX
+                )
                 .is_none(),
             !sampler.starts_with("shadowcolor"),
             "{property} released as {sampler}"
         );
         assert!(
             builder
-                .custom("deferred", &binding, TextureDimension::D2, 0)
+                .custom(ProgramGroup::Deferred, &binding, TextureDimension::D2, 0)
                 .is_none()
         );
         assert!(
             builder
-                .custom("composite", &binding, TextureDimension::D3, 0)
+                .custom(ProgramGroup::Composite, &binding, TextureDimension::D3, 0)
                 .is_none()
         );
     }

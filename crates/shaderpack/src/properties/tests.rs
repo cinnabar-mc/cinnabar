@@ -266,7 +266,8 @@ fn custom_textures_file_resource_raw_noise_and_malformed() {
          texture.gbuffers.gaux1 = example:textures/sky/stars.png\n\
          texture.deferred.colortex9.1 = data/lut.bin TEXTURE_3D RGBA8 16 16 16 RGBA UNSIGNED_BYTE\n\
          texture.composite = textures/none.png\ntexture.deferred.colortex2 =\n\
-         texture.composite.colortex5 = textures/dust2.png\n",
+         texture.composite.colortex5 = textures/dust2.png\n\
+         customTexture.ripples = /textures/ripples.png\ncustomTexture. = textures/none.png\n",
     );
     assert_eq!(
         properties.custom_textures,
@@ -304,18 +305,24 @@ fn custom_textures_file_resource_raw_noise_and_malformed() {
                     .to_vec(),
                 },
             },
+            CustomTexture {
+                stage: "custom".to_owned(),
+                sampler: "ripples".to_owned(),
+                source: TextureSource::File("textures/ripples.png".to_owned()),
+            },
         ]
     );
-    assert_eq!(diagnostic_lines(&properties), [5, 6]);
+    assert_eq!(diagnostic_lines(&properties), [5, 6, 9]);
 }
 
 #[test]
 fn custom_textures_bind_their_unit_uniform_in_their_stage_programs() {
     let properties = parse(
         "texture.noise = noise.png\ntexture.composite.colortex6.1 = lut.png\n\
-         texture.gbuffers.gaux2 = water.png\ntexture.setup.colortex7 = seed.png\n",
+         texture.gbuffers.gaux2 = water.png\ntexture.setup.colortex7 = seed.png\n\
+         customTexture.ripples = ripples.png\n",
     );
-    let [noise, composite, gbuffers, setup] = properties.custom_textures.as_slice() else {
+    let [noise, composite, gbuffers, setup, ripples] = properties.custom_textures.as_slice() else {
         panic!("{:?}", properties.custom_textures);
     };
     assert_eq!(noise.uniform(), "noisetex");
@@ -330,6 +337,7 @@ fn custom_textures_bind_their_unit_uniform_in_their_stage_programs() {
     assert!(!gbuffers.applies_to(ProgramGroup::ShadowComposite));
     assert!(setup.applies_to(ProgramGroup::Setup));
     assert!(!setup.applies_to(ProgramGroup::Begin));
+    assert!(ripples.applies_to(ProgramGroup::Setup) && ripples.applies_to(ProgramGroup::Gbuffers));
 }
 
 #[test]

@@ -1,9 +1,8 @@
 //! World facts one block use reads around its target.
 
-use super::{UseSurroundings, held_block_store_id, placement_cell};
+use super::{UseSurroundings, placement_cell};
 use crate::{
-    interaction_authority::FrozenBlockObservation, melee::obstructs_placement,
-    movement::PhysicsCollisionRegistries,
+    melee::obstructs_placement, mining::FrozenMiningTarget, movement::PhysicsCollisionRegistries,
 };
 use assets::{
     NetworkIdMode,
@@ -60,16 +59,15 @@ pub(super) fn placement_fact(
 
 impl UseSurroundings {
     /// Reads the clicked and placed cells through `palette`, which records every column read.
-    pub fn observe(
+    pub(super) fn observe(
         world: &WorldAuthority,
         collisions: &PhysicsCollisionRegistries,
         palette: &PaletteWorld<'_>,
-        observed: &FrozenBlockObservation,
+        target: &FrozenMiningTarget,
+        held: Option<u32>,
         pose: UsePose,
     ) -> Self {
         let mode = world.network_id_mode();
-        let target = &observed.target;
-        let held = held_block_store_id(world, observed.selection.item.block_runtime_id());
         let held_fact = held
             .map(|block| collisions.block_facts(mode, block))
             .unwrap_or_default();

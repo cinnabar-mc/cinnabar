@@ -41,6 +41,22 @@ impl ProgramInterface {
         });
     }
 
+    /// Whether the vertex stage can feed the fragment stage without the stages between them.
+    /// Values that only those stages compute read zero, but a varying missing on both sides
+    /// means that they rename what the vertex stage writes.
+    pub(crate) fn links_directly(&self) -> bool {
+        let lacks = |stage, peer| {
+            self.varyings.keys().any(|(interface, declared, name)| {
+                *declared == stage
+                    && !self
+                        .varyings
+                        .contains_key(&(*interface, peer, name.clone()))
+            })
+        };
+        !(lacks(StageKind::Vertex, StageKind::Fragment)
+            && lacks(StageKind::Fragment, StageKind::Vertex))
+    }
+
     /// Registers a varying before allocation so later explicit locations reserve their slots.
     pub(super) fn varying(
         &mut self,
