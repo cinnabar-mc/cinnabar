@@ -128,6 +128,75 @@ fn server_form_item_controls_draw_negotiated_item_variants() {
     assert_eq!(runtime.server_forms().active().unwrap().identity, identity);
 }
 
+#[test]
+fn form_item_key_with_legacy_color_aux_draws_the_colored_sibling_icon() {
+    let mut player = player_state::PlayerState::new(1);
+    player
+        .inventory
+        .ledger_mut()
+        .apply_registry(&ItemRegistryEvent {
+            entries: Arc::from([ItemRegistryEntry {
+                identifier: Arc::from("minecraft:white_stained_glass_pane"),
+                network_id: 160,
+                component_based: false,
+                version: ItemRegistryVersion::Legacy,
+                components: None,
+                component_digest: [0; 32],
+                negotiated_max_stack_size: None,
+                canonical_empty_component_data: true,
+                item_tags: Arc::from([]),
+            }]),
+        });
+    let icon = |identifier: &str, fill: u8| SessionIcon {
+        identifier: Arc::from(identifier),
+        metadata: 0,
+        width: 8,
+        height: 8,
+        rgba8: [fill, 40, 200, 255].repeat(64).into_boxed_slice(),
+    };
+    let mut runtime = pack_harness::image_form(
+        &mut player,
+        "Kits",
+        &["slot"],
+        vec![Some(protocol::FormButtonImage::Path(
+            ((160u32 << 16) | 2).to_string().as_str().into(),
+        ))],
+    );
+    runtime.set_session_icons(Some(Arc::new(SessionIcons {
+        icons: vec![
+            icon("minecraft:white_stained_glass_pane", 10),
+            icon("minecraft:magenta_stained_glass_pane", 120),
+        ],
+        cut_out: Default::default(),
+        ..Default::default()
+    })));
+    let mut presentation = mini_engine_presentation();
+    presentation.set_server_ui_pack(&ServerUiPack {
+        ui_layers: vec![vec![(
+            "ui/server_form.json".into(),
+            include_bytes!("../../../../fixtures/server_shop_image_keys.json").to_vec(),
+        )]],
+        ..Default::default()
+    });
+    presentation
+        .build(
+            &player,
+            &runtime,
+            0,
+            [1280, 720],
+            DpiScale::new(1.0).unwrap(),
+        )
+        .unwrap();
+    let magenta = presentation
+        .item_icon("minecraft:magenta_stained_glass_pane", 0)
+        .unwrap();
+    let nodes = &presentation.publication.last_frame.as_ref().unwrap().nodes;
+    assert!(
+        nodes.iter().any(|node| matches!(node.visual(), UiVisual::Sprite { texture_page, uv, .. } if *texture_page == magenta.page && *uv == magenta.uv)),
+        "aux 2 must draw the magenta pane icon, not the white base"
+    );
+}
+
 // Item keys a pack reads from button image paths through chained string bindings still draw.
 #[test]
 fn image_path_item_keys_draw_through_chained_view_bindings() {
