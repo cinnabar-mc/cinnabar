@@ -1,0 +1,193 @@
+name: Lightning Preview
+
+# Standalone preview builds for the `perf/combat-fps-all` branch only.
+# Uploads Windows, Linux, and macOS artifacts directly to the workflow run without touching
+# main, PRs, official Releases, git tags, release build caches, or update manifests.
+on:
+  push:
+    branches:
+      - perf/combat-fps-all
+  workflow_dispatch:
+
+concurrency:
+  group: lightning-preview
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CINNABAR_PACKAGED_BUILD: "1"
+  CINNABAR_BUILD_COMMIT: ${{ github.sha }}
+  CINNABAR_MSA_CLIENT_ID: ${{ vars.CINNABAR_MSA_CLIENT_ID }}
+  CARGO_BUILD_BUILD_DIR: "{workspace-root}/target"
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_RELEASE_DEBUG: "line-tables-only"
+  CARGO_PROFILE_RELEASE_SPLIT_DEBUGINFO: "packed"
+  CARGO_PROFILE_RELEASE_STRIP: "debuginfo"
+
+jobs:
+  windows:
+    name: Lightning Windows x64
+    if: github.ref == 'refs/heads/perf/combat-fps-all'
+    runs-on: windows-2025
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Install the pinned Rust toolchain
+        run: rustup toolchain install
+      - uses: actions/setup-go@v6
+        with:
+          go-version: 'stable'
+          cache: false
+      - name: Install WiX, ImageMagick, and make
+        shell: pwsh
+        run: |
+          dotnet tool install --global wix --version 5.0.2
+          & "$env:USERPROFILE\.dotnet\tools\wix.exe" extension add -g WixToolset.BootstrapperApplications.wixext/5.0.2
+          choco install imagemagick --no-progress -y
+          if (-not (Get-Command make -ErrorAction SilentlyContinue)) { choco install make --no-progress -y }
+          $magick = Get-ChildItem "$env:ProgramFiles\ImageMagick*" -Directory | Select-Object -First 1
+          if (-not $magick) { throw "ImageMagick install directory not found" }
+          Add-Content $env:GITHUB_PATH $magick.FullName
+          Add-Content $env:GITHUB_PATH "$env:USERPROFILE\.dotnet\tools"
+          Add-Content $env:GITHUB_PATH "$env:ProgramData\chocolatey\bin"
+      - name: Build release binaries
+        run: make package-binaries
+      - name: Package installer and portable zip
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          pwsh -NoProfile -File packaging/windows/build-installer.ps1
+          if ($LASTEXITCODE -ne 0) { throw "build-installer.ps1 failed" }
+          $out = Join-Path $env:RUNNER_TEMP "lightning-windows-x64"
+          New-Item -ItemType Directory -Force -Path $out | Out-Null
+          $shortSha = $env:GITHUB_SHA.Substring(0, 9)
+          Copy-Item .local/dist/windows-release/Cinnabar-*-x64-setup.exe (Join-Path $out "Cinnabar-Lightning-$shortSha-windows-x64-setup.exe")
+          Copy-Item .local/dist/windows-release/Cinnabar-*-x64.msi (Join-Path $out "Cinnabar-Lightning-$shortSha-windows-x64.msi")
+          $payload = ".local/dist/windows-release/payload"
+          if (Test-Path $payload) {
+            Compress-Archive -Path "$payload/*" -DestinationPath (Join-Path $out "Cinnabar-Lightning-$shortSha-windows-x64-portable.zip") -Force
+          }
+      - uses: actions/upload-artifact@v7
+        with:
+          name: lightning-windows-x64
+          path: ${{ runner.temp }}/lightning-windows-x64
+          if-no-files-found: error
+          retention-days: 30
+
+  linux:
+    name: Lightning Linux x86_64
+    if: github.ref == 'refs/heads/perf/combat-fps-all'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      APPIMAGE_EXTRACT_AND_RUN: 1
+      APPIMAGETOOL_URL: https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage
+      APPIMAGETOOL_SHA256: ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0
+      APPIMAGE_RUNTIME_URL: https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-x86_64
+      APPIMAGE_RUNTIME_SHA256: 2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d
+      CARGO_PROFILE_RELEASE_SPLIT_DEBUGINFO: "off"
+      CARGO_PROFILE_RELEASE_STRIP: "none"
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Install the pinned Rust toolchain
+        run: rustup toolchain install
+      - uses: actions/setup-go@v6
+        with:
+          go-version: 'stable'
+          cache: false
+      - name: Install build and packaging dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes libwayland-dev libxkbcommon-dev libasound2-dev libudev-dev librsvg2-bin
+          fetch() {
+            curl --fail --location --silent --show-error --output "$1" "$2"
+            echo "$3  $1" | sha256sum --check --strict
+          }
+          fetch "$RUNNER_TEMP/appimagetool" "$APPIMAGETOOL_URL" "$APPIMAGETOOL_SHA256"
+          fetch "$RUNNER_TEMP/appimage-runtime" "$APPIMAGE_RUNTIME_URL" "$APPIMAGE_RUNTIME_SHA256"
+          chmod +x "$RUNNER_TEMP/appimagetool"
+          echo "APPIMAGETOOL=$RUNNER_TEMP/appimagetool" >> "$GITHUB_ENV"
+          echo "APPIMAGE_RUNTIME=$RUNNER_TEMP/appimage-runtime" >> "$GITHUB_ENV"
+      - name: Build and package AppImage
+        run: |
+          make package-binaries
+          shipped="$RUNNER_TEMP/release-binaries"
+          python3 packaging/release-symbols.py split target/release "$shipped"
+          BINARIES="$shipped" ASSETC="$shipped/assetc" bash packaging/linux/build-appimage.sh
+          short_sha="${GITHUB_SHA:0:9}"
+          mkdir -p "$RUNNER_TEMP/lightning-linux-x86_64"
+          mv .local/dist/linux-release/Cinnabar-*-x86_64.AppImage "$RUNNER_TEMP/lightning-linux-x86_64/Cinnabar-Lightning-${short_sha}-linux-x86_64.AppImage"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: lightning-linux-x86_64
+          path: ${{ runner.temp }}/lightning-linux-x86_64
+          if-no-files-found: error
+          retention-days: 30
+
+  macos:
+    name: Lightning macOS ${{ matrix.arch }}
+    if: github.ref == 'refs/heads/perf/combat-fps-all'
+    runs-on: macos-15
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: arm64, target: aarch64-apple-darwin, goarch: arm64 }
+          - { arch: x86_64, target: x86_64-apple-darwin, goarch: amd64 }
+    env:
+      CARGO_BUILD_TARGET: ${{ matrix.target }}
+      GOOS: darwin
+      GOARCH: ${{ matrix.goarch }}
+      CGO_ENABLED: "1"
+      CC: clang
+      CXX: clang++
+      CGO_CFLAGS: -O2 -g -arch ${{ matrix.arch }}
+      CGO_CXXFLAGS: -O2 -g -arch ${{ matrix.arch }}
+      CGO_LDFLAGS: -O2 -g -arch ${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Install the pinned Rust toolchain
+        run: |
+          rustup toolchain install
+          rustup target add "$CARGO_BUILD_TARGET"
+      - uses: actions/setup-go@v6
+        with:
+          go-version: 'stable'
+          cache: false
+      - name: Install icon renderer
+        run: brew install librsvg
+      - name: Build release binaries
+        run: |
+          bin="$PWD/target/$CARGO_BUILD_TARGET/release"
+          make package-binaries DIST_CORE="$bin/bedrock-core" LOCAL_SERVER_OUT="$bin/bedrock-local-server"
+      - name: Package ad-hoc signed DMG
+        env:
+          CODESIGN_IDENTITY: ""
+        run: |
+          bin="$PWD/target/$CARGO_BUILD_TARGET/release"
+          CLIENT="$bin/cinnabar" CORE="$bin/bedrock-core" ASSETC="$bin/assetc" bash packaging/macos/build-app.sh
+          bash packaging/macos/sign-notarize.sh .local/dist/macos-release/Cinnabar.app
+          short_sha="${GITHUB_SHA:0:9}"
+          mkdir -p "$RUNNER_TEMP/lightning-macos-${{ matrix.arch }}"
+          dmg="$RUNNER_TEMP/lightning-macos-${{ matrix.arch }}/Cinnabar-Lightning-${short_sha}-macos-${{ matrix.arch }}.dmg"
+          bash packaging/macos/make-dmg.sh .local/dist/macos-release/Cinnabar.app "$dmg"
+          bash packaging/macos/sign-notarize.sh "$dmg"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: lightning-macos-${{ matrix.arch }}
+          path: ${{ runner.temp }}/lightning-macos-${{ matrix.arch }}
+          if-no-files-found: error
+          retention-days: 30
