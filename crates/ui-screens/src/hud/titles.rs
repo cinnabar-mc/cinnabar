@@ -17,5 +17,6 @@ pub(super) fn authored(catalog: &Catalog, files: &[(String, Vec<u8>)]) -> bool {
 pub(super) fn restore(catalog: &mut Catalog, base: &Catalog) {
     if let Some(title) = base.lookup("hud", TITLE) {
         catalog.insert(title.clone());
+        catalog.reset_accumulated_modifications("hud", TITLE);
     }
 }

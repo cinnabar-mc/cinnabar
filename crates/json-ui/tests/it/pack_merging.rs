@@ -395,6 +395,25 @@ fn alias_parent_replacement_precedes_child_override() {
     assert_eq!(first.props["alpha"], json!(0.5));
 }
 
+// A modification that applied to nothing is not retained for a later replacement.
+#[test]
+fn failed_modification_is_not_replayed_onto_higher_controls() {
+    let mut catalog = catalog(json!({
+        "root": {"type": "panel", "controls": [{"base": {"type": "panel"}}]}
+    }));
+    overlay(
+        &mut catalog,
+        &json!({"root": {"modifications": [
+            {"array_name": "controls", "operation": "remove", "control_name": "high"}
+        ]}}),
+    );
+    overlay(
+        &mut catalog,
+        &json!({"root": {"controls": [{"high": {"type": "panel"}}]}}),
+    );
+    assert_eq!(names(root(&catalog)), ["high"]);
+}
+
 // A higher pack that authors modifications for a replaced array starts from its own array.
 #[test]
 fn higher_authored_modifications_replace_lower_replay_for_that_array() {

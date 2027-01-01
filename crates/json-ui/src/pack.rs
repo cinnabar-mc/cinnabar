@@ -284,13 +284,13 @@ impl Catalog {
         for (key, items) in edits {
             match self.overlay_target(&namespace, key) {
                 Some(control) => {
-                    let affected =
+                    let (affected, applied) =
                         modifications::apply_modifications(control, items, &mut diagnostics);
                     let target = canonical_target_key(key);
                     if !affected.is_empty() {
                         modifications::invalidate_children(self, &namespace, &target, &affected);
                     }
-                    modifications::record_modifications(self, &namespace, key, items);
+                    modifications::record_modifications(self, &namespace, key, &applied);
                 }
                 None => diagnostics.push(format!("{key}: nested control not found")),
             }

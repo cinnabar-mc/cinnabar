@@ -245,6 +245,33 @@ fn later_scoreboard_pack_keeps_earlier_edits() {
 }
 
 #[test]
+fn carrier_restore_discards_retired_replay_history() {
+    let carrier = carrier();
+    let mut catalog = carrier.clone();
+    catalog.apply_pack([(
+        SCOREBOARD_PATH,
+        br#"{"namespace":"scoreboard","scoreboard_sidebar":{"modifications":[
+            {"array_name":"controls","operation":"insert_back","value":[{"low":{"type":"panel"}}]}
+        ]}}"#
+            .as_slice(),
+    )]);
+    super::scoreboard::restore(&mut catalog, &carrier);
+    catalog.apply_pack([(
+        SCOREBOARD_PATH,
+        br#"{"namespace":"scoreboard","scoreboard_sidebar":{"controls":[{"high":{"type":"panel"}}]}}"#
+            .as_slice(),
+    )]);
+    let child_names: Vec<&str> = catalog
+        .lookup("scoreboard", "scoreboard_sidebar")
+        .unwrap()
+        .children
+        .iter()
+        .map(|child| child.name.as_str())
+        .collect();
+    assert_eq!(child_names, ["high"]);
+}
+
+#[test]
 fn restored_sidebar_follows_the_text_background_setting() {
     let catalog = layered(&[(SCOREBOARD_PATH, r#"{"scoreboard_sidebar":{"layer":1}}"#)]);
     for (setting, body, title) in [(0.0, 0, 0), (0.5, 40, 50), (1.0, 80, 100)] {

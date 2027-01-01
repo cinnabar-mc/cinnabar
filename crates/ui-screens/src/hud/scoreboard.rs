@@ -27,6 +27,7 @@ pub(super) fn restore(catalog: &mut Catalog, base: &Catalog) {
         .filter(|control| control.owner_ns == NAMESPACE)
     {
         catalog.insert(control.clone());
+        catalog.reset_accumulated_modifications(&control.owner_ns, &control.name);
     }
 }
 

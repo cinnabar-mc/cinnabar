@@ -505,6 +505,11 @@ impl Catalog {
         });
     }
 
+    /// Drops saved modifications for a definition or nested target replaced by the carrier.
+    pub fn reset_accumulated_modifications(&mut self, namespace: &str, target: &str) {
+        self.remove_accumulated_modifications(namespace, target, None, true);
+    }
+
     /// Drops saved modifications for one exact target array.
     pub(crate) fn remove_accumulated_array(&mut self, namespace: &str, target: &str, array: &str) {
         self.accumulated_modifications.retain(|modification| {

@@ -76,7 +76,8 @@ pub(super) fn replay_replaced_modifications(
     let mut ignored = Vec::new();
     let mut affected = Vec::new();
     for items in matching {
-        affected.extend(apply_modifications(control, &items, &mut ignored));
+        let (children, _) = apply_modifications(control, &items, &mut ignored);
+        affected.extend(children);
     }
     invalidate_children(catalog, namespace, target, &affected);
 }
@@ -143,10 +144,11 @@ pub(super) fn apply_modifications(
     control: &mut RawControl,
     items: &[Value],
     diagnostics: &mut Vec<String>,
-) -> Vec<String> {
+) -> (Vec<String>, Vec<Value>) {
     let label = control.name.clone();
     let mut targets: Vec<(String, Target)> = Vec::new();
     let mut affected = Vec::new();
+    let mut applied = Vec::new();
     for item in items.iter().filter_map(Value::as_object) {
         let name = item.get("control_name").and_then(Value::as_str);
         let mut array = native_string(item.get("array_name"));
@@ -191,6 +193,8 @@ pub(super) fn apply_modifications(
             &mut affected,
         ) {
             notes.push(message);
+        } else {
+            applied.push(Value::Object(item.clone()));
         }
         for message in notes {
             diagnostics.push(format!(
@@ -218,7 +222,7 @@ pub(super) fn apply_modifications(
             control.props.insert(array, Value::Array(values));
         }
     }
-    affected
+    (affected, applied)
 }
 
 const OPERATIONS: [&str; 11] = [
