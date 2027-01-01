@@ -12,7 +12,7 @@ pub struct ClientPresentationPlugin;
 impl Plugin for ClientPresentationPlugin {
     /// Creates each retained presentation resource once without advancing any simulation.
     fn build(&self, app: &mut App) {
-        app.init_resource::<ActorFrameState>()
+        app.init_session_resource::<ActorFrameState>()
             .init_resource::<ActorFramePartialTick>()
             .init_session_resource::<PreparedActorPublication>()
             .init_resource::<CosmeticEmitterPlacements>()
