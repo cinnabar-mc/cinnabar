@@ -312,6 +312,40 @@ impl UiRuntime {
         self.session.inventory_open
     }
 
+    /// Retains the title from the HUD capture under `generation`, the storage generation of
+    /// the window it was captured for; whether it changed.
+    pub fn set_container_screen_title(
+        &mut self,
+        title: Option<&str>,
+        generation: Option<u64>,
+    ) -> bool {
+        let unchanged = match (&self.session.container_screen_title, title) {
+            (Some(retained), Some(title)) => {
+                retained.generation == generation && retained.title == title
+            }
+            (None, None) => true,
+            _ => false,
+        };
+        if unchanged {
+            return false;
+        }
+        self.session.container_screen_title = title.map(|title| session::ContainerScreenTitle {
+            generation,
+            title: title.to_string(),
+        });
+        true
+    }
+
+    /// The open container's display title from the last HUD capture, while `generation` — the
+    /// storage generation of the window it was captured for — still owns the open window.
+    pub fn container_screen_title(&self, generation: Option<u64>) -> Option<&str> {
+        self.session
+            .container_screen_title
+            .as_ref()
+            .filter(|retained| retained.generation == generation)
+            .map(|retained| retained.title.as_str())
+    }
+
     pub fn inventory_ledger<'a>(
         &self,
         player_runtime: &'a player_state::PlayerState,

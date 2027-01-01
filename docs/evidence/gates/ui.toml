@@ -844,6 +844,14 @@ paths = ["crates/client-ui/src/ui_runtime/presentation/forms/containers.rs"]
 summary = "Reopened panels have no retail comparison, and first and repeated opens, drag splits and combined screens no hardware timing."
 closes_when = "Both pass."
 
+[[gap]]
+id = "ui-custom-container-title"
+kind = "unverified"
+gate = "P5.6-FORMS"
+paths = ["crates/client-ui/src/ui_runtime/presentation/forms/containers.rs", "crates/ui-screens/src/container_kinds.rs"]
+summary = "Routing a `cc_custom*` container title to the dispatching chest screen has no retail Bedrock side-by-side capture."
+closes_when = "A matched retail run confirms the screen a custom-menu container selects."
+
 # Menus and settings
 [[gap]]
 id = "ui-settings-acceptance"

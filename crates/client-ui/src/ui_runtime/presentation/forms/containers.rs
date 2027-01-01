@@ -10,7 +10,7 @@ use ui_engine::frame::EngineFrame;
 use ui_engine::text_metrics::TextMetrics;
 use ui_screens::container_actions::InventoryCellHit;
 use ui_screens::container_data::id_aux_icons;
-use ui_screens::container_kinds::{mount_kind, storage_kind, window_kind};
+use ui_screens::container_kinds::{mount_kind, storage_kind_for_title, window_kind};
 use ui_screens::container_source::{
     AnvilCost, BookView, ContainerFrame, ContainerSource, NameSources, ScreenView,
 };
@@ -210,17 +210,21 @@ pub(crate) fn container_frame(frame: &HudFrame) -> ContainerFrame<'_> {
 }
 
 /// The engine screen the open inventory or window draws; `block_entity` is the open block
-/// entity's NBT `id`, which picks the chest variant.
+/// entity's NBT `id`, which picks the chest variant, and `custom_title` the container's
+/// display title, which routes pack custom menus to their dispatching screen.
 pub(super) fn screen_layout(
     player_runtime: &player_state::PlayerState,
     runtime: &UiRuntime,
     block_entity: Option<&str>,
+    custom_title: Option<&str>,
 ) -> Option<ScreenLayout> {
     let book = super::recipe_book::recipe_book_shown(player_runtime, runtime);
     Some(match InventoryScreen::of_runtime(player_runtime, runtime) {
         InventoryScreen::Personal | InventoryScreen::Creative => ScreenLayout::Personal { book },
         InventoryScreen::Workbench => ScreenLayout::Workbench { book },
-        InventoryScreen::Storage(slots) => ScreenLayout::Station(storage_kind(slots, block_entity)),
+        InventoryScreen::Storage(slots) => {
+            ScreenLayout::Station(storage_kind_for_title(slots, block_entity, custom_title))
+        }
         InventoryScreen::Window(WindowKind::Horse, _) => {
             ScreenLayout::Station(mount_kind(runtime.screen_state().mount_equipment))
         }
@@ -243,7 +247,17 @@ pub fn container_screen_reference(
             runtime.inventory_ledger(player_runtime).window_position() == Some(*position)
         })
         .map(|(_, id)| &**id);
-    screen_layout(player_runtime, runtime, block_entity).map(|layout| layout.screen().0)
+    screen_layout(
+        player_runtime,
+        runtime,
+        block_entity,
+        runtime.container_screen_title(
+            runtime
+                .inventory_ledger(player_runtime)
+                .storage_generation(),
+        ),
+    )
+    .map(|layout| layout.screen().0)
 }
 
 /// The player's main inventory and hotbar rows, as the container screens bind them.
@@ -354,7 +368,9 @@ impl UiPresentationRuntime {
             return;
         }
         let block_entity = self.hud.hud_frame.window_text.block_entity.as_deref();
-        let Some(layout) = screen_layout(player_runtime, runtime, block_entity) else {
+        let custom_title = self.hud.hud_frame.window_text.custom_title.as_deref();
+        let Some(layout) = screen_layout(player_runtime, runtime, block_entity, custom_title)
+        else {
             return;
         };
         self.projections.container = self

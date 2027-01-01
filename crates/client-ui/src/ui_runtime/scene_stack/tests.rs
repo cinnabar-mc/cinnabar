@@ -492,6 +492,27 @@ fn open_storage_window(
     player: &mut player_state::PlayerState,
     position: [i32; 3],
 ) {
+    open_storage_window_sized(runtime, player, position, 27);
+}
+
+/// `open_storage_window` with an explicit storage slot count.
+fn open_storage_window_sized(
+    runtime: &mut UiRuntime,
+    player: &mut player_state::PlayerState,
+    position: [i32; 3],
+    slots: usize,
+) {
+    open_storage_window_sized_from(runtime, player, position, slots, 1);
+}
+
+/// `open_storage_window_sized` whose events continue the FIFO at `first_sequence`.
+fn open_storage_window_sized_from(
+    runtime: &mut UiRuntime,
+    player: &mut player_state::PlayerState,
+    position: [i32; 3],
+    slots: usize,
+    first_sequence: u64,
+) {
     let session = runtime.session_id();
     runtime.publish_inventory_authority(player, protocol::InventoryAuthority::Server);
     for (sequence, event) in [
@@ -506,7 +527,7 @@ fn open_storage_window(
                 slot_type: Some(protocol::CONTAINER_NAME_LEVEL_ENTITY),
                 ..protocol::ContainerIdentity::window(7)
             },
-            slots: vec![protocol::NetworkItemStack::empty(); 27].into(),
+            slots: vec![protocol::NetworkItemStack::empty(); slots].into(),
             storage_item: protocol::NetworkItemStack::empty(),
         }),
     ]
@@ -514,7 +535,7 @@ fn open_storage_window(
     .enumerate()
     {
         runtime
-            .enqueue_inventory_event(player, session, sequence as u64 + 1, event)
+            .enqueue_inventory_event(player, session, first_sequence + sequence as u64, event)
             .unwrap();
     }
     runtime.drain_pending_inventory(player);
@@ -619,6 +640,84 @@ fn session_storage_observation_cannot_select_the_next_servers_screen_before_capt
     );
     assert!(runtime.container_shows_menu(&player));
     assert!(!form_admitted(&mut runtime, &mut player));
+
+    runtime.set_container_screen_title(
+        Some("cc_custom*duels_casualCasual Duels"),
+        player.inventory.ledger().storage_generation(),
+    );
+    player.begin_session(3);
+    runtime.begin_session(3);
+    open_storage_window_sized(&mut runtime, &mut player, position, 54);
+
+    assert_eq!(
+        super::super::presentation::forms::container_screen_reference(&player, &runtime),
+        Some(Reference::ChestLargeChestScreen.as_str()),
+        "the previous session's custom-menu title must not select the next server's screen"
+    );
+}
+
+/// A pack custom-menu title routes the reported screen reference to the
+/// dispatching chest screen exactly as painting does.
+#[test]
+fn custom_menu_title_routes_the_screen_reference_to_the_dispatching_screen() {
+    let mut player = player_state::PlayerState::new(1);
+    let mut runtime = in_world(&mut player, Arc::new(ScreenSettingsTable(HashMap::new())));
+    open_storage_window_sized(&mut runtime, &mut player, [0, 64, 0], 54);
+
+    assert_eq!(
+        super::super::presentation::forms::container_screen_reference(&player, &runtime),
+        Some(json_ui::vanilla::Reference::ChestLargeChestScreen.as_str())
+    );
+
+    runtime.set_container_screen_title(
+        Some("cc_custom*duels_casualCasual Duels"),
+        player.inventory.ledger().storage_generation(),
+    );
+    assert_eq!(
+        super::super::presentation::forms::container_screen_reference(&player, &runtime),
+        Some(json_ui::vanilla::Reference::ChestSmallChestScreen.as_str())
+    );
+    assert!(!runtime.set_container_screen_title(
+        Some("cc_custom*duels_casualCasual Duels"),
+        player.inventory.ledger().storage_generation(),
+    ));
+}
+
+/// A retained custom-menu title cannot select the next window's screen in the same session
+/// before the next HUD capture refreshes it.
+#[test]
+fn same_session_reopened_chest_ignores_the_closed_windows_custom_title() {
+    use json_ui::vanilla::Reference;
+    let mut player = player_state::PlayerState::new(1);
+    let mut runtime = in_world(&mut player, vanilla_like_table());
+    open_storage_window_sized(&mut runtime, &mut player, [0, 64, 0], 54);
+    runtime.set_container_screen_title(
+        Some("cc_custom*duels_casualCasual Duels"),
+        player.inventory.ledger().storage_generation(),
+    );
+
+    // The custom menu closes and an ordinary chest opens before any HUD capture runs.
+    runtime
+        .enqueue_inventory_event(
+            &mut player,
+            1,
+            3,
+            protocol::InventoryEvent::Close(protocol::ContainerCloseEvent {
+                container: protocol::ContainerIdentity::window(7),
+                window_type: protocol::WINDOW_TYPE_CONTAINER,
+                server_initiated: true,
+            }),
+        )
+        .unwrap();
+    runtime.drain_pending_inventory(&mut player);
+    assert!(!runtime.inventory_open());
+    open_storage_window_sized_from(&mut runtime, &mut player, [0, 64, 0], 54, 4);
+
+    assert_eq!(
+        super::super::presentation::forms::container_screen_reference(&player, &runtime),
+        Some(Reference::ChestLargeChestScreen.as_str()),
+        "the closed menu's custom title must not select the reopened chest's screen"
+    );
 }
 
 #[test]
