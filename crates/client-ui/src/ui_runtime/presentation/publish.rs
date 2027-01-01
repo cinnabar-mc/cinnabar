@@ -98,6 +98,7 @@ pub fn capture_hud_frame(
     };
     let (window_text, book_changed) =
         container::capture(player_runtime, &items, world, &mut window_icons);
+    let container_screen_title = window_text.custom_title.clone();
     let cursor_icon = runtime
         .inventory_ledger(player_runtime)
         .cursor_stack()
@@ -135,6 +136,7 @@ pub fn capture_hud_frame(
             .filter(|world| world.mount_has_jump(unique))
             .map(|_| runtime.mount_jump_charge(now_millis))
     });
+    runtime_changed |= runtime.set_container_screen_title(container_screen_title.as_deref());
     runtime_changed |=
         runtime.observe_selected_item_identity_value(selected.identity(), now_millis);
     let sleeping = world

@@ -980,11 +980,3 @@ gate = "P5.8-SETTINGS"
 paths = ["crates/client-ui/src/ui_runtime/presentation/menu_artwork.rs"]
 summary = "The four-atlas artwork budget is provisional, without route-cycle, decode latency or memory captures."
 closes_when = "Captures set the budget."
-
-[[gap]]
-id = "ui-custom-menu-screen-settings"
-kind = "provisional"
-gate = "P5.1-UI"
-paths = ["crates/client-ui/src/ui_runtime/presentation/forms/containers.rs"]
-summary = "Pack custom-menu titles route painting to the dispatching chest screen, but scene-settings lookup still resolves the slot-derived screen because that path has no container-title access; both chest screens share settings defaults today."
-closes_when = "Scene settings resolve the same screen paint uses."

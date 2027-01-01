@@ -492,6 +492,16 @@ fn open_storage_window(
     player: &mut player_state::PlayerState,
     position: [i32; 3],
 ) {
+    open_storage_window_sized(runtime, player, position, 27);
+}
+
+/// `open_storage_window` with an explicit storage slot count.
+fn open_storage_window_sized(
+    runtime: &mut UiRuntime,
+    player: &mut player_state::PlayerState,
+    position: [i32; 3],
+    slots: usize,
+) {
     let session = runtime.session_id();
     runtime.publish_inventory_authority(player, protocol::InventoryAuthority::Server);
     for (sequence, event) in [
@@ -506,7 +516,7 @@ fn open_storage_window(
                 slot_type: Some(protocol::CONTAINER_NAME_LEVEL_ENTITY),
                 ..protocol::ContainerIdentity::window(7)
             },
-            slots: vec![protocol::NetworkItemStack::empty(); 27].into(),
+            slots: vec![protocol::NetworkItemStack::empty(); slots].into(),
             storage_item: protocol::NetworkItemStack::empty(),
         }),
     ]
@@ -619,6 +629,27 @@ fn session_storage_observation_cannot_select_the_next_servers_screen_before_capt
     );
     assert!(runtime.container_shows_menu(&player));
     assert!(!form_admitted(&mut runtime, &mut player));
+}
+
+/// A pack custom-menu title routes the reported screen reference to the
+/// dispatching chest screen exactly as painting does.
+#[test]
+fn custom_menu_title_routes_the_screen_reference_to_the_dispatching_screen() {
+    let mut player = player_state::PlayerState::new(1);
+    let mut runtime = in_world(&mut player, Arc::new(ScreenSettingsTable(HashMap::new())));
+    open_storage_window_sized(&mut runtime, &mut player, [0, 64, 0], 54);
+
+    assert_eq!(
+        super::super::presentation::forms::container_screen_reference(&player, &runtime),
+        Some(json_ui::vanilla::Reference::ChestLargeChestScreen.as_str())
+    );
+
+    runtime.set_container_screen_title(Some("cc_custom*duels_casualCasual Duels"));
+    assert_eq!(
+        super::super::presentation::forms::container_screen_reference(&player, &runtime),
+        Some(json_ui::vanilla::Reference::ChestSmallChestScreen.as_str())
+    );
+    assert!(!runtime.set_container_screen_title(Some("cc_custom*duels_casualCasual Duels")));
 }
 
 #[test]

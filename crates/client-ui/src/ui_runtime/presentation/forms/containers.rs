@@ -247,7 +247,13 @@ pub fn container_screen_reference(
             runtime.inventory_ledger(player_runtime).window_position() == Some(*position)
         })
         .map(|(_, id)| &**id);
-    screen_layout(player_runtime, runtime, block_entity, None).map(|layout| layout.screen().0)
+    screen_layout(
+        player_runtime,
+        runtime,
+        block_entity,
+        runtime.container_screen_title(),
+    )
+    .map(|layout| layout.screen().0)
 }
 
 /// The player's main inventory and hotbar rows, as the container screens bind them.
