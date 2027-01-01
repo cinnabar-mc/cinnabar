@@ -1,5 +1,7 @@
 use super::*;
 
+mod combat;
+
 /// Two independently tinted layers; only the second reads the frame fraction.
 fn fixture() -> (ActorAnimationStore, TestActor) {
     let actor = TestActor::default();
@@ -574,9 +576,14 @@ fn remote_pose_rates_follow_elapsed_time_even_inside_the_alpha_reuse_window() {
         (900, 75, 8.0, 75),
         (900, 144, 8.0, 144),
         (900, 240, 8.0, 240),
-        (900, 360, 8.0, 360),
-        (900, 360, 20.0, 30),
-        (900, 360, 60.0, 12),
+        (900, 360, 8.0, 240),
+        (900, 360, 24.0, 240),
+        (900, 360, 60.0, 60),
+        (900, 360, 90.0, 30),
+        // Looking straight at a distant player keeps the combat cadence beyond the near tier.
+        (1_100, 75, -60.0, 240),
+        (1_100, 240, -60.0, 240),
+        (1_100, 360, -60.0, 240),
     ] {
         let (mut store, actors) = moving_fixture();
         store.advance_tick(&actors, None, None, true, false, |_| {
@@ -818,7 +825,7 @@ fn remote_batch_reuses_an_idle_players_spear_and_shield_pose() {
 }
 
 #[test]
-fn urgent_remote_batches_sample_every_frame_at_900_fps() {
+fn urgent_remote_batches_hold_between_combat_samples_but_local_draws_stay_exact() {
     use protocol_ids::{ActorDataKey, ActorFlag};
 
     for action in [
@@ -857,6 +864,8 @@ fn urgent_remote_batches_sample_every_frame_at_900_fps() {
         let camera = [0.0, 0.0, if action == "targeted" { -60.0 } else { 60.0 }];
         let local = matches!(action, "local" | "local player" | "first person");
         let frames = 900 / simulation_clock::TICKS_PER_SECOND;
+        let mut last_alpha = None;
+        let mut samples = 0;
         for index in 0..frames {
             let alpha = (index + 1) as f32 / (frames + 1) as f32;
             let mut frame = ActorRenderFrame::new(&store, &tracked, [0.0; 2], camera, alpha);
@@ -864,12 +873,21 @@ fn urgent_remote_batches_sample_every_frame_at_900_fps() {
             frame.sample_remote_players(&[1]);
             let work = frame.animation_work();
             assert_eq!(work.high, usize::from(!local), "{action}");
-            assert_eq!(work.held, 0, "{action}, frame {index}");
+            if work.held == 0 {
+                last_alpha = Some(alpha);
+                samples += 1;
+            } else {
+                assert!(!local, "{action}, frame {index}");
+                assert_eq!(frame.remaining_ops(), MAX_MOLANG_OPS_PER_RENDER_FRAME);
+            }
             assert_eq!(
                 frame.layers_with_skin(1).unwrap().render[0].color[0],
-                alpha,
+                last_alpha.unwrap(),
                 "{action}, frame {index}"
             );
+        }
+        if !local {
+            assert!((12..=13).contains(&samples), "{action}: {samples} samples");
         }
     }
 }
@@ -1077,7 +1095,21 @@ fn idle_layers_share_one_pose_across_fractions_and_due_snapshot_frames() {
     let hit = due(0, 2, 0.8);
     assert_eq!(evaluation::take_query_work(), 0);
     assert!(std::ptr::eq(&*baseline, &*hit));
-    let miss = due(1, 3, 0.8);
+    let mut turned =
+        ActorRenderFrame::new(&store, &snapshots[0], [8.0, 30.0], [4.0, 0.0, -5.0], 0.85);
+    turned.set_animation_lod(AnimationLod::at_fps(3, 1, 120));
+    turned.sample_remote_players(&[1]);
+    let turned = turned.layers_with_skin(1).unwrap();
+    assert!(std::ptr::eq(&*hit, &*turned));
+    let fresh = cache::uncached(|| {
+        ActorRenderFrame::new(&store, &snapshots[0], [8.0, 30.0], [4.0, 0.0, -5.0], 0.85)
+            .layers_with_skin(1)
+            .unwrap()
+    });
+    assert_eq!(turned.render, fresh.render);
+    assert_eq!(turned.visibility, fresh.visibility);
+    assert_eq!(turned.held_item_scale, fresh.held_item_scale);
+    let miss = due(1, 4, 0.8);
     assert!(!std::ptr::eq(&*hit, &*miss));
     assert_eq!(miss.render, baseline.render);
 }
@@ -1101,4 +1133,30 @@ fn lifetime_queries_invalidate_stationary_layers_between_ticks() {
         assert_ne!(previous, Some(sampled[0].color));
         previous = Some(sampled[0].color);
     }
+}
+
+/// A changing tint invalidates one layer while its output buffers remain reusable.
+#[test]
+fn warmed_changing_frame_tints_reuse_layer_storage() {
+    let (store, actor) = fixture();
+    let actors = HashMap::from([(actor.runtime_id, actor)]);
+    let mut storage = Vec::new();
+    for index in 1..=24 {
+        let alpha = index as f32 / 32.0;
+        let (layers, allocated) = test_alloc::measure(|| {
+            ActorRenderFrame::new(&store, &actors, [0.0; 2], [0.0; 3], alpha)
+                .into_layers_reusing(1, false, false, &mut storage)
+                .unwrap()
+        });
+        assert_eq!(layers.render[1].color, [alpha; 4]);
+        if index > 4 {
+            assert_eq!(
+                allocated,
+                test_alloc::Allocations::default(),
+                "frame {index}"
+            );
+        }
+        storage = layers.render.into_owned();
+    }
+    assert_eq!(store.frame_fallbacks(), 0);
 }

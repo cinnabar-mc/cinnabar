@@ -47,6 +47,24 @@ pub(super) struct Controller {
     outgoing: Option<Outgoing>,
 }
 
+/// Refreshes independent playing state while retaining each controller's definition storage.
+pub(super) fn copy_into(source: &[Controller], out: &mut Vec<Controller>) {
+    out.truncate(source.len());
+    for (target, source) in out.iter_mut().zip(source) {
+        let Controller {
+            name,
+            definitions,
+            current,
+            outgoing,
+        } = source;
+        target.name.clone_from(name);
+        target.definitions.clone_from(definitions);
+        target.current.clone_from(current);
+        target.outgoing.clone_from(outgoing);
+    }
+    out.extend_from_slice(&source[out.len()..]);
+}
+
 impl ActorAnimationStore {
     pub fn prepare_server_animation(
         &mut self,

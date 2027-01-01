@@ -190,7 +190,7 @@ fn walkers(
                     username: "walker".into(),
                 },
                 on_ground: Some(true),
-                position: [40.0, 0.0, 0.0],
+                position: [90.0, 0.0, 0.0],
                 ..Default::default()
             };
             store.insert(1, 0, &actor);

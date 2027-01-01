@@ -340,3 +340,39 @@ fn held_effects_replay_once_in_both_motion_endpoints() {
         assert_eq!(authored_state(&store), before);
     }
 }
+
+/// A collapsed endpoint must sample exactly like an explicit copy, including after a refresh.
+#[test]
+fn held_motion_matches_an_explicit_previous_endpoint() {
+    let run = |explicit: bool| {
+        let (compiled, _) = held_fixture(true);
+        let (mut store, mut actors) = fixture_with(compiled, 0.0, Default::default());
+        advance(&mut store, &mut actors, true);
+        let frame = store
+            .rigs
+            .values_mut()
+            .next()
+            .unwrap()
+            .render_frame
+            .as_mut()
+            .unwrap();
+        frame.hold_motion();
+        if explicit {
+            frame.previous_motion = Some(frame.motion.clone());
+        }
+        let read = |store: &ActorAnimationStore, actors: &HashMap<u64, TestActor>| {
+            let layers = sampled(store, actors, 0.625);
+            let layer = &layers.render[0];
+            (
+                layers.held_item_scale,
+                layer.sampled_scale,
+                layer.previous_pose.clone(),
+                layer.pose.clone(),
+            )
+        };
+        let held = read(&store, &actors);
+        advance(&mut store, &mut actors, false);
+        (held, read(&store, &actors))
+    };
+    assert_eq!(run(false), run(true));
+}

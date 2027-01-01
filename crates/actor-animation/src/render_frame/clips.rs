@@ -9,8 +9,16 @@ pub(super) struct ClipHistory<'a> {
     pub server_effects: &'a evaluation::MolangEffects,
 }
 
+/// Retains only storage between draws. Previous and current endpoints can be live together.
+#[derive(Debug, Default)]
+pub(super) struct Replay {
+    clips: Vec<tick::WeightedClip>,
+    times: HashMap<(usize, u64, crate::clock::Basis), f32>,
+}
+
 /// Resamples weights on scratch controllers without committing transitions or advancing clip clocks.
-pub(super) fn sample(
+#[allow(clippy::too_many_arguments)]
+pub(super) fn sample<'a>(
     evaluator: &evaluation::Evaluator<'_>,
     variables: &mut MolangVariables,
     state: &ActorRigState,
@@ -18,7 +26,8 @@ pub(super) fn sample(
     motion: Option<&motion_sampling::MotionSampling>,
     presentation: bool,
     budget: &mut EvalBudget<'_>,
-) -> Result<Vec<tick::WeightedClip>, EvalError> {
+    replay: &'a mut Replay,
+) -> Result<&'a [tick::WeightedClip], EvalError> {
     let ClipHistory {
         clips: previous,
         clocks,
@@ -27,7 +36,7 @@ pub(super) fn sample(
         server_effects,
     } = history;
     let mut journal = journal.clone();
-    let mut clips = tick::selection::replay(
+    replay.clips = tick::selection::replay(
         evaluator,
         variables,
         controllers,
@@ -41,8 +50,10 @@ pub(super) fn sample(
             record: false,
             expected: previous.len(),
         },
+        std::mem::take(&mut replay.clips),
         budget,
     )?;
+    let clips = &mut replay.clips;
     server_effects.apply(variables)?;
     clips.extend(
         previous
@@ -50,9 +61,10 @@ pub(super) fn sample(
             .filter(|clip| clip.clock == super::super::clock::Basis::Lifetime)
             .copied(),
     );
-    super::super::clock::sample(evaluator, clocks, &mut clips, budget)?;
-    let mut sampled_times = BTreeMap::new();
-    for weighted in &mut clips {
+    super::super::clock::sample(evaluator, clocks, clips, budget)?;
+    let sampled_times = &mut replay.times;
+    sampled_times.clear();
+    for weighted in clips.iter_mut() {
         if (motion.is_some() || presentation)
             && weighted.weight >= f32::EPSILON
             && evaluator.assets.animation_clips()[weighted.clip]

@@ -50,6 +50,8 @@ impl ActorAnimationStore {
             &mut budget,
             EvaluationPass::Replay,
             None,
+            hud::Output::Full,
+            &mut Default::default(),
         )
         .ok()?;
         Some(ActorPortraitPose {

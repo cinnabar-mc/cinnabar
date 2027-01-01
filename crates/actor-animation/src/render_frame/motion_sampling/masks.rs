@@ -108,7 +108,7 @@ impl MotionSampling {
     }
 
     /// Frame endpoints consume the union before the next geometry replaces it.
-    pub(in crate::render_frame) fn mask_into<'a, 'm>(
+    pub(crate) fn mask_into<'a, 'm>(
         &self,
         assets: &'a RuntimeEntityAssets,
         names: &'a [Box<str>],

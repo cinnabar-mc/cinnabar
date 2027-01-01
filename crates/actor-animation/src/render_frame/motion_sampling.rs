@@ -349,11 +349,15 @@ impl MotionSampling {
     pub(crate) fn freeze_queries(
         &self,
         evaluator: &evaluation::Evaluator<'_>,
+        mut queries: Vec<(u32, MolangValue)>,
     ) -> Vec<(u32, MolangValue)> {
-        self.queries
-            .iter()
-            .map(|&symbol| (symbol, evaluator.query(symbol, &[])))
-            .collect()
+        queries.clear();
+        queries.extend(
+            self.queries
+                .iter()
+                .map(|&symbol| (symbol, evaluator.query(symbol, &[]))),
+        );
+        queries
     }
 
     /// Argument-based property queries also require the retained actor maps.

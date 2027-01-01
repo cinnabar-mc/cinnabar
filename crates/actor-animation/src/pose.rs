@@ -96,14 +96,35 @@ pub(super) fn sample_clips_reused<'a>(
     evaluator: &Evaluator<'a>,
     variables: &mut MolangVariables,
     bones: &[RuntimeBone],
+    channel_bones: ChannelBones<'a>,
+    clips: &[WeightedClip],
+    budget: &mut EvalBudget<'_>,
+) -> Result<PoseBuffer, EvalError> {
+    sample_clips_into(
+        evaluator,
+        variables,
+        bones,
+        channel_bones,
+        clips,
+        budget,
+        Vec::new(),
+    )
+}
+
+/// A tick can supply a retired endpoint even when a different worker produced it.
+pub(super) fn sample_clips_into<'a>(
+    evaluator: &Evaluator<'a>,
+    variables: &mut MolangVariables,
+    bones: &[RuntimeBone],
     mut channel_bones: ChannelBones<'a>,
     clips: &[WeightedClip],
     budget: &mut EvalBudget<'_>,
+    retired: Vec<LocalDelta>,
 ) -> Result<PoseBuffer, EvalError> {
     #[cfg(test)]
     work::sample();
     let assets = evaluator.assets;
-    let mut local = PoseBuffer::lease(bones.len());
+    let mut local = PoseBuffer::reuse(retired, bones.len());
     // Shortest-path blends sample each state into its own fresh pose before composing.
     let mut sides = clips
         .iter()
@@ -353,16 +374,31 @@ impl<'a> ChannelBones<'a> {
         let Some(name) = channel.bone_name.as_deref() else {
             return Some(channel.bone as usize);
         };
+        if let Some(bound) = self.bound {
+            let index = channel.bone as usize;
+            // Catalog channels usually name their compiled slot. Duplicates
+            // still need the first-name binding, as do remapped skins.
+            if bound.named.len() == self.names.len()
+                && self
+                    .names
+                    .get(index)
+                    .is_some_and(|bone| bone.as_ref() == name)
+            {
+                return Some(index);
+            }
+        }
+        if let Some((last, index)) = self.last
+            && last == name
+        {
+            return index;
+        }
         if let Some(bound) = self.bound
             && let Ok(slot) = bound
                 .named
                 .binary_search_by(|(bone, _)| bone.as_ref().cmp(name))
         {
-            return Some(bound.named[slot].1);
-        }
-        if let Some((last, index)) = self.last
-            && last == name
-        {
+            let index = Some(bound.named[slot].1);
+            self.last = Some((name, index));
             return index;
         }
         #[cfg(test)]
@@ -459,7 +495,7 @@ fn sample_channel(
         )
         .ok_or(EvalError::Invalid)?;
     let first_frame = frames.first().ok_or(EvalError::Invalid)?;
-    if time < first_frame.time_seconds.get() {
+    if frames.len() == 1 || time < first_frame.time_seconds.get() {
         return value(first_frame);
     }
     let exact_end = frames.partition_point(|frame| frame.time_seconds.get() <= time);
@@ -663,9 +699,18 @@ pub(super) fn with_scale(
 
 pub(super) fn quat_from_euler(rotation: [f32; 3]) -> [f32; 4] {
     let [x, y, z] = rotation.map(|value| value.to_radians() * 0.5);
-    let (sx, cx) = x.sin_cos();
-    let (sy, cy) = y.sin_cos();
-    let (sz, cz) = z.sin_cos();
+    // Rest axes are common even on moving limbs. Preserve the sign of zero
+    // through the same quaternion arithmetic as a full trigonometric sample.
+    let sin_cos = |angle: f32| {
+        if angle == 0.0 {
+            (angle, 1.0)
+        } else {
+            angle.sin_cos()
+        }
+    };
+    let (sx, cx) = sin_cos(x);
+    let (sy, cy) = sin_cos(y);
+    let (sz, cz) = sin_cos(z);
     [
         sx * cy * cz - cx * sy * sz,
         cx * sy * cz + sx * cy * sz,

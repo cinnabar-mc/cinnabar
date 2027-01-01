@@ -71,6 +71,15 @@ fn wander(rng: &mut Rng, actors: &mut HashMap<u64, TestActor>) {
     }
 }
 
+#[test]
+fn combat_helpers_scale_with_evaluating_rigs_and_available_workers() {
+    for (rigs, helpers) in [(3, 0), (4, 1), (8, 2), (12, 3), (20, 5), (32, 7)] {
+        assert_eq!(helper_count(rigs, 16), helpers);
+        assert_eq!(helper_count(rigs, 2), helpers.min(2));
+        assert_eq!(helper_count(rigs, 0), 0);
+    }
+}
+
 /// Every rig's full retained state plus the store-wide counters.
 pub(super) fn fingerprint(store: &ActorAnimationStore) -> String {
     format!(
@@ -96,6 +105,7 @@ fn assert_parallel_matches_serial(
     let mut parallel = ActorAnimationStore::with_assets(assets);
     serial.schedule = TestSchedule {
         serial: true,
+        deferred: false,
         world_budget,
     };
     parallel.schedule.world_budget = world_budget;
@@ -631,6 +641,7 @@ fn culled_rigs_skip_the_full_context_and_split_ticks_match_whole_ones() {
             None,
             true,
             true,
+            None,
             |actor| (motion(actor), None, actor.runtime_id),
             |actor, context, found| {
                 assert_eq!(found, actor.runtime_id, "each lookup returns to its actor");
@@ -649,5 +660,155 @@ fn culled_rigs_skip_the_full_context_and_split_ticks_match_whole_ones() {
             assert_eq!(rig.query_context.equipment_count, 1, "item facts hold");
             assert_eq!(rig.query_context.camera_position[0], f32::from(tick));
         }
+    }
+}
+
+/// Exercises the local world, menu and paper-doll evaluations with a live script and direct clip.
+#[test]
+fn warmed_local_ticks_reuse_transactional_outputs() {
+    let mut store = ActorAnimationStore::with_assets(crate::test_support::counting_random_assets());
+    let actor = TestActor::default();
+    store.insert(1, 0, &actor);
+    let actors = HashMap::from([(LOCAL, actor)]);
+    let tick = |store: &mut ActorAnimationStore| {
+        store.advance_tick(&actors, None, Some(LOCAL), true, false, |_| {
+            ActorTickContext {
+                is_local: true,
+                is_local_first_person: true,
+                ..Default::default()
+            }
+        });
+    };
+    for _ in 0..16 {
+        tick(&mut store);
+    }
+    for count in 17..=48 {
+        let ((), allocations) = test_alloc::measure(|| tick(&mut store));
+        assert_eq!(
+            allocations,
+            test_alloc::Allocations::default(),
+            "tick {count}"
+        );
+        let state = store.rigs.values().next().unwrap();
+        assert_eq!(state.variables.number_at(2), Some(count as f32));
+        assert!(state.ui_pose.as_ref().is_some_and(|pose| !pose.is_empty()));
+        assert!(state.paper_doll_animation.is_some());
+    }
+    assert_eq!(store.stats().frozen_actors, 0);
+}
+
+/// A dedicated pool admits the four-actor run even when tests otherwise have one Rayon worker.
+#[test]
+fn four_rigs_match_serial_variable_and_pose_bits_across_refreshes() {
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(2)
+        .build()
+        .unwrap();
+    pool.install(|| {
+        let assets = crate::test_support::counting_random_assets();
+        let mut serial = ActorAnimationStore::with_assets(Arc::clone(&assets));
+        serial.schedule.serial = true;
+        let mut parallel = ActorAnimationStore::with_assets(assets);
+        let mut actors = HashMap::new();
+        for id in 1..=4 {
+            let actor = TestActor {
+                runtime_id: id,
+                unique_id: id as i64,
+                ..Default::default()
+            };
+            serial.insert(1, 0, &actor);
+            parallel.insert(1, 0, &actor);
+            actors.insert(id, actor);
+        }
+        for tick in 0..16 {
+            let context = |actor: &TestActor| ActorTickContext {
+                is_local: actor.runtime_id == LOCAL,
+                is_local_first_person: actor.runtime_id == LOCAL && tick % 3 == 0,
+                ..Default::default()
+            };
+            for store in [&mut serial, &mut parallel] {
+                store.advance_tick(&actors, None, Some(LOCAL), true, false, context);
+                if tick % 2 == 0 {
+                    store.refresh_local_view(&actors, LOCAL, context);
+                }
+            }
+            assert_eq!(fingerprint(&serial), fingerprint(&parallel));
+            for (a, b) in serial.rigs.values().zip(parallel.rigs.values()) {
+                for slot in 0..3 {
+                    assert_eq!(
+                        a.variables.number_at(slot).map(f32::to_bits),
+                        b.variables.number_at(slot).map(f32::to_bits)
+                    );
+                }
+                for (left, right) in a.current.iter().zip(&b.current) {
+                    assert_eq!(
+                        left.rotation.map(f32::to_bits),
+                        right.rotation.map(f32::to_bits)
+                    );
+                    assert_eq!(
+                        left.translation_scale.map(f32::to_bits),
+                        right.translation_scale.map(f32::to_bits)
+                    );
+                    assert_eq!(
+                        left.axis_scale.map(f32::to_bits),
+                        right.axis_scale.map(f32::to_bits)
+                    );
+                }
+            }
+        }
+        assert_eq!(parallel.stats().frozen_actors, 0);
+    });
+}
+
+#[test]
+fn distant_direct_clips_stagger_and_wake_on_changed_inputs() {
+    for id in [1, 2] {
+        let mut compiled = crate::test_support::counting_random_compiled("minecraft:test");
+        compiled.rig_bindings[0].pre_animation = None;
+        compiled.rig_bindings[0].initialize = None;
+        let assets =
+            RuntimeEntityAssets::from_compiled(compiled.with_unresolved_admissions()).unwrap();
+        let mut store = ActorAnimationStore::with_assets(Arc::new(assets));
+        let actor = TestActor {
+            runtime_id: id,
+            position: [0., 0., 32.],
+            previous_position: [0., 0., 32.],
+            ..Default::default()
+        };
+        store.insert(1, 0, &actor);
+        let mut actors = HashMap::from([(id, actor)]);
+        let view = near_view();
+        let mut advance = |actors: &HashMap<u64, TestActor>,
+                           view: Option<&ActorAnimationView>,
+                           context: ActorTickContext| {
+            let before = store.stats.evaluated_molang_ops;
+            store.advance_tick(actors, view, None, true, true, |_| context.clone());
+            store.stats.evaluated_molang_ops > before
+        };
+        for tick in 1..=8 + id {
+            let ran = advance(&actors, Some(&view), Default::default());
+            if tick >= 5 {
+                assert_eq!(ran, tick & 1 == id & 1);
+            }
+        }
+        actors
+            .get_mut(&id)
+            .unwrap()
+            .metadata
+            .insert(0, ActorMetadataValue::Flags(2));
+        assert!(advance(&actors, Some(&view), Default::default()));
+        assert!(advance(&actors, Some(&view), Default::default()));
+        assert!(advance(
+            &actors,
+            Some(&view),
+            ActorTickContext {
+                main_hand: Some("minecraft:stick".into()),
+                ..Default::default()
+            }
+        ));
+        actors.get_mut(&id).unwrap().velocity[0] = 1.;
+        assert!(advance(&actors, Some(&view), Default::default()));
+        assert!(advance(&actors, Some(&view), Default::default()));
+        assert!(advance(&actors, None, Default::default()));
     }
 }

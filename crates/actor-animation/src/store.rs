@@ -11,6 +11,7 @@ pub struct ActorAnimationStore {
     pub(super) server_compiler: Option<ServerAnimationCompiler>,
     pub(super) rigs: RigMap,
     pub(super) tick_scratch: TickScratch,
+    pub(super) pending_visuals: schedule::deferred::Pending,
     /// Advances whenever the catalog snapshots and frame samples read may change.
     pub(super) catalog_revision: super::rig_map::Stamp,
     pub(super) skin_preparation: skin::SkinPreparationQueue,
@@ -111,6 +112,7 @@ impl ActorAnimationStore {
             server_compiler: None,
             rigs: RigMap::default(),
             tick_scratch: TickScratch::default(),
+            pending_visuals: Default::default(),
             catalog_revision: super::rig_map::next_revision(),
             skin_preparation: skin::SkinPreparationQueue::default(),
             runtime_to_lifetime: HashMap::new(),
@@ -190,6 +192,7 @@ impl ActorAnimationStore {
         }
         self.rigs.clear();
         self.tick_scratch = TickScratch::default();
+        self.pending_visuals = Default::default();
         self.clip_effects.clear();
         self.skin_preparation = skin::SkinPreparationQueue::default();
         self.prewarm_skin_catalog();
@@ -466,7 +469,11 @@ impl ActorAnimationStore {
     }
 
     /// Both catalog changes and rig changes invalidate a presentation.
-    fn revision(&self, actor: ActorLifetimeId, state: &ActorRigState) -> PresentationRevision {
+    pub(super) fn revision(
+        &self,
+        actor: ActorLifetimeId,
+        state: &ActorRigState,
+    ) -> PresentationRevision {
         PresentationRevision::new(
             actor,
             self.catalog_revision.0,

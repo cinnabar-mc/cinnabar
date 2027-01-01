@@ -41,11 +41,16 @@ impl Default for ControllerJournal {
 }
 
 impl ControllerJournal {
-    pub(crate) fn new(retain_states: bool) -> Self {
-        Self {
-            retain_states,
-            ..Default::default()
+    /// Reuses a retired journal only after its last replay reader has let go.
+    pub(super) fn restart(mut self, retain_states: bool) -> Self {
+        if let Some(events) = Arc::get_mut(&mut self.events) {
+            events.clear();
+        } else if !self.events.is_empty() {
+            self = Self::default();
         }
+        self.retain_states = retain_states;
+        self.weights = Default::default();
+        self
     }
 
     /// Completed transition effects survive presentation gates that skip drawing a subtree.
