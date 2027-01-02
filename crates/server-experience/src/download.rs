@@ -1,7 +1,8 @@
 //! One cancellable download job per granted server session, away from rendering.
 
 use crate::{
-    bundle::VerifiedBundle, cache::BundleCache, negotiation::Grant, policy::MAX_EXPANDED_BYTES,
+    bundle::VerifiedBundle, cache::BundleCache, negotiation::VerifiedOffer,
+    policy::MAX_EXPANDED_BYTES,
 };
 use anyhow::{Result, ensure};
 use std::{path::PathBuf, sync::mpsc};
@@ -14,7 +15,7 @@ pub struct Download {
 
 impl Download {
     /// Sequential downloads bound aggregate connections, archive bytes and expanded data.
-    pub fn start(grant: Grant, cache_root: PathBuf) -> Result<Self> {
+    pub fn start(offer: VerifiedOffer, cache_root: PathBuf) -> Result<Self> {
         let (cancel, mut cancelled) = watch::channel(false);
         let (sender, result) = mpsc::sync_channel(1);
         std::thread::Builder::new()
@@ -33,15 +34,15 @@ impl Download {
                         .await?;
                         let mut bundles = Vec::new();
                         let mut expanded = 0u64;
-                        for offer in &grant.offer.offer.packages {
+                        for package in &offer.offer.packages {
                             ensure!(!*cancelled.borrow(), "download cancelled");
-                            let bytes = if let Some(bytes) = cache.read(&offer.digest)? {
+                            let bytes = if let Some(bytes) = cache.read(&package.digest)? {
                                 bytes
                             } else {
                                 let download = crate::fetch::fetch(
-                                    &offer.url,
-                                    &grant.offer.offer.scope.origins,
-                                    offer.bytes as usize,
+                                    &package.url,
+                                    &offer.offer.scope.origins,
+                                    package.bytes as usize,
                                     None,
                                 );
                                 let bytes = tokio::select! {
@@ -50,13 +51,13 @@ impl Download {
                                     result = download => result?,
                                 };
                                 ensure!(!*cancelled.borrow(), "download cancelled");
-                                cache.publish(&offer.digest, &bytes)?;
+                                cache.publish(&package.digest, &bytes)?;
                                 bytes
                             };
                             let bundle = VerifiedBundle::read(
                                 &bytes,
-                                offer,
-                                &grant.offer.offer.scope,
+                                package,
+                                &offer.offer.scope,
                                 MAX_EXPANDED_BYTES - expanded,
                             )?;
                             expanded = expanded

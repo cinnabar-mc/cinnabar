@@ -274,9 +274,10 @@ fn remembered_scope_requires_reapproval_and_updates_rollback_floor() {
     let mut session = session::Session::default();
     assert!(
         session
-            .discover(&bytes, &value.audience, &mut settings, 0)
+            .discover(&bytes, &value.audience, &mut settings, true, 0)
             .unwrap()
     );
+    session.downloaded(0).unwrap();
     assert!(session.take_outbound().is_some());
     assert_eq!(settings.pins[0].highest_revision, value.revision);
     value.revision -= 1;
@@ -290,6 +291,45 @@ fn remembered_scope_requires_reapproval_and_updates_rollback_floor() {
         settings.decision(&value).unwrap(),
         Some(trust::Decision::Never)
     );
+}
+
+/// A sandboxed mod starts like a resource pack: nothing asks, and only a remembered refusal or the
+/// download's time limit keeps it from the handshake.
+#[test]
+fn an_unasked_offer_downloads_unless_the_player_refused_its_server() {
+    let key = Ed25519KeyPair::from_seed_unchecked(&[7; 32]).unwrap();
+    let value = offer(&key);
+    let marker = negotiation::Marker {
+        server_key: value.server_key.clone(),
+        offer: crypto::sign(&value, crypto::OFFER_DOMAIN, &key).unwrap(),
+    };
+    let bytes = serde_json::to_vec(&marker).unwrap();
+    let mut settings = trust::Settings::default();
+    let discover = |settings: &mut trust::Settings| {
+        let mut session = session::Session::default();
+        let remembered = session
+            .discover(&bytes, &value.audience, settings, false, 5)
+            .unwrap();
+        assert!(!remembered, "nothing was answered, so nothing is saved");
+        session
+    };
+
+    let mut session = discover(&mut settings);
+    assert!(matches!(session.state, session::State::Downloading(_)));
+    assert!(session.take_outbound().is_none(), "the bundles come first");
+    session.downloaded(6).unwrap();
+    assert!(session.take_outbound().is_some());
+    assert!(settings.pins.is_empty());
+
+    let mut slow = discover(&mut settings);
+    slow.tick(5 + session::DOWNLOAD_TIMEOUT_MS);
+    assert!(matches!(slow.state, session::State::Downloading(_)));
+    slow.tick(6 + session::DOWNLOAD_TIMEOUT_MS);
+    assert!(matches!(slow.state, session::State::Disabled));
+
+    settings.remember(&value, trust::Decision::Never).unwrap();
+    let refused = discover(&mut settings);
+    assert!(matches!(refused.state, session::State::Disabled));
 }
 
 #[test]
@@ -433,12 +473,14 @@ fn review_session_snapshots_share_single_use_handshake_authority() {
                 &serde_json::to_vec(&marker).unwrap(),
                 &value.audience,
                 &mut settings,
+                true,
                 0,
             )
             .unwrap();
         session
             .choose(policy::Choice::Once, &mut settings, 0)
             .unwrap();
+        session.downloaded(0).unwrap();
         let session::Control::Hello(hello) =
             serde_json::from_slice(&session.take_outbound().unwrap()).unwrap()
         else {

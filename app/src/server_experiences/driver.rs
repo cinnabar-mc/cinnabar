@@ -27,9 +27,9 @@ pub(super) struct ExperienceService {
     cache_root: PathBuf,
     settings: Option<Settings>,
     generation: u64,
-    attempted: bool,
-    deployment: Option<(String, String)>,
     download: Option<server_experience::download::Download>,
+    /// An allowed mod's verified bundles, until its grant starts them.
+    bundles: Option<Vec<server_experience::bundle::VerifiedBundle>>,
     pub(super) live: Option<super::live::Live>,
     /// The session's items that client parts granted `items` read.
     items: client_ui::ui_runtime::session_data::SessionDataCache,
@@ -44,8 +44,7 @@ impl SessionScoped for ExperienceService {
     /// Stops guest code and the download here, as the ended value is freed later on another thread.
     /// The generation stays old so `drive` still sees the change and clears the consent chrome.
     fn next_session(&mut self) -> Self {
-        self.live = None;
-        self.download = None;
+        self.stop();
         Self {
             settings: self.settings.take(),
             generation: self.generation,
@@ -65,29 +64,19 @@ impl ExperienceService {
             cache_root,
             settings: None,
             generation: 0,
-            attempted: false,
-            deployment: None,
             download: None,
+            bundles: None,
             live: None,
             items: Default::default(),
             hotbar: None,
         }
     }
 
-    /// Drops every old helper and contribution before another signed deployment can run.
-    fn select_deployment(&mut self, grant: &server_experience::negotiation::Grant) -> bool {
-        let selected = (grant.session.clone(), grant.offer.digest.clone());
-        let changed = self
-            .deployment
-            .as_ref()
-            .is_some_and(|previous| previous != &selected);
-        if changed {
-            self.download = None;
-            self.live = None;
-            self.attempted = false;
-        }
-        self.deployment = Some(selected);
-        changed
+    /// Ends the download, and drops the bundles and every running client part.
+    fn stop(&mut self) {
+        self.download = None;
+        self.bundles = None;
+        self.live = None;
     }
 }
 
@@ -196,6 +185,7 @@ impl ExperienceService {
             && self.generation == runtime.session_id()
             && self.live.is_none()
             && self.download.is_none()
+            && self.bundles.is_none()
             && (idle.handled_marker || idle.marker.is_none())
             && !idle.active
             && idle.incoming.is_empty()
@@ -327,10 +317,13 @@ fn drive(
                 service.settings = Some(Settings::load(&service.settings_path));
             }
             if let Some(settings) = service.settings.as_mut() {
-                match extension
-                    .session
-                    .discover(&marker, audience, settings, now_ms)
-                {
+                match extension.session.discover(
+                    &marker,
+                    audience,
+                    settings,
+                    mod_host::helper::developer_mode(),
+                    now_ms,
+                ) {
                     Ok(true) => persist_trust(&mut service, &mut extension.session),
                     Ok(false) => {}
                     Err(error) => {
@@ -393,8 +386,7 @@ fn drive(
     {
         bevy::log::warn!("server experiences stopped: {error}");
         extension.session.disable();
-        service.download = None;
-        service.live = None;
+        service.stop();
     }
     let modal_focus = focused
         && !wants_prompt
@@ -535,7 +527,7 @@ fn drive(
     network.set_experience_enabled(
         matches!(extension.session.state, State::Awaiting(_))
             || matches!(extension.session.state, State::Granted(_))
-                && (service.download.is_some() || service.live.is_some()),
+                && (service.bundles.is_some() || service.live.is_some()),
     );
     if let Some(bytes) = extension.session.take_outbound() {
         let sent = protocol::experience_packet(bytes)
@@ -554,8 +546,7 @@ fn drive(
     ) {
         extension.session.disable();
         extension.active = false;
-        service.download = None;
-        service.live = None;
+        service.stop();
         bevy::log::warn!(%error, "server experience runtime disabled");
     }
     follow_modal(
@@ -567,7 +558,7 @@ fn drive(
         if let Some(live) = service.live.as_mut()
             && live.reject_modal(error, now_ms)
         {
-            extension.session.notice = Some(live.text());
+            extension.session.notice = live.text();
         } else {
             extension.session.disable();
         }
@@ -591,8 +582,7 @@ fn drive(
     }
     if matches!(extension.session.state, State::Disabled) {
         network.set_experience_enabled(false);
-        service.download = None;
-        service.live = None;
+        service.stop();
         extension.active = false;
     }
     if chrome_changed || before != experience_state(extension) {
@@ -696,45 +686,48 @@ fn advance_runtime(
     now_ms: u64,
     drawing: &super::drawing::Frame,
 ) -> anyhow::Result<()> {
-    let State::Granted(grant) = &extension.session.state else {
-        service.download = None;
-        service.live = None;
-        extension.active = false;
-        while extension.pop().is_some() {}
-        return Ok(());
+    let grant = match &extension.session.state {
+        State::Downloading(offer) => {
+            let Some(download) = &service.download else {
+                let offer = offer.clone();
+                service.stop();
+                extension.active = false;
+                while extension.pop().is_some() {}
+                service.download = Some(server_experience::download::Download::start(
+                    offer,
+                    service.cache_root.clone(),
+                )?);
+                return Ok(());
+            };
+            if let Some(result) = download.poll() {
+                service.download = None;
+                service.bundles = Some(result?);
+                extension.session.downloaded(now_ms)?;
+            }
+            return Ok(());
+        }
+        State::Awaiting(_) => return Ok(()),
+        State::Granted(grant) => grant,
+        _ => {
+            service.stop();
+            extension.active = false;
+            while extension.pop().is_some() {}
+            return Ok(());
+        }
     };
-    let context = drawing.context(extension.epoch);
-    let deployment_changed = service.select_deployment(grant);
-    if !service.attempted && context.is_some() {
-        service.attempted = true;
-        network.set_experience_enabled(true);
-        service.download = Some(server_experience::download::Download::start(
-            grant.clone(),
-            service.cache_root.clone(),
-        )?);
-        extension.session.notice =
-            Some("Cinnabar: downloading approved experience. F9: cancel".into());
-    }
-    if let Some(context) = &context
-        && let Some(result) = service
-            .download
-            .as_ref()
-            .and_then(|download| download.poll())
+    if let Some(context) = drawing.context(extension.epoch)
+        && let Some(bundles) = service.bundles.take()
     {
-        service.download = None;
         let client = std::env::current_exe()?;
         service.live = Some(super::live::Live::start(
             grant.clone(),
-            result?,
-            context,
+            bundles,
+            &context,
             now_ms,
             &mod_host::helper::helper_executable(&client),
             &mod_host::helper::media_executable(&client),
         )?);
         extension.active = true;
-    }
-    if deployment_changed {
-        while extension.pop().is_some() {}
     }
     if let Some(live) = &mut service.live {
         while let Some((received_ms, bytes)) = extension.pop() {
@@ -755,7 +748,7 @@ fn advance_runtime(
                 "extension send unavailable"
             );
         }
-        extension.session.notice = Some(live.text());
+        extension.session.notice = live.text();
     }
     Ok(())
 }

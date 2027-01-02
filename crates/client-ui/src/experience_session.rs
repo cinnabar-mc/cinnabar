@@ -69,10 +69,20 @@ impl ExperienceSession {
         Some(entry)
     }
 
-    /// Holds the join on its loading screen while consent can still be asked; never once
-    /// approved, since the server reads the hello only after the client enters the world.
+    /// Whether an allowed mod is downloading, which the loading screen says.
+    pub fn downloading(&self) -> bool {
+        matches!(
+            self.session.state,
+            server_experience::session::State::Downloading(_)
+        )
+    }
+
+    /// Holds the join on its loading screen while consent can still be asked or the mod
+    /// downloads; never during the handshake, since the server reads the hello only after the
+    /// client enters the world.
     pub fn holds_world_entry(&self) -> bool {
         (self.marker.is_some() && !self.handled_marker)
+            || self.downloading()
             || matches!(
                 self.session.state,
                 server_experience::session::State::Offered(_)

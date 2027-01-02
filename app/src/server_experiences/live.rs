@@ -596,7 +596,7 @@ impl<H: Worker> Live<H> {
 
     /// Uses only host-owned status text in the persistent execution indicator; a stopped client
     /// part is named by its bundle id, which the signed manifest bounds.
-    pub(super) fn text(&self) -> String {
+    pub(super) fn text(&self) -> Option<String> {
         let stopped: Vec<String> = self
             .instances
             .iter()
@@ -607,9 +607,11 @@ impl<H: Worker> Live<H> {
             })
             .collect();
         if stopped.is_empty() {
-            return "Cinnabar: server code running. F9: disable".into();
+            // Sandboxed mods run as quietly as a resource pack; the status only heads guest text.
+            return (mod_host::helper::developer_mode() || !self.labels().is_empty())
+                .then(|| "Cinnabar: server code running. F9: disable".into());
         }
-        format!("{} F9: disable server code", stopped.join(" "))
+        Some(format!("{} F9: disable server code", stopped.join(" ")))
     }
 
     /// Limits remote text separately from the trusted execution indicator.

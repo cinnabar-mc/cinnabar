@@ -226,7 +226,7 @@ fn count_and_byte_overflow_stop_only_the_affected_part() {
         }
         assert_eq!(live.instances["bundle0"].stopped, Some(STOPPED_AT_OVERFLOW));
         assert!(live.instances["bundle1"].helper.is_some());
-        assert!(live.text().contains(STOPPED_AT_OVERFLOW));
+        assert!(live.text().unwrap().contains(STOPPED_AT_OVERFLOW));
         assert_eq!(pending_messages(&live, "bundle1"), 1);
         assert!(live.instances["bundle0"].queue.entries.is_empty());
         enqueue(&mut live, sequence + 1, 1, "bundle1.registry", "confirmed");
@@ -460,5 +460,9 @@ fn registry_mismatch_stops_waiting_callbacks_with_a_visible_diagnostic() {
     assert!(instance.waiting_for.is_none());
     assert!(instance.queue.entries.is_empty());
     assert!(instance.strikes.is_empty());
-    assert!(live.text().contains(experience_sdk::REGISTRY_MISMATCH));
+    assert!(
+        live.text()
+            .unwrap()
+            .contains(experience_sdk::REGISTRY_MISMATCH)
+    );
 }

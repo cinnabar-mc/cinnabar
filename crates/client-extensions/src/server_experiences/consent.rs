@@ -6,7 +6,9 @@ use server_experience::session::State;
 /// offer prompts, over whatever is on screen: the join holds its loading screen meanwhile.
 pub fn chrome(session: &server_experience::session::Session) -> (Option<String>, bool) {
     let text = match &session.state {
-        State::Inert | State::Disabled => return (None, false),
+        State::Inert | State::Disabled | State::Downloading(_) | State::Awaiting(_) => {
+            return (None, false);
+        }
         State::Offered(offer) => {
             let packages = offer
                 .offer
@@ -50,10 +52,7 @@ pub fn chrome(session: &server_experience::session::Session) -> (Option<String>,
                 offer.offer.fallback,
             )
         }
-        State::Awaiting(_) => "Cinnabar: verifying server experience. F9: disable".into(),
-        State::Granted(_) => session.notice.clone().unwrap_or_else(|| {
-            "Cinnabar: experience approved; runtime unavailable. F9: disable".into()
-        }),
+        State::Granted(_) => return (session.notice.clone(), false),
     };
     (Some(text), matches!(session.state, State::Offered(_)))
 }
@@ -62,7 +61,7 @@ pub fn chrome(session: &server_experience::session::Session) -> (Option<String>,
 pub fn can_disable(state: &State) -> bool {
     matches!(
         state,
-        State::Offered(_) | State::Awaiting(_) | State::Granted(_)
+        State::Offered(_) | State::Downloading(_) | State::Awaiting(_) | State::Granted(_)
     )
 }
 

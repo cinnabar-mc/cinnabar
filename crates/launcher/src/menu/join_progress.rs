@@ -13,6 +13,7 @@ pub fn loading_words(stage: ui::LoadingStage, tr: &impl Fn(&str, &str) -> String
             ),
             tr("progressScreen.message.locating", "Locating server"),
         ],
+        ui::LoadingStage::DownloadingMod => ["Downloading mod".into(), String::new()],
         ui::LoadingStage::BuildingTerrain | ui::LoadingStage::ChangingDimension => [
             tr("progressScreen.generating", "Generating World"),
             tr("progressScreen.message.building", "Building terrain"),
