@@ -149,6 +149,17 @@ fn long_else_if_chains_are_rejected() {
     assert!(error.contains("else branches"), "{error}");
 }
 
+/// WGSL ends a line comment at each of these, so the parser reads what follows.
+#[test]
+fn line_comments_hide_nothing_after_any_wgsl_line_break() {
+    for end in [
+        '\n', '\u{b}', '\u{c}', '\r', '\u{85}', '\u{2028}', '\u{2029}',
+    ] {
+        let error = compose(&format!("//{end}{}", else_chain(450)), false).unwrap_err();
+        assert!(error.contains("else branches"), "{end:?}: {error}");
+    }
+}
+
 #[test]
 fn oversized_values_are_rejected() {
     for case in [
