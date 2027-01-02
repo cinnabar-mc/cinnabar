@@ -87,13 +87,12 @@ impl PlayerInventoryLedger {
         };
         let storage = self.storage.as_ref().expect("ordinary window observed");
         let kind = storage.kind;
-        let closing = storage.closing;
         let index = usize::from(slot);
         let cell = if kind.is_ui_backed() {
             ordinary_ui_cell(kind, index)
         } else {
             if matches
-                && !closing
+                && !storage.closing
                 && (self.confirmed.storage_len() == 0 || storage.sized_by_slots)
                 && let Some(target) = initial_generic_storage_len(kind, index)
             {
@@ -104,9 +103,7 @@ impl PlayerInventoryLedger {
             }
             Some(Cell::Storage(slot))
         };
-        if !matches
-            || closing
-            || !cell.is_some_and(|cell| self.set_authoritative_cell(cell, Held::new(stack)))
+        if !matches || !cell.is_some_and(|cell| self.set_authoritative_cell(cell, Held::new(stack)))
         {
             self.note_unrouted_container();
         } else if !kind.is_ui_backed()

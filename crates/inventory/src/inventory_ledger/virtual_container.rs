@@ -15,7 +15,7 @@ use super::{
 
 /// Whether `window_id` is a valid non-fixed container window for a virtual container.
 const fn valid_virtual_window_id(window_id: i32) -> bool {
-    matches!(window_id, -128..=-2 | 1..=254)
+    matches!(window_id, -128..=-1 | 1..=255)
         && !matches!(
             window_id,
             protocol::OFFHAND_WINDOW_ID
