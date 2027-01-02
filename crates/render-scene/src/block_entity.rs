@@ -59,6 +59,12 @@ struct CulledHolder {
 }
 
 impl CulledItemPlacementsResource {
+    /// A camera change affects visibility only when a holder was actually culled.
+    #[must_use]
+    pub fn same_visibility(&self, other: &Self) -> bool {
+        (self.holders.is_empty() && other.holders.is_empty()) || self == other
+    }
+
     /// Forgets every culled item and starts culling for `clip_from_world`.
     pub fn begin(&mut self, clip_from_world: Option<Mat4>) {
         self.clip_from_world = clip_from_world;
@@ -106,8 +112,12 @@ mod tests {
         let turned = Mat4::from_translation(glam::Vec3::X * -5.0);
         let mut culled = CulledItemPlacementsResource::default();
         culled.begin(Some(camera));
+        let mut empty = CulledItemPlacementsResource::default();
+        empty.begin(Some(moved));
+        assert!(culled.same_visibility(&empty));
         let (occluded, outside) = (1, 4);
         culled.cull(occluded..occluded + 1, [-0.5, -0.5, 0.2], [0.5, 0.5, 0.8]);
+        assert!(!culled.same_visibility(&empty));
         culled.cull(outside..outside + 2, [4.5, -0.5, 0.2], [5.5, 0.5, 0.8]);
         for (view, hidden) in [
             (Some(camera), &[1, 4, 5][..]),

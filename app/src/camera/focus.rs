@@ -61,6 +61,14 @@ pub(crate) struct WarpMotionCarry {
 
 impl session_scope::ProcessScoped for WarpMotionCarry {}
 
+/// A recentering warp needs the normal focus system to correct the next mouse delta.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn warp_pending(world: &bevy::prelude::World) -> bool {
+    world
+        .get_resource::<WarpMotionCarry>()
+        .is_some_and(|warp| warp.pending != Some(Vec2::ZERO))
+}
+
 impl Default for WarpMotionCarry {
     fn default() -> Self {
         Self {

@@ -541,6 +541,36 @@ fn a_complete_unordered_tap_releases_a_server_started_use() {
     );
 }
 
+#[test]
+fn pre_physics_handoff_wakes_on_ticks_and_between_tick_server_writes() {
+    let (mut world, _captured) = bow_world(false);
+    let due = crate::item_use::adoption_due;
+    assert!(world.run_system_cached(due).unwrap());
+    world
+        .resource_mut::<Time<Real>>()
+        .advance_by(std::time::Duration::ZERO);
+    assert!(!world.run_system_cached(due).unwrap());
+    world
+        .resource_mut::<LocalPhysicsController>()
+        .apply_server_movement_flags(
+            0,
+            client_world::MovementFlagUpdate {
+                using_item: Some(true),
+                ..Default::default()
+            },
+        );
+    assert!(world.run_system_cached(due).unwrap());
+    world
+        .run_system_cached(crate::item_use::adopt_server_item_use)
+        .unwrap();
+    assert!(world.resource::<ItemUseRuntime>().has_server_using_item());
+    assert!(!world.run_system_cached(due).unwrap());
+    world
+        .resource_mut::<Time<Real>>()
+        .advance_by(simulation_clock::TICK_DURATION);
+    assert!(world.run_system_cached(due).unwrap());
+}
+
 /// An idle handoff must notice the first server flag and a subsequent stop without a tick.
 #[test]
 fn idle_ordered_handoff_wakes_for_server_flags_and_stops() {

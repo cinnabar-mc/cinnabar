@@ -189,8 +189,9 @@ fn production_update_schedule_initializes_without_dependency_cycles() {
 /// settle the server's aim assistance before the frame's ticks read the last drawn ray.
 /// One world-ingress check replaces four registry checks. Unordered input, hidden menus,
 /// two audio paths and the two late session handlers each have a wake condition.
+/// One activity sample and one shared condition cover tick-driven presentation.
 const FRAME_DISPATCH_BUDGET: [(&str, usize, usize); 2] =
-    [("Update", 152, 14), ("PostUpdate", 1, 0)];
+    [("Update", 153, 15), ("PostUpdate", 1, 0)];
 
 #[test]
 fn client_frame_dispatch_stays_within_its_budget() {

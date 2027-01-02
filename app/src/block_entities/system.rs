@@ -1,10 +1,12 @@
 //! The per-frame system, carrier loading and the caches behind them.
 
 use bevy::platform::collections::HashMap;
-use bevy::prelude::IntoScheduleConfigs;
-use std::{path::Path, sync::Arc};
+use bevy::prelude::{DetectChanges, IntoScheduleConfigs};
+use std::sync::Arc;
 
-use assets::{RuntimeBlockEntityAssets, RuntimeFontCatalog};
+#[cfg(test)]
+use assets::RuntimeBlockEntityAssets;
+use assets::RuntimeFontCatalog;
 use bevy::prelude::{
     App, Has, Mat4, Projection, Query, Real, Res, ResMut, Resource, Time, Transform, Update, Vec3,
     With,
@@ -46,6 +48,8 @@ mod beacon;
 #[cfg(test)]
 mod beacon_tests;
 mod bed;
+mod carrier;
+pub(crate) use carrier::{block_entity_scene, load_block_entity_carrier};
 mod bell_rings;
 mod piston_arms;
 use bell_rings::{BELL_RING_EVENT_TYPE, bell_elapsed, prune_bell_rings};
@@ -57,60 +61,13 @@ mod dragon_death;
 mod held_culling_tests;
 mod loyalty_ropes;
 mod maps;
+mod occlusion;
 mod placement;
 mod portals;
 use placement::{held_placement, overlay_item_placements};
 
 #[cfg(test)]
 mod beacon_tint_tests;
-
-/// Reads the optional block-entity carrier next to the world carrier, which the block-entity
-/// scene and worn heads share; on absence or corruption logs once and returns `None`.
-pub(crate) fn load_block_entity_carrier(
-    world_asset_path: &Path,
-) -> Option<Arc<RuntimeBlockEntityAssets>> {
-    let path = world_asset_path.with_file_name(BLOCK_ENTITY_ASSETS_FILENAME);
-    let bytes = match diagnostics::bounded_file::read(
-        &path,
-        assets::MAX_BLOCK_ENTITY_CARRIER_BYTES as u64,
-    ) {
-        Ok(bytes) => bytes,
-        Err(error) => {
-            bevy::log::warn!(
-                "block-entity carrier {} unavailable ({error}); block-entity models, sign text, break cracks and worn heads are not drawn; rebuild with: make block-entity-assets",
-                path.display()
-            );
-            return None;
-        }
-    };
-    match RuntimeBlockEntityAssets::decode(&bytes) {
-        Ok(assets) => {
-            bevy::log::info!(
-                "loaded block-entity carrier from {} ({} textures, atlas {:?})",
-                path.display(),
-                assets.placements().len(),
-                assets.atlas_size()
-            );
-            Some(Arc::new(assets))
-        }
-        Err(error) => {
-            bevy::log::warn!(
-                "block-entity carrier {} is invalid ({error}); block-entity models, sign text, break cracks and worn heads are not drawn; rebuild with: make block-entity-assets",
-                path.display()
-            );
-            None
-        }
-    }
-}
-
-/// A scene drawing `assets`, or nothing without them.
-pub(crate) fn block_entity_scene(assets: Option<&RuntimeBlockEntityAssets>) -> BlockEntityScene {
-    let mut scene = BlockEntityScene::default();
-    if let Some(assets) = assets {
-        scene.install_assets(assets);
-    }
-    scene
-}
 
 /// The UI font used to rasterize sign text.
 #[derive(Resource)]
@@ -133,6 +90,7 @@ pub(crate) struct BlockEntityRuntime {
     settled: Option<columns::ColumnWindow>,
     active_columns: Vec<ChunkKey>,
     frustum: culling::Frustum,
+    occlusion: occlusion::Occlusion,
     frame: u64,
     blocks: HashMap<u32, Option<Arc<BlockInfo>>>,
     layouts: TextLayoutCache,
@@ -141,12 +99,14 @@ pub(crate) struct BlockEntityRuntime {
     piston_motions: HashMap<[i32; 3], piston_arms::PistonMotion>,
     /// Framed map ids seen this frame without an image.
     missing_maps: Vec<i64>,
+    /// Keep scanning while camera distance can admit a framed map request.
+    has_maps: bool,
     /// Session and dimension the runtime-id keyed caches were filled from.
     session: Option<(u64, i32)>,
     beam_source: Option<(Arc<assets::RuntimeAssets>, Option<protocol::DimensionRange>)>,
     /// Enchanting-table books, ticked like the native block actor.
     books: books::TableBooks,
-    /// This frame's submissions, kept empty between frames so their buffer is reused.
+    /// The previous ordered block submissions, overwritten in place as admission changes.
     submissions: Vec<BlockEntitySubmission>,
 }
 
@@ -175,6 +135,7 @@ impl BlockEntityRuntime {
             settled: None,
             active_columns: Vec::new(),
             frustum: Default::default(),
+            occlusion: Default::default(),
             frame: 0,
             blocks: HashMap::new(),
             layouts: TextLayoutCache::new(TEXT_CACHE_ENTRIES, TEXT_CACHE_BYTES),
@@ -182,6 +143,7 @@ impl BlockEntityRuntime {
             bell_rings: HashMap::new(),
             piston_motions: HashMap::new(),
             missing_maps: Vec::new(),
+            has_maps: false,
             session: None,
             beam_source: None,
             books: books::TableBooks::default(),
@@ -204,6 +166,7 @@ impl BlockEntityRuntime {
         {
             self.beam_source = Some((Arc::clone(assets), range));
             self.columns.clear();
+            self.occlusion = Default::default();
             self.settled = None;
             self.blocks.clear();
         }
@@ -302,16 +265,21 @@ pub(crate) fn update_block_entity_scene(
     view: Res<LocalViewPose>,
     ui: Res<UiRuntimeResource>,
     time: Res<Time<Real>>,
+    mut visual: crate::game_frame::non_tick::VisualClock,
     font: Res<BlockEntityFont>,
     mut runtime: ResMut<BlockEntityRuntime>,
     mut scene: ResMut<render_scene::BlockEntitySceneResource>,
     mut frame: ResMut<render_scene::BlockEntityFrameResource>,
-    mut placements: ResMut<render_scene::StaticItemPlacementsResource>,
-    mut culled_placements: ResMut<render_scene::CulledItemPlacementsResource>,
+    mut placements: placement::Placements,
     profiler: Option<Res<render_scene::RuntimeStageProfiler>>,
     cave: Option<Res<CaveVisibilityCache>>,
     settings: Option<Res<client_presentation::camera::CameraSettingsAuthority>>,
 ) {
+    let wake =
+        scene.is_changed() || scene.has_assets() && (runtime.settled.is_none() || runtime.has_maps);
+    let Some(delta) = visual.advance(time.delta(), wake) else {
+        return;
+    };
     let camera = camera.single().ok();
     let entity_distance = settings
         .map(|settings| settings.actor_distance())
@@ -337,9 +305,9 @@ pub(crate) fn update_block_entity_scene(
     };
     let Some(stream) = client_world.stream() else {
         runtime.bind_session(None);
-        placements.0.0.clear();
-        culled_placements.begin(None);
-        frame.0 = scene.update(clock, &[], &[]).clone();
+        placements.begin(None);
+        placements.publish();
+        render_scene::BlockEntityFrameResource::publish(&mut frame, scene.update(clock, &[], &[]));
         return;
     };
     let runtime = &mut *runtime;
@@ -361,10 +329,24 @@ pub(crate) fn update_block_entity_scene(
     let store = stream.collision_store();
     let mode = stream.network_id_mode();
     let eye = view.eye_translation();
-    let delta = time.delta_secs();
+    let delta = delta.as_secs_f32();
     let camera_position = camera.map(|(transform, ..)| transform.translation);
+    let eye_column = [eye.x, eye.z].map(|axis| (axis / SUB_CHUNK_SIDE as f32).floor() as i32);
+    let chunk_range = |center: f32| {
+        ((center - SCAN_RADIUS_BLOCKS) / SUB_CHUNK_SIDE as f32).floor() as i32
+            ..=((center + SCAN_RADIUS_BLOCKS) / SUB_CHUNK_SIDE as f32).floor() as i32
+    };
+    let window = columns::ColumnWindow {
+        terrain: store.content_revision(),
+        columns: [chunk_range(eye.x), chunk_range(eye.z)],
+        eye_column,
+    };
+    // A settled window has no stale column to select, so selecting would change nothing.
+    let reuse = runtime.settled.as_ref() == Some(&window);
     // A shader pack draws the same models into its shadow map, where unseen ones still cast.
-    let culled_camera = camera.filter(|&(.., shader_pack)| !shader_pack);
+    let culled_camera = camera.filter(|&(.., shader_pack)| {
+        !shader_pack && (!reuse || !runtime.active_columns.is_empty())
+    });
     let clip_from_world = culled_camera.map(|(transform, projection, _)| {
         projection.get_clip_from_view() * transform.to_matrix().inverse()
     });
@@ -382,7 +364,7 @@ pub(crate) fn update_block_entity_scene(
     let mut frustum = std::mem::take(&mut runtime.frustum);
     frustum.begin(clip_from_world);
     let mut work = culling::BlockEntityWork::default();
-    let mut occlusion_budget = meshing::occlusion::OcclusionBudget::default();
+    runtime.occlusion.begin();
     let occlusion_eye = culled_camera
         .zip(clip_from_world)
         .and_then(|((transform, ..), matrix)| {
@@ -431,29 +413,24 @@ pub(crate) fn update_block_entity_scene(
         });
 
     runtime.books.begin(clock.ticks);
-    let readers = || book_readers(stream, eye);
+    let context = FrameContext {
+        stream,
+        collisions: &collisions,
+        eye,
+        delta_seconds: delta,
+        now_seconds,
+        font: &font.0,
+        readers: &|| book_readers(stream, eye),
+    };
     let mut submissions = std::mem::take(&mut runtime.submissions);
+    let mut submitted = 0;
     runtime.frame = runtime.frame.wrapping_add(1);
     let frame_stamp = runtime.frame;
     // Moved out so `resolve` can borrow a template while mutating the rest of the runtime.
     let mut scans = std::mem::take(&mut runtime.columns);
-    let mut held = std::mem::take(&mut placements.0.0);
-    held.clear();
-    culled_placements.begin(clip_from_world);
+    let (held, culled_placements) = placements.begin(clip_from_world);
     runtime.lids.begin();
     let mut rescans_left = columns::MAX_COLUMN_RESCANS_PER_FRAME;
-    let eye_column = [eye.x, eye.z].map(|axis| (axis / SUB_CHUNK_SIDE as f32).floor() as i32);
-    let chunk_range = |center: f32| {
-        ((center - SCAN_RADIUS_BLOCKS) / SUB_CHUNK_SIDE as f32).floor() as i32
-            ..=((center + SCAN_RADIUS_BLOCKS) / SUB_CHUNK_SIDE as f32).floor() as i32
-    };
-    let window = columns::ColumnWindow {
-        terrain: store.content_revision(),
-        columns: [chunk_range(eye.x), chunk_range(eye.z)],
-        eye_column,
-    };
-    // A settled window has no stale column to select, so selecting would change nothing.
-    let reuse = runtime.settled.as_ref() == Some(&window);
     let selected = if reuse {
         Default::default()
     } else {
@@ -464,6 +441,9 @@ pub(crate) fn update_block_entity_scene(
             }))
     };
     let mut settled = true;
+    if !reuse {
+        runtime.has_maps = false;
+    }
     let active = reuse.then(|| std::mem::take(&mut runtime.active_columns));
     runtime.active_columns.clear();
     #[cfg(feature = "tracy")]
@@ -542,25 +522,39 @@ pub(crate) fn update_block_entity_scene(
                 continue;
             };
             settled &= scan.is_current(chunk);
+            runtime.has_maps |= scan.entities.iter().any(|entity| {
+                matches!(
+                    entity.template.as_ref(),
+                    Some(Template::ItemFrame {
+                        map_id: Some(_),
+                        ..
+                    })
+                )
+            });
             scan.seen_frame = frame_stamp;
             if scan.active() {
                 runtime.active_columns.push(chunk_key);
             }
             scans.entry(chunk_key).or_insert(scan)
         };
-        portals::submit(
-            &mut submissions,
-            scan.portals(),
-            eye,
-            |kind, block| {
-                let bounds = culling::kind_bounds(&scene, kind, block);
-                work.admit(culling.as_ref(), &mut frustum, bounds)
-            },
-            |position| stream.light_level_at(position),
-        );
+        if scan.has_portals {
+            submissions.truncate(submitted);
+            portals::submit(
+                &mut submissions,
+                scan.portals(),
+                eye,
+                |kind, block| {
+                    let bounds = culling::kind_bounds(&scene, kind, block);
+                    work.admit(culling.as_ref(), &mut frustum, bounds)
+                },
+                |position| stream.light_level_at(position),
+            );
+            submitted = submissions.len();
+        }
         let mut full = false;
-        for entity in &scan.entities {
-            if submissions.len() >= MAX_SUBMISSIONS {
+        let mut light_revision = None;
+        for entity in &mut scan.entities {
+            if submitted >= MAX_SUBMISSIONS {
                 full = true;
                 break;
             }
@@ -582,24 +576,20 @@ pub(crate) fn update_block_entity_scene(
             {
                 #[cfg(feature = "tracy")]
                 let _zone = bevy::log::info_span!("block_entity.occlusion").entered();
-                hidden = stream.terrain_hides_box(
-                    &mut occlusion_budget,
-                    eye,
-                    bounds.low,
-                    bounds.high,
-                    |_, key| cave.is_visible(key) && cave.rendered.contains_key(&key),
-                );
+                hidden = runtime.occlusion.hides(stream, cave, eye, bounds);
                 work.prepared -= u32::from(hidden);
             }
-            let context = FrameContext {
-                stream,
-                collisions: &collisions,
-                eye,
-                delta_seconds: delta,
-                now_seconds,
-                font: &font.0,
-                readers: &readers,
-            };
+            let mut revision =
+                || columns::center_revision(center, chunk_key, &mut light_revision, stream);
+            if matches!(template, Template::Static(_)) {
+                if hidden {
+                    continue;
+                }
+                if reuse && entity.retains(submissions.get(submitted), revision()) {
+                    submitted += 1;
+                    continue;
+                }
+            }
             let first_held = held.len();
             let kind = if hidden && matches!(template, Template::Beacon { .. }) {
                 None
@@ -624,7 +614,7 @@ pub(crate) fn update_block_entity_scene(
                     &context,
                     runtime,
                     &mut scene,
-                    &mut held,
+                    held,
                     hidden,
                 )
             };
@@ -645,16 +635,24 @@ pub(crate) fn update_block_entity_scene(
                         stream.light_level_at(position)
                     })
                 } else {
-                    let sample =
-                        piston_arms::light_sample(&kind, [x, y, z]).unwrap_or(center.to_array());
-                    let (block_light, sky_light) = stream.light_level_at(sample);
+                    let (block_light, sky_light) = if let Some(sample) =
+                        piston_arms::light_sample(&kind, [x, y, z])
+                    {
+                        stream.light_level_at(sample)
+                    } else {
+                        entity.center_light(revision(), || stream.light_level_at(center.to_array()))
+                    };
                     model_light(&kind, block_light, sky_light)
                 };
-                submissions.push(BlockEntitySubmission {
-                    block: [x, y, z],
-                    light,
-                    kind,
-                });
+                columns::write_submission(
+                    &mut submissions,
+                    &mut submitted,
+                    BlockEntitySubmission {
+                        block: [x, y, z],
+                        light,
+                        kind,
+                    },
+                );
             }
         }
         if full {
@@ -664,6 +662,7 @@ pub(crate) fn update_block_entity_scene(
     }
     #[cfg(feature = "tracy")]
     drop(prepare_zone);
+    runtime.occlusion.finish();
     frustum.finish();
     runtime.frustum = frustum;
     runtime.lids.finish();
@@ -682,8 +681,7 @@ pub(crate) fn update_block_entity_scene(
             .filter(|cue| cue.event_type == BELL_RING_EVENT_TYPE)
             .map(|cue| cue.sequence)
     });
-    #[cfg(feature = "tracy")]
-    let before_global = submissions.len();
+    submissions.truncate(submitted);
     // An effect drawn from an entity hides with it.
     let near = |owner| owner_is_near(owner, camera_position, entity_distance);
     let authority = stream.authority();
@@ -716,17 +714,17 @@ pub(crate) fn update_block_entity_scene(
         camera_position,
         light,
     );
-    placements.0.0 = held;
+    placements.publish();
     // Profiler-only spans: an enabled span is formatted for the log on every frame.
     #[cfg(feature = "tracy")]
-    let global = (submissions.len() - before_global) as u32;
+    let global = (submissions.len() - submitted) as u32;
     #[cfg(feature = "tracy")]
     let _zone = bevy::log::info_span!(
         "block_entity.scene_update",
         candidates = work.candidates + global,
         prepared = work.prepared + global,
         hidden_by_visibility = work.candidates - work.prepared,
-        probes = meshing::occlusion::ENTITY_OCCLUSION_PROBES - occlusion_budget.remaining(),
+        probes = meshing::occlusion::ENTITY_OCCLUSION_PROBES - runtime.occlusion.remaining(),
         submitted = submissions.len()
     )
     .entered();
@@ -734,7 +732,7 @@ pub(crate) fn update_block_entity_scene(
         &mut frame,
         scene.update(clock, &cracks, &submissions),
     );
-    submissions.clear();
+    submissions.truncate(submitted);
     runtime.submissions = submissions;
 }
 

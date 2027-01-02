@@ -147,6 +147,8 @@ impl Plugin for FlyCameraPlugin {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use focus::warp_pending;
 pub(crate) use focus::{mouse_input_active, update_cursor_capture};
 
 #[cfg(test)]

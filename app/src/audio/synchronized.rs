@@ -16,6 +16,12 @@ pub(crate) fn drain_actor_audio(
     mut messages: MessageWriter<SequencedAudioEvent>,
     profiler: Option<Res<render_scene::RuntimeStageProfiler>>,
 ) {
+    if world
+        .stream()
+        .is_none_or(|stream| stream.authority().committed_audio_count() == 0)
+    {
+        return;
+    }
     let _timer = profiler
         .as_deref()
         .map(|profiler| profiler.time(render_scene::RuntimeStage::Audio));

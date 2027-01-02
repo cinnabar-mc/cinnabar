@@ -7,14 +7,20 @@ use client_presentation::actor_publication::{RemoteEmote, RemoteHat, RemoteHats}
 use client_ui::ui_runtime::UiRuntime;
 use cosmetics::emotes::Item;
 use launcher_host::launcher_account::LauncherAccount;
-use std::{collections::HashMap, time::Duration};
+use std::{collections::HashMap, sync::Arc, time::Duration};
 
 const _: () =
     assert!(render_model::MAX_RENDERED_PLAYERS <= bridge::contract::CINNABAR_API_MAX_LOOKUP_XUIDS);
 
-#[derive(PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
+enum Identity {
+    Xuid(Arc<str>),
+    Uuid([u8; 16]),
+}
+
+#[derive(Clone, PartialEq, Eq)]
 struct Peer {
-    identity: String,
+    identity: Identity,
     runtime_id: u64,
     spawn_revision: u64,
 }
@@ -27,8 +33,12 @@ pub(crate) struct State {
     playback: Option<(Item, u64)>,
     cosmetics: Vec<cosmetics::Item>,
     peers: Vec<Peer>,
+    nearby: Vec<(f32, Peer)>,
+    xuids: Vec<String>,
+    uuids: Vec<String>,
     by_identity: HashMap<String, usize>,
     resolved: Option<Resolved>,
+    last_updates: Updates,
 }
 
 struct Resolved {
@@ -38,22 +48,52 @@ struct Resolved {
 }
 
 /// Presentation observations resolved to the current world actor lifetimes.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct Updates {
     pub emotes: Vec<RemoteEmote>,
     pub hats: RemoteHats,
 }
 
 impl State {
+    /// Orders only the subscribed prefix. The runtime ID makes distance ties deterministic.
+    fn publish_nearby(&mut self) {
+        let order = |(a, pa): &(f32, Peer), (b, pb): &(f32, Peer)| {
+            a.total_cmp(b).then(pa.runtime_id.cmp(&pb.runtime_id))
+        };
+        if self.nearby.len() > render_model::MAX_RENDERED_PLAYERS {
+            self.nearby
+                .select_nth_unstable_by(render_model::MAX_RENDERED_PLAYERS, order);
+            self.nearby.truncate(render_model::MAX_RENDERED_PLAYERS);
+        }
+        self.nearby.sort_unstable_by(order);
+        let peers = self.nearby.iter().map(|(_, peer)| peer);
+        if !peers.clone().eq(&self.peers) {
+            self.set_peers(peers.cloned().collect());
+        }
+        self.nearby.clear();
+    }
+
     /// Changing nearby identities or spawn lifetimes invalidates their slot bindings.
     fn set_peers(&mut self, peers: Vec<Peer>) {
         if self.peers != peers {
             self.by_identity.clear();
+            self.xuids.clear();
+            self.uuids.clear();
             for (index, peer) in peers.iter().enumerate() {
-                self.by_identity
-                    .entry(peer.identity.clone())
-                    .or_insert(index);
+                let (id, list) = match &peer.identity {
+                    Identity::Xuid(xuid) => (xuid.to_string(), &mut self.xuids),
+                    Identity::Uuid(uuid) => {
+                        (uuid::Uuid::from_bytes(*uuid).to_string(), &mut self.uuids)
+                    }
+                };
+                if let std::collections::hash_map::Entry::Vacant(slot) = self.by_identity.entry(id)
+                {
+                    list.push(slot.key().clone());
+                    slot.insert(index);
+                }
             }
+            self.xuids.sort_unstable();
+            self.uuids.sort_unstable();
             self.peers = peers;
             self.resolved = None;
         }
@@ -121,6 +161,32 @@ pub(super) fn exchange(
     account: Option<&LauncherAccount>,
     time: &Time<Real>,
     state: &mut State,
+    reuse: bool,
+) -> Updates {
+    if reuse
+        && state.session == stream.map(|stream| stream.authority().actor_session_id())
+        && cosmetics == state.cosmetics
+        && state.playback
+            == ui
+                .and_then(|ui| ui.emotes().playback())
+                .map(|clip| (clip.emote, clip.revision))
+        && account.is_some()
+    {
+        return state.last_updates.clone();
+    }
+    let updates = refresh(stream, ui, cosmetics, account, time, state);
+    state.last_updates.clone_from(&updates);
+    updates
+}
+
+/// Resolves the latest remote loadouts and emotes against live spawn revisions.
+fn refresh(
+    stream: Option<&WorldStream>,
+    ui: Option<&UiRuntime>,
+    cosmetics: &[cosmetics::Item],
+    account: Option<&LauncherAccount>,
+    time: &Time<Real>,
+    state: &mut State,
 ) -> Updates {
     let Some(account) = account else {
         cosmetics::set_ownership("", &[]);
@@ -145,18 +211,17 @@ pub(super) fn exchange(
             .authority()
             .actor(stream.local_player_runtime_id())
             .map_or([0.0; 3], |actor| actor.position);
-        let mut nearby: Vec<_> = stream
-            .authority()
-            .remote_actors()
-            .filter_map(|actor| {
+        state
+            .nearby
+            .extend(stream.authority().remote_actors().filter_map(|actor| {
                 let protocol::ActorKind::Player { uuid, .. } = &actor.kind else {
                     return None;
                 };
                 let profile = stream.authority().actor_player_profile(actor.runtime_id)?;
                 let identity = if bridge::valid_cinnabar_xuid(&profile.xuid) {
-                    profile.xuid.to_string()
+                    Identity::Xuid(Arc::clone(&profile.xuid))
                 } else {
-                    uuid::Uuid::from_bytes(*uuid).to_string()
+                    Identity::Uuid(*uuid)
                 };
                 let distance: f32 = actor
                     .position
@@ -172,16 +237,8 @@ pub(super) fn exchange(
                         spawn_revision: actor.spawn_revision,
                     },
                 ))
-            })
-            .collect();
-        nearby.sort_by(|(a, pa), (b, pb)| a.total_cmp(b).then(pa.runtime_id.cmp(&pb.runtime_id)));
-        state.set_peers(
-            nearby
-                .into_iter()
-                .take(render_model::MAX_RENDERED_PLAYERS)
-                .map(|(_, peer)| peer)
-                .collect(),
-        );
+            }));
+        state.publish_nearby();
         state.refreshed = Some(now);
     }
     let playback = stream.and(ui).and_then(|ui| ui.emotes().playback());
@@ -193,15 +250,6 @@ pub(super) fn exchange(
             .reported
             .is_none_or(|last| now.saturating_sub(last) >= Duration::from_millis(100))
     {
-        let (mut xuids, mut uuids): (Vec<String>, Vec<String>) = state
-            .peers
-            .iter()
-            .map(|peer| peer.identity.clone())
-            .partition(|id| bridge::valid_cinnabar_xuid(id));
-        xuids.sort_unstable();
-        xuids.dedup();
-        uuids.sort_unstable();
-        uuids.dedup();
         account.set_shared_players(
             session.unwrap_or(0),
             CinnabarPlayerState {
@@ -212,8 +260,8 @@ pub(super) fn exchange(
                         item_id: item.id().to_owned(),
                     })
                     .collect(),
-                xuids,
-                uuids,
+                xuids: state.xuids.clone(),
+                uuids: state.uuids.clone(),
                 emote_id: playback.map_or_else(String::new, |clip| clip.emote.id().to_owned()),
                 elapsed_ms: playback.map_or(0, |clip| {
                     u32::try_from(
@@ -269,7 +317,7 @@ mod tests {
     fn peer_aliases_and_duplicates_preserve_distance_order() {
         let mut state = State::default();
         let peer = |identity: &str, runtime_id| Peer {
-            identity: identity.into(),
+            identity: Identity::Xuid(identity.into()),
             runtime_id,
             spawn_revision: 1,
         };
@@ -282,11 +330,55 @@ mod tests {
     }
 
     #[test]
+    fn nearby_prefix_matches_full_distance_order_and_reuses_unchanged_subscriptions() {
+        let mut state = State::default();
+        let input = (1..=render_model::MAX_RENDERED_PLAYERS as u64 + 4)
+            .rev()
+            .map(|id| {
+                (
+                    (id % 3) as f32,
+                    Peer {
+                        identity: if id % 2 == 0 {
+                            Identity::Xuid("42".into())
+                        } else {
+                            Identity::Uuid([7; 16])
+                        },
+                        runtime_id: id,
+                        spawn_revision: 1,
+                    },
+                )
+            })
+            .collect::<Vec<_>>();
+        let mut reference = input
+            .iter()
+            .map(|(distance, peer)| (*distance as u64, peer.runtime_id))
+            .collect::<Vec<_>>();
+        reference.sort_unstable();
+        reference.truncate(render_model::MAX_RENDERED_PLAYERS);
+        state.nearby.extend(input.iter().cloned());
+        state.publish_nearby();
+        assert!(
+            state
+                .peers
+                .iter()
+                .map(|p| p.runtime_id)
+                .eq(reference.iter().map(|p| p.1))
+        );
+        assert_eq!(state.xuids, ["42"]);
+        assert_eq!(state.uuids, [uuid::Uuid::from_bytes([7; 16]).to_string()]);
+        let (_, work) = test_alloc::measure(|| {
+            state.nearby.extend(input.iter().rev().cloned());
+            state.publish_nearby();
+        });
+        assert_eq!(work.calls, 0);
+    }
+
+    #[test]
     fn unchanged_loadouts_skip_slot_resolution_until_a_peer_or_catalog_changes() {
         let mut state = State::default();
         let peers = |spawn_revision| {
             vec![Peer {
-                identity: "42".into(),
+                identity: Identity::Xuid("42".into()),
                 runtime_id: 7,
                 spawn_revision,
             }]
