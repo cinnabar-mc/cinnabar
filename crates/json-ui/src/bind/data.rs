@@ -112,6 +112,8 @@ pub struct DataSource {
     /// Native creation values inherited by the screen's created subtree.
     pub(super) creation_values: Arc<BTreeMap<String, Scalar>>,
     pub(crate) globals: Arc<BTreeMap<String, Scalar>>,
+    /// Indicator flags that read as off when their global or collection retires.
+    pub(crate) default_off: &'static [(Option<&'static str>, &'static str)],
     /// Controller answers selected by the originating control's `#index` bag value.
     pub(super) indexed_globals: BTreeMap<usize, BTreeMap<String, Scalar>>,
     pub(crate) collections: Arc<BTreeMap<String, SharedCollection>>,
@@ -175,6 +177,17 @@ impl DataSource {
         index
             .and_then(|index| self.indexed_globals.get(&index)?.get(name))
             .or_else(|| self.globals.get(name))
+    }
+
+    /// Clear a retained indicator without disabling a shortcut when its source disappears.
+    pub(super) fn flag_default(
+        &self,
+        collection: Option<&str>,
+        name: &str,
+        target: &str,
+    ) -> Option<&Scalar> {
+        (target != "#enabled" && self.default_off.contains(&(collection, name)))
+            .then_some(&Scalar::Bool(false))
     }
 
     /// Fill the native creation bag read throughout the created screen subtree.

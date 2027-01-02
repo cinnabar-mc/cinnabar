@@ -32,6 +32,122 @@ fn toggles_keep_their_own_state() {
     assert!(screen.visible("t_off"));
 }
 
+/// The common toggle template binds its checked state even when the HUD has no value for it.
+#[test]
+fn unanswered_hud_toggle_keeps_its_state_and_updates_visibility() {
+    use json_ui::{
+        BindState, ButtonInput, Dispatcher, EmptyLibrary, HudModel, bind_stateful, hit_regions,
+        hud_data_source,
+    };
+    let switch = toggle(
+        "switch",
+        json!({
+            "toggle_default_state": false, "property_bag": {"#toggle_state": true},
+            "bindings": [{"binding_type": "global", "binding_condition": "visible",
+                "binding_name": "#toggle_state", "binding_name_override": "#toggle_state"}]
+        }),
+    );
+    let indicator = ctrl(
+        "indicator",
+        "label",
+        json!({"bindings": [{
+            "binding_type": "view", "source_control_name": "switch",
+            "source_property_name": "#toggle_state", "target_property_name": "#visible"
+        }]}),
+        vec![],
+    );
+    let mut radio = switch.clone();
+    radio
+        .properties
+        .insert("radio_toggle_group".into(), json!(true));
+    for (control, mode, activate_on_press) in [
+        (switch.clone(), InputMode::Mouse, true),
+        (switch, InputMode::Touch, false),
+        (radio, InputMode::Mouse, true),
+    ] {
+        let is_radio = control.properties.contains_key("radio_toggle_group");
+        let root = std::sync::Arc::new(page(vec![control, indicator.clone()]));
+        let mut data = hud_data_source(&HudModel::default());
+        let mut state = BindState::new();
+        let mut view = ViewState::default();
+        let mut dispatcher = Dispatcher::default();
+        let mut refresh = |view: &ViewState, expected| {
+            data.set_components(view.components.clone());
+            let (bound, _) = bind_stateful(&root, &data, &EmptyLibrary, &mut state);
+            let (laid, _) = layout_with(&bound, [200.0, 200.0], &env(), view);
+            assert_eq!(find(&laid, "indicator").visible, expected, "{mode:?}");
+            hit_regions(&laid)
+        };
+        let mut hits = refresh(&view, false);
+        let point = Some([5.0, 5.0]);
+        dispatcher.pointer(
+            &hits,
+            &mut view,
+            PointerInput {
+                point,
+                held: false,
+                mode,
+                now: 0.0,
+            },
+        );
+        let mut checked = false;
+        for down in [true, false, true, false] {
+            let edge = ButtonInput {
+                id: "button.menu_select",
+                down,
+                point,
+                mode,
+                now: 0.0,
+            };
+            let output = dispatcher.button(&hits, &mut view, edge);
+            let toggled = output.events.iter().find_map(|event| match event {
+                ScreenEvent::Toggle { checked, .. } => Some(*checked),
+                _ => None,
+            });
+            if down == activate_on_press && !(is_radio && checked) {
+                checked = !checked;
+                assert_eq!(toggled, Some(checked));
+            } else {
+                assert_eq!(toggled, None);
+            }
+            refresh(&view, checked);
+            hits = refresh(&view, checked);
+        }
+    }
+}
+
+#[test]
+fn inactive_gamepad_flags_leave_hud_touch_shortcuts_enabled() {
+    use json_ui::{EmptyLibrary, HudModel, hit_regions, hud_data_source};
+    let data = hud_data_source(&HudModel {
+        touch_inventory: true,
+        ..Default::default()
+    });
+    for mut binding in [
+        json!({"binding_name": "#is_using_gamepad"}),
+        json!({"binding_name": "#is_gamepad_tip"}),
+        json!({"binding_type": "collection", "binding_collection_name": "right_helper_collection",
+            "binding_name": "#tooltip_visible"}),
+    ] {
+        let mut button = mapped(json!([{
+            "from_button_id": "button.menu_select", "to_button_id": "button.inventory",
+            "mapping_type": "pressed"
+        }]));
+        binding["binding_name_override"] = json!("#enabled");
+        button
+            .properties
+            .insert("bindings".into(), json!([binding]));
+        let bound = bind(&page(vec![button]), &data, &EmptyLibrary);
+        let (laid, _) = layout_with(&bound, [200.0, 200.0], &env(), &ViewState::default());
+        assert!(
+            hit_regions(&laid)
+                .iter()
+                .any(|hit| hit.name == "b" && hit.enabled),
+            "{binding}"
+        );
+    }
+}
+
 /// Touch releases interact only with the control that accepted their corresponding press.
 #[test]
 fn touch_release_over_a_different_toggle_cannot_change_it() {

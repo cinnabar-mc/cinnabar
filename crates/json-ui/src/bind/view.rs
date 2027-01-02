@@ -646,6 +646,7 @@ impl Binder<'_> {
                 let answered = Answered {
                     bag,
                     data: self.data,
+                    target,
                 };
                 observe_in(expression, &answered, &self.env)
             });
@@ -762,6 +763,7 @@ fn observe_in(
 struct Answered<'a> {
     bag: &'a super::bag::Bag,
     data: &'a super::DataSource,
+    target: &'a str,
 }
 
 impl predicate::Bindings for Answered<'_> {
@@ -772,6 +774,7 @@ impl predicate::Bindings for Answered<'_> {
                 self.data
                     .global(super::apply::controller_index(self.bag), name)
             })
+            .or_else(|| self.data.flag_default(None, name, self.target))
             .cloned()
     }
 }

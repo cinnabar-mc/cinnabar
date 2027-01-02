@@ -95,6 +95,7 @@ impl Binder<'_> {
                         })
                         .or_else(|| {
                             data.global(index, name)
+                                .or_else(|| data.flag_default(None, name, rename))
                                 .map(|v| (v.clone(), Inputs::global(name, v)))
                         })
                 });
@@ -140,8 +141,9 @@ impl Binder<'_> {
                     }
                     self.data
                         .collection_defaults
-                        .get(key)?
-                        .get(name)
+                        .get(key)
+                        .and_then(|defaults| defaults.get(name))
+                        .or_else(|| self.data.flag_default(Some(key), name, rename))
                         .map(|v| (v.clone(), Inputs::default()))
                 });
             }
@@ -164,32 +166,33 @@ impl Binder<'_> {
         let strict = self.data.strict;
         for (rank, property) in source.properties().enumerate() {
             let target = if rename.is_empty() { property } else { rename };
+            let mut replacement = rename;
             match answer(property) {
                 Some((value, inputs)) => {
                     memory.write_inputs(target, inputs);
                     own.insert(target.to_owned(), value);
                 }
-                // A controller answers a visibility or checked flag, or an
-                // expression operand, it does not know with `false`.
+                // An unanswered toggle keeps its bag value. An expression must
+                // read that same value even without a binding name override.
+                None if strict && target == "#toggle_state" => replacement = target,
                 None if strict
-                    && (matches!(target, "#visible" | "#toggle_state")
-                        || matches!(source, Source::Expression { .. })) =>
+                    && (target == "#visible" || matches!(source, Source::Expression { .. })) =>
                 {
-                    // An unanswered toggle keeps its state, initially the authored default.
-                    let checked = target == "#toggle_state"
-                        && control.properties.get("toggle_default_state")
-                            == Some(&Value::Bool(true));
                     memory.hud_inputs.remove(target);
-                    own.insert(target.to_owned(), Scalar::Bool(checked));
+                    own.insert(target.to_owned(), Scalar::Bool(false));
                 }
                 None => {}
             }
             let value = match source {
                 Source::Simple(_) => own.get(target).map_or(Value::Null, Scalar::to_json),
-                Source::Expression { text, .. } => {
-                    predicate::eval_rewritten(text, rank + 1, rename, &self.env, &BagScope(own))
-                        .map_or(Value::Null, |value| value.to_json())
-                }
+                Source::Expression { text, .. } => predicate::eval_rewritten(
+                    text,
+                    rank + 1,
+                    replacement,
+                    &self.env,
+                    &BagScope(own),
+                )
+                .map_or(Value::Null, |value| value.to_json()),
             };
             native::apply(target, &value, control, own, native);
         }
@@ -247,7 +250,7 @@ fn details(collection: &str, prefix: &str, scope: &Scope, own: &mut Bag) {
 }
 
 /// Bag values a widget component publishes when created, before any binding.
-pub(super) fn widget_defaults(control: &ResolvedControl, own: &mut Bag) {
+pub(super) fn widget_defaults(control: &ResolvedControl, own: &mut Bag, bound_radio: bool) {
     if control.control_type.as_deref() == Some("selection_wheel") {
         // The native component's constructor publishes no hovered slice,
         // replacing the template's initial literal before controller writes.
@@ -262,16 +265,28 @@ pub(super) fn widget_defaults(control: &ResolvedControl, own: &mut Bag) {
     if control.control_type.as_deref() == Some("scrollbar_box") {
         own.insert("#is_scroll_bar_box".to_owned(), Scalar::Bool(true));
     }
-    if control.control_type.as_deref() == Some("toggle") {
-        // An authored `#toggle_state` is the toggle's starting state.
-        let checked = control
-            .properties
-            .get("#toggle_state")
-            .or_else(|| control.properties.get("toggle_default_state"))
-            .and_then(Value::as_bool)
-            .unwrap_or(false);
-        own.entry("#toggle_state".to_owned())
-            .or_insert(Scalar::Bool(checked));
+    if matches!(control.control_type.as_deref(), Some("toggle" | "dropdown")) {
+        // Defaults can reference the creation bag. A bound radio's shared
+        // placeholder does not select a tab in the absence of a default.
+        let initial = |name| {
+            crate::widgets::bound_bool(control, name).or_else(|| {
+                let reference = control
+                    .properties
+                    .get(name)?
+                    .as_str()
+                    .filter(|s| s.starts_with('#'))?;
+                own.get(reference)?.as_bool()
+            })
+        };
+        let checked = initial("#toggle_state")
+            .or_else(|| initial("toggle_default_state"))
+            .or_else(|| bound_radio.then_some(false));
+        if let Some(checked) = checked {
+            own.insert("#toggle_state".to_owned(), Scalar::Bool(checked));
+        } else {
+            own.entry("#toggle_state".to_owned())
+                .or_insert(Scalar::Bool(false));
+        }
     }
 }
 
