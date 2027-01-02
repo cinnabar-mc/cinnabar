@@ -11,6 +11,7 @@ import re
 import shutil
 import stat
 import subprocess
+import sys
 import tarfile
 import tempfile
 import unittest
@@ -1011,6 +1012,54 @@ class DeletionTests(unittest.TestCase):
         with patch.object(cache.subprocess, "run", return_value=failing), \
                 self.assertRaises(subprocess.CalledProcessError):
             cache.delete("repos/o/r/actions/caches/1")
+
+
+class Utf8LocaleTests(unittest.TestCase):
+    """GitHub API payloads and files are UTF-8 even under non-UTF-8 locales such as Windows cp1252."""
+
+    def test_command_and_delete_decode_utf8_under_non_utf8_locale(self):
+        """Non-ASCII UTF-8 bytes (including 0x9d, unmapped in cp1252) must not crash command() or delete()."""
+        with tempfile.TemporaryDirectory() as directory:
+            temp = Path(directory)
+            env = {
+                **os.environ,
+                "LC_ALL": "C",
+                "PYTHONCOERCECLOCALE": "0",
+                "PYTHONUTF8": "0",
+            }
+            if os.name != "nt":
+                gh = temp / "gh"
+                gh.write_text(
+                    "#!/bin/sh\n"
+                    "printf 'gh: \\342\\200\\2341.\\342\\200\\235 (HTTP 404)\\n' >&2\n"
+                    "exit 1\n",
+                    encoding="utf-8",
+                )
+                gh.chmod(0o755)
+                env["PATH"] = f"{temp}{os.pathsep}{env.get('PATH', '')}"
+
+            script = (
+                "import importlib.util, json, os, sys\n"
+                f"spec = importlib.util.spec_from_file_location('build_cache', {str(MODULE)!r})\n"
+                "cache = importlib.util.module_from_spec(spec)\n"
+                "spec.loader.exec_module(cache)\n"
+                "payload = cache.command(\n"
+                "    sys.executable, '-c',\n"
+                "    'import sys; sys.stdout.buffer.write(b\"{\\\\\"title\\\\\": \\\\\"\\\\xe2\\\\x80\\\\x9c1.\\\\xe2\\\\x80\\\\x9d\\\\\"}\\\\n\")',\n"
+                ")\n"
+                "assert json.loads(payload) == {'title': '\\u201c1.\\u201d'}, payload\n"
+                "if os.name != 'nt':\n"
+                "    cache.delete('repos/o/r/actions/artifacts/1')\n"
+            )
+            result = subprocess.run(
+                [sys.executable, "-c", script],
+                env=env,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
 
 
 class WorkflowSaveTests(unittest.TestCase):

@@ -33,7 +33,7 @@ LISTING_SKEW = timedelta(hours=2)
 
 def command(*args, cwd=None):
     """Run a command and return its output, failing on unsuccessful execution."""
-    return subprocess.check_output(args, cwd=cwd, text=True).strip()
+    return subprocess.check_output(args, cwd=cwd, text=True, encoding="utf-8").strip()
 
 
 def snapshot(root):
@@ -80,7 +80,7 @@ def restore_inputs(root):
     """Reuse saved timestamps for unchanged files and record this build's inputs."""
     manifest = root / "target/.ci-inputs.json"
     try:
-        previous = json.loads(manifest.read_text())
+        previous = json.loads(manifest.read_text(encoding="utf-8"))
     except (FileNotFoundError, json.JSONDecodeError):
         previous = {}
     current = snapshot(root)
@@ -98,13 +98,13 @@ def restore_inputs(root):
             os.utime(path, None)
             info["mtime"] = path.stat().st_mtime_ns
     manifest.parent.mkdir(parents=True, exist_ok=True)
-    manifest.write_text(json.dumps(current, sort_keys=True))
+    manifest.write_text(json.dumps(current, sort_keys=True), encoding="utf-8")
     print(f"Reused timestamps for {restored}/{len(current)} unchanged source inputs")
 
 
 def verify_inputs(root):
     """Refuse to save artifacts if a build changed the tracked source inputs."""
-    before = json.loads((root / "target/.ci-inputs.json").read_text())
+    before = json.loads((root / "target/.ci-inputs.json").read_text(encoding="utf-8"))
     after = snapshot(root)
     changed = sorted(
         name for name in before.keys() | after.keys()
@@ -185,7 +185,7 @@ class BudgetError(RuntimeError):
 
 def budget(store, bucket):
     """Return the byte budget for a bucket, refusing buckets nobody has budgeted."""
-    budgets = json.loads(BUDGETS.read_text())[store]
+    budgets = json.loads(BUDGETS.read_text(encoding="utf-8"))[store]
     if bucket not in budgets:
         raise BudgetError(f"{bucket} has no {store} budget in {BUDGETS.name}")
     return budgets[bucket]
@@ -204,7 +204,7 @@ def storage(env):
     bucket = env["CACHE_BUCKET"]
     selected = env.get("CACHE_STORE", "auto")
     if selected == "auto":
-        stores = [name for name, entries in json.loads(BUDGETS.read_text()).items() if bucket in entries]
+        stores = [name for name, entries in json.loads(BUDGETS.read_text(encoding="utf-8")).items() if bucket in entries]
         if len(stores) != 1:
             raise BudgetError(f"{bucket} must have exactly one budgeted store")
         selected = stores[0]
@@ -223,7 +223,7 @@ def caches(env):
 def delete(endpoint):
     """Delete an API resource; another job deleting it first is not an error."""
     result = subprocess.run(["gh", "api", "--method", "DELETE", endpoint],
-                            capture_output=True, text=True)
+                            capture_output=True, text=True, encoding="utf-8", errors="replace")
     if result.returncode != 0 and "HTTP 404" not in result.stderr:
         raise subprocess.CalledProcessError(result.returncode, result.args, result.stdout, result.stderr)
 
@@ -237,7 +237,7 @@ def delete_caches(env, ids):
 def make_room(env):
     """Reconcile completed saves, then reserve all shared replacements together."""
     budget("cache", env["CACHE_BUCKET"])
-    budgets = json.loads(BUDGETS.read_text())["cache"]
+    budgets = json.loads(BUDGETS.read_text(encoding="utf-8"))["cache"]
     entries = caches(env)
     retired = set()
     for bucket, limit in budgets.items():
@@ -381,7 +381,7 @@ def read_live_units(env):
     if not name:
         return None
     try:
-        live = live_units(Path(name).read_text(errors="replace"))
+        live = live_units(Path(name).read_text(encoding="utf-8", errors="replace"))
     except OSError as error:
         live = None
         print(f"::warning::Keeping every Cargo unit: {name} is unreadable ({error})")
@@ -454,7 +454,7 @@ def pinned_revisions(root):
     """Return the git revisions the tracked lockfiles pin, or None to keep every checkout."""
     locks = command("git", "ls-files", "*Cargo.lock", cwd=root).splitlines()
     return {revision for lock in locks
-            for revision in re.findall(r'#([0-9a-f]{40})"', (root / lock).read_text())} or None
+            for revision in re.findall(r'#([0-9a-f]{40})"', (root / lock).read_text(encoding="utf-8"))} or None
 
 
 def stale_checkout(relative, pinned):
@@ -729,7 +729,7 @@ def pack_artifact(env):
     if size > limit:
         archive.unlink()
         raise BudgetError(f"{name} archive is {size} bytes, over its {limit}-byte budget")
-    with open(env["GITHUB_OUTPUT"], "a") as output:
+    with open(env["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
         output.write(f"archive={archive}\nname={name}\n")
 
 
@@ -768,16 +768,16 @@ def main():
     root = Path(env.get("CACHE_WORKSPACE", ".")).resolve()
     action = sys.argv[1]
     if action == "storage":
-        with open(env["GITHUB_OUTPUT"], "a") as output:
+        with open(env["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
             for name, value in storage(env).items():
                 output.write(f"{name}={value}\n")
     elif action == "plan":
         outputs = plan(root, env["CACHE_LANGUAGE"], env["CACHE_LANE"], env)
-        with open(env["GITHUB_OUTPUT"], "a") as output:
+        with open(env["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
             for name, value in outputs.items():
                 output.write(f"{name}<<CACHE_OUTPUT\n{value}\nCACHE_OUTPUT\n")
         if env["CACHE_LANGUAGE"] == "rust":
-            with open(env["GITHUB_ENV"], "a") as output:
+            with open(env["GITHUB_ENV"], "a", encoding="utf-8") as output:
                 output.write("CARGO_INCREMENTAL=0\n")
     elif action == "restore-inputs":
         restore_inputs(root)
@@ -794,7 +794,7 @@ def main():
         drop_linked_outputs(env["CACHE_PATHS"].splitlines(), read_live_units(env), pinned_revisions(root))
     elif action == "make-room":
         allowed = make_room(env)
-        with open(env["GITHUB_OUTPUT"], "a") as output:
+        with open(env["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
             output.write(f"save={str(allowed).lower()}\n")
     elif action == "prune":
         prune(env)
@@ -815,6 +815,6 @@ if __name__ == "__main__":
         print(f"::error title=Cache budget::{error}")
         # A job already failing its tests would otherwise hide the lost cache.
         if os.environ.get("GITHUB_STEP_SUMMARY"):
-            with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+            with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
                 summary.write(f"**Build cache save failed:** {error}\n")
         sys.exit(1)
