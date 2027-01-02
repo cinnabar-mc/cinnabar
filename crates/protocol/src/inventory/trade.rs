@@ -6,7 +6,17 @@ use bedrock_protocol_1_26_70::packets::UpdateTrade;
 
 use super::ContainerIdentity;
 
-use super::nbt::Compound;
+use super::nbt::{Compound, Value};
+
+/// A saved block-state descriptor carried by one trade item.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TradeBlock {
+    pub name: Arc<str>,
+    /// Saved states in the pinned registry's canonical JSON form, when representable.
+    pub canonical_state: Option<Arc<str>>,
+    /// Hashed network ID of the descriptor's `{name, states}` NBT, when well-formed.
+    pub network_hash: Option<u32>,
+}
 
 /// A named item in a trade, before the session registry resolves its numeric identity.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -14,8 +24,8 @@ pub struct TradeItem {
     pub identifier: Arc<str>,
     pub metadata: u32,
     pub count: u16,
-    /// Saved block-state compound payload, retained until an authoritative result resolves it.
-    pub block_descriptor: Option<Arc<[u8]>>,
+    /// Saved block-state descriptor, resolved against the session's block network IDs.
+    pub block: Option<TradeBlock>,
     /// Saved tags and restrictions in item user-data format, before runtime-only fields.
     pub extra_data: Arc<[u8]>,
 }
@@ -104,10 +114,75 @@ fn item(offer: &Compound<'_>, name: &str) -> Option<Option<TradeItem>> {
         identifier: Arc::from(value.field("Name")?.string()?),
         metadata: u32::from(value.number("Damage", 0.0) as i16 as u16),
         count,
-        block_descriptor: match value.field("Block") {
-            Some(block) => Some(block.compound_bytes()?.into()),
+        block: match value.field("Block") {
+            Some(block) => Some(trade_block(block)?),
             None => None,
         },
         extra_data: value.item_data()?.into(),
     }))
+}
+
+/// Reads a saved block-state compound, retaining only identity facts the state resolver uses.
+fn trade_block(value: Value<'_>) -> Option<TradeBlock> {
+    let compound = value.compound()?;
+    let name: Arc<str> = Arc::from(compound.field("name")?.string()?);
+    let Some(states) = compound.field("states") else {
+        let network_hash = crate::world::block_state_nbt_hash(&name, std::iter::empty());
+        return Some(TradeBlock {
+            name,
+            canonical_state: Some(Arc::from("{}")),
+            network_hash: Some(network_hash),
+        });
+    };
+    let Some(states) = states.compound() else {
+        return Some(TradeBlock {
+            name,
+            canonical_state: None,
+            network_hash: None,
+        });
+    };
+    let Some(fields) = states.sorted_fields() else {
+        return Some(TradeBlock {
+            name,
+            canonical_state: None,
+            network_hash: None,
+        });
+    };
+    let mut hashed = Vec::with_capacity(fields.len());
+    let mut canonical = std::collections::BTreeMap::new();
+    let mut hashable = true;
+    let mut canonical_ok = true;
+    for (key, value) in fields {
+        if let Some((tag, payload)) = value.canonical_scalar() {
+            hashed.push((key, tag, payload));
+        } else {
+            hashable = false;
+        }
+        let scalar = match value.tag() {
+            1 => value
+                .unsigned_byte()
+                .map(|byte| serde_json::json!({"type": "byte", "value": byte})),
+            3 => value
+                .int32()
+                .map(|number| serde_json::json!({"type": "int", "value": number})),
+            8 => value
+                .string()
+                .map(|text| serde_json::json!({"type": "string", "value": text})),
+            _ => None,
+        };
+        match scalar {
+            Some(scalar) => {
+                canonical.insert(key.to_owned(), scalar);
+            }
+            None => canonical_ok = false,
+        }
+    }
+    Some(TradeBlock {
+        name: Arc::clone(&name),
+        canonical_state: canonical_ok
+            .then(|| serde_json::to_string(&canonical).ok())
+            .flatten()
+            .map(Arc::from),
+        network_hash: hashable.then(|| crate::world::block_state_nbt_hash(&name, hashed)),
+    })
 }

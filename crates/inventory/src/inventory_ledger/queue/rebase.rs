@@ -115,7 +115,7 @@ impl PlayerInventoryLedger {
                 for prediction in &mut request.predicted {
                     let old = prediction.held.take();
                     prediction.held = cells.get(prediction.cell).cloned();
-                    if self.authority == Some(protocol::InventoryAuthority::Server)
+                    if self.session.authority == Some(protocol::InventoryAuthority::Server)
                         && let Some(held) = &mut prediction.held
                     {
                         held.bind_prediction(request.request_id, prediction.cell);

@@ -287,7 +287,7 @@ fn trading_shield_previews_reduce_with_the_visible_atlas_demand() {
             identifier: item.into(),
             metadata: 0,
             count: 1,
-            block_descriptor: None,
+            block: None,
             extra_data: Arc::from(&stack.extra_data[..stack.extra_data.len() - 8]),
         }
     };

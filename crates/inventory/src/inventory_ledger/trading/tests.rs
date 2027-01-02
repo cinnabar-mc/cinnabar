@@ -1,4 +1,6 @@
 use super::*;
+
+mod block;
 use protocol::{
     ContainerIdentity, InventoryAuthority, InventoryEvent, SlotIdentity, StackRequestAction,
     StackRequestContainer, StackResponse, StackResponseStatus,
@@ -25,7 +27,7 @@ fn ledger(modern: bool) -> PlayerInventoryLedger {
         identifier: Arc::from("minecraft:apple"),
         metadata: 0,
         count,
-        block_descriptor: None,
+        block: None,
         extra_data: Arc::from([0; 10]),
     };
     ledger.apply(&InventoryEvent::Trade(TradeEvent {
@@ -360,9 +362,20 @@ fn one_ingredient_can_be_paid_from_either_or_both_inputs() {
 #[test]
 fn block_item_purchases_preserve_the_authoritative_result_identity() {
     let mut ledger = ledger(true);
-    let window = ledger.storage.as_mut().unwrap();
-    let offer = &mut Arc::make_mut(&mut window.trade.as_mut().unwrap().offers)[0];
-    offer.offer.output.block_descriptor = Some(Arc::from([0]));
+    let mut offer = ledger.trading().unwrap().offers[0].offer.clone();
+    offer.output.block = Some(TradeBlock {
+        name: Arc::from("test:unknown"),
+        canonical_state: None,
+        network_hash: None,
+    });
+    ledger.apply(&InventoryEvent::Trade(TradeEvent {
+        container: ContainerIdentity::window(7),
+        actor_unique_id: 90,
+        title: Arc::from("Trader"),
+        modern: true,
+        tier: 0,
+        offers: Arc::from([offer]),
+    }));
     assert!(ledger.trade_output().is_none());
     let result = NetworkItemStack {
         network_id: 6,
@@ -661,7 +674,7 @@ fn two_ingredient_trades_accept_swapped_inputs() {
             identifier: Arc::from("minecraft:apple"),
             metadata,
             count,
-            block_descriptor: None,
+            block: None,
             extra_data: Arc::from([0; 10]),
         };
         ledger.apply(&InventoryEvent::Trade(TradeEvent {

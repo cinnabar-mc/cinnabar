@@ -11,7 +11,8 @@ use super::{
 #[cfg(test)]
 mod tests;
 use protocol::{
-    NetworkItemStack, StackRequestContainer, TradeEvent, TradeItem, TradeOffer, WindowKind,
+    NetworkItemStack, StackRequestContainer, TradeBlock, TradeEvent, TradeItem, TradeOffer,
+    WindowKind,
 };
 use sha2::{Digest, Sha256};
 use std::sync::Arc;
@@ -22,6 +23,8 @@ pub struct ResolvedTrade {
     pub offer: TradeOffer,
     pub inputs: [Option<NetworkItemStack>; 2],
     pub output: Option<NetworkItemStack>,
+    /// Whether the output is a block whose saved descriptor could not resolve locally.
+    output_needs_authority: bool,
     stock: TradeStock,
 }
 
@@ -283,10 +286,32 @@ impl PlayerInventoryLedger {
             network_id: entry.network_id,
             metadata: item.metadata,
             count: item.count,
+            block_runtime_id: item
+                .block
+                .as_ref()
+                .and_then(|block| self.resolve_trade_block(block))
+                .unwrap_or_default(),
             extra_data,
             nbt_digest,
             ..NetworkItemStack::empty()
         })
+    }
+
+    /// Resolves one saved block descriptor into the session's wire block network ID.
+    fn resolve_trade_block(&self, block: &TradeBlock) -> Option<i32> {
+        let id = if self.session.block_network_ids_are_hashes {
+            block.network_hash?
+        } else {
+            let state = block.canonical_state.as_deref()?;
+            let pinned = assets::pinned_block_network_id(
+                &block.name,
+                state,
+                assets::NetworkIdMode::Sequential,
+            )?;
+            let wire = self.session.sequential_id_remap.to_wire(pinned);
+            (wire != u32::MAX).then_some(wire)?
+        };
+        Some(i32::from_ne_bytes(id.to_ne_bytes()))
     }
 
     /// Resolves every item of an offer through the current session's item registry.
@@ -298,6 +323,11 @@ impl PlayerInventoryLedger {
                     .and_then(|item| self.resolve_trade_item(item))
             }),
             output: self.resolve_trade_item(&offer.output),
+            output_needs_authority: offer
+                .output
+                .block
+                .as_ref()
+                .is_some_and(|block| self.resolve_trade_block(block).is_none()),
             offer: offer.clone(),
             stock: TradeStock::default(),
         }
@@ -453,7 +483,7 @@ impl PlayerInventoryLedger {
         }
         self.trade_consumption(trade)?;
         let expected = trade.output.as_ref()?;
-        if trade.offer.output.block_descriptor.is_some() {
+        if trade.output_needs_authority {
             let result = self.created_output_stack()?;
             return (result.network_id == expected.network_id
                 && result.metadata == expected.metadata

@@ -212,6 +212,14 @@ pub struct InventoryPermissions {
     pub instabuild: Option<bool>,
 }
 
+/// Session-level inventory authority and the block network-ID space it uses.
+#[derive(Debug, Clone, Default)]
+struct SessionMode {
+    authority: Option<InventoryAuthority>,
+    block_network_ids_are_hashes: bool,
+    sequential_id_remap: std::sync::Arc<assets::SequentialIdRemap>,
+}
+
 /// The level's off-hand rule and the write epoch of its single equipment cell.
 #[derive(Debug, Clone, Default)]
 struct OffhandState {
@@ -232,7 +240,7 @@ impl OffhandState {
 
 #[derive(Debug, Clone)]
 pub struct PlayerInventoryLedger {
-    authority: Option<InventoryAuthority>,
+    session: SessionMode,
     permissions: InventoryPermissions,
     /// Backing truth, including client-authoritative writes admitted to transport.
     confirmed: Cells,
@@ -284,7 +292,7 @@ pub struct PlayerInventoryLedger {
 impl Default for PlayerInventoryLedger {
     fn default() -> Self {
         Self {
-            authority: None,
+            session: SessionMode::default(),
             permissions: InventoryPermissions::default(),
             confirmed: Cells::default(),
             view: None,
@@ -325,6 +333,17 @@ impl PlayerInventoryLedger {
     /// Installs the accepted local actor's effective permissions before building a command.
     pub fn set_permissions(&mut self, permissions: InventoryPermissions) {
         self.permissions = permissions;
+    }
+
+    /// Selects the session's block network-ID space and sequential wire mapping.
+    pub fn set_block_palette(&mut self, hashes: bool, remap: assets::SequentialIdRemap) {
+        if self.session.block_network_ids_are_hashes != hashes
+            || self.session.sequential_id_remap.as_ref() != &remap
+        {
+            self.session.block_network_ids_are_hashes = hashes;
+            self.session.sequential_id_remap = std::sync::Arc::new(remap);
+            self.refresh_trade_items();
+        }
     }
 
     /// The permissions commands are checked against.
@@ -620,7 +639,7 @@ impl PlayerInventoryLedger {
         self.started_craft_packet().is_some()
             || self.queue.iter().any(|request| {
                 request.state == InventoryPendingState::AwaitingTransport
-                    && (self.authority == Some(InventoryAuthority::Client)
+                    && (self.session.authority == Some(InventoryAuthority::Client)
                         || request.world_drop.is_some())
                     && request.touches(Cell::Inventory(slot))
             })
@@ -679,7 +698,7 @@ impl PlayerInventoryLedger {
         if let Some(control) = self.pending_control_packet()? {
             return Ok(Some((control, 1)));
         }
-        if self.authority == Some(InventoryAuthority::Client) {
+        if self.session.authority == Some(InventoryAuthority::Client) {
             return self
                 .legacy_pending_packet()
                 .map(|packet| packet.map(|packet| (packet, 1)));
@@ -735,7 +754,7 @@ impl PlayerInventoryLedger {
         if self.mark_control_enqueued(now_millis) {
             return true;
         }
-        if self.authority == Some(InventoryAuthority::Client) {
+        if self.session.authority == Some(InventoryAuthority::Client) {
             return self.commit_legacy_transport();
         }
         let Some(index) = self

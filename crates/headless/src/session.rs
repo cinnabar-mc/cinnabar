@@ -278,6 +278,10 @@ impl Session {
                     let registration = physics
                         .begin_session_blocks(&custom_blocks, world.block_network_ids_are_hashes);
                     ensure!(registration.supported, "unsupported collision palette");
+                    player.inventory.ledger_mut().set_block_palette(
+                        world.block_network_ids_are_hashes,
+                        registration.remap.clone(),
+                    );
                     let motion = Motion::new(
                         net,
                         StartGamePhysics {

@@ -31,7 +31,7 @@ impl PlayerInventoryLedger {
             index += 1;
         }
         self.restore_local_prediction_owners();
-        if self.authority != Some(protocol::InventoryAuthority::Client) {
+        if self.session.authority != Some(protocol::InventoryAuthority::Client) {
             self.restore_cancelled_predictions(&cancelled);
         }
         self.refold();

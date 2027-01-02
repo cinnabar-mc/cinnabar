@@ -53,7 +53,6 @@ pub use self::clocks::{
     WorldClockUpdateEvent,
 };
 pub use self::custom_blocks::CustomUvLock;
-pub(crate) use self::custom_blocks::VANILLA_NAMESPACE;
 pub use self::custom_blocks::{
     CustomBlock, CustomBlockMining, CustomBlockPhysics, CustomBlockVisuals, CustomBlocks,
     CustomBox, CustomClimbable, CustomCollision, CustomHashedState, CustomMaterialInstance,
@@ -61,6 +60,7 @@ pub use self::custom_blocks::{
     CustomPlacement, CustomSelection, CustomStateAxis, CustomStateValue, CustomTransformation,
     CustomVisualComponents, block_name_sort_key, block_state_network_hash,
 };
+pub(crate) use self::custom_blocks::{VANILLA_NAMESPACE, block_state_nbt_hash};
 pub use self::diagnostics::{DimensionHeightDiagnostic, HeightmapDiagnostic, SubChunkDiagnostic};
 pub use self::environment::WorldEnvironmentBootstrap;
 pub use self::events::{

@@ -44,7 +44,7 @@ fn classic_trade_selection_keeps_an_occupied_second_payment_slot_visible() {
         identifier: Arc::from("minecraft:banner"),
         metadata: 0,
         count: 1,
-        block_descriptor: None,
+        block: None,
         extra_data: Arc::from([0; 10]),
     };
     let offer = protocol::TradeOffer {

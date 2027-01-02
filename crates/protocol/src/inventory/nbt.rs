@@ -44,6 +44,17 @@ impl<'a> Compound<'a> {
         reader.is_empty().then_some(root)
     }
 
+    /// Returns every field in key order, rejecting non-UTF-8 or duplicate keys.
+    pub(super) fn sorted_fields(&self) -> Option<Vec<(&'a str, Value<'a>)>> {
+        let mut fields = self
+            .0
+            .iter()
+            .map(|(name, value)| Some((std::str::from_utf8(name).ok()?, *value)))
+            .collect::<Option<Vec<_>>>()?;
+        fields.sort_by_key(|(name, _)| *name);
+        (!fields.windows(2).any(|pair| pair[0].0 == pair[1].0)).then_some(fields)
+    }
+
     /// Returns a uniquely named field; ambiguous duplicate fields remain unsupported.
     pub(super) fn field(&self, name: &str) -> Option<Value<'a>> {
         let mut fields = self.0.iter().filter(|(key, _)| *key == name.as_bytes());
@@ -79,11 +90,6 @@ impl<'a> Compound<'a> {
 }
 
 impl<'a> Value<'a> {
-    /// Retains a validated compound's complete network payload without rewriting its fields.
-    pub(super) fn compound_bytes(self) -> Option<&'a [u8]> {
-        (self.tag == 10).then_some(self.payload)
-    }
-
     /// Borrows a compound payload while retaining all of its unknown fields.
     pub(super) fn compound(self) -> Option<Compound<'a>> {
         (self.tag == 10).then_some(())?;
@@ -136,6 +142,48 @@ impl<'a> Value<'a> {
     pub(super) fn string(self) -> Option<&'a str> {
         (self.tag == 8).then_some(())?;
         std::str::from_utf8(text(&mut Reader::new(self.payload))?).ok()
+    }
+
+    /// Returns the saved NBT tag kind of this scalar.
+    pub(super) fn tag(self) -> u8 {
+        self.tag
+    }
+
+    /// Reads a TAG_Byte as its unsigned saved value.
+    pub(super) fn unsigned_byte(self) -> Option<u8> {
+        (self.tag == 1 && self.payload.len() == 1).then(|| self.payload[0])
+    }
+
+    /// Encodes one state scalar as canonical little-endian NBT, preserving its tag.
+    pub(super) fn canonical_scalar(self) -> Option<(u8, Vec<u8>)> {
+        let mut output = Vec::new();
+        match self.tag {
+            1 | 2 | 5 | 6 => {
+                let size = match self.tag {
+                    1 => 1,
+                    2 => 2,
+                    5 => 4,
+                    _ => 8,
+                };
+                (self.payload.len() == size).then_some(())?;
+                output.extend_from_slice(self.payload);
+            }
+            3 => output.extend_from_slice(
+                &Reader::new(self.payload)
+                    .read_zigzag_i32()
+                    .ok()?
+                    .to_le_bytes(),
+            ),
+            4 => output.extend_from_slice(
+                &Reader::new(self.payload)
+                    .read_zigzag_i64()
+                    .ok()?
+                    .to_le_bytes(),
+            ),
+            8 => write_text(&mut Reader::new(self.payload), &mut output)?,
+            _ => return None,
+        }
+        Some((self.tag, output))
     }
 
     /// Borrows a saved item's string-list payload without discarding restrictions.

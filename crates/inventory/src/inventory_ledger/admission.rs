@@ -69,6 +69,7 @@ impl PlayerInventoryLedger {
             InventoryEvent::Recipes(_) => {}
             InventoryEvent::Authority(authority) => {
                 let changed = self
+                    .session
                     .authority
                     .is_some_and(|previous| previous != *authority);
                 if changed {
@@ -82,7 +83,7 @@ impl PlayerInventoryLedger {
                     self.controls.storage.desired_open = false;
                     self.discard_requests(|_| true);
                 }
-                self.authority = Some(*authority);
+                self.session.authority = Some(*authority);
                 if changed {
                     self.verify_backing_authority();
                 }

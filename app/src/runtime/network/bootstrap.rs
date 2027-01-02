@@ -180,6 +180,12 @@ pub(super) fn apply(
         .set_offhand_parity(offhand_parity);
     client_runtime::item_diagnostics::session_registry(item_registry.as_ref());
     let world_item_registry = item_registry.clone();
+    ui_runtime
+        .inventory_ledger_mut(&mut player_runtime)
+        .set_block_palette(
+            bootstrap.block_network_ids_are_hashes,
+            registries.registration.remap.clone(),
+        );
     if !publish_bootstrap_inventory(&mut player_runtime, ui_runtime, item_registry, inventory) {
         client_runtime::session::release_off_frame(registries);
         record_fatal_error(

@@ -66,7 +66,7 @@ fn trade_previews_reach_the_rich_tooltip_with_complete_item_data() {
         identifier: Arc::from("minecraft:apple"),
         metadata: 0,
         count: 1,
-        block_descriptor: None,
+        block: None,
         extra_data: Arc::clone(&data),
     };
     ledger.apply(&InventoryEvent::Trade(TradeEvent {
@@ -131,7 +131,7 @@ fn a_primary_offer_click_fills_the_trade_inputs() {
         identifier: Arc::from("minecraft:apple"),
         metadata: 0,
         count: 1,
-        block_descriptor: None,
+        block: None,
         extra_data: Arc::from([0; 10]),
     };
     ledger.apply(&InventoryEvent::Trade(TradeEvent {

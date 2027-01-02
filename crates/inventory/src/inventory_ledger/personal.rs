@@ -49,7 +49,7 @@ impl PlayerInventoryLedger {
     /// open request has left transport.
     #[must_use]
     pub fn screen_accepts_gestures(&self) -> bool {
-        self.authority.is_some()
+        self.session.authority.is_some()
             && match &self.storage {
                 Some(storage) => {
                     !storage.closing
@@ -118,7 +118,7 @@ impl PlayerInventoryLedger {
 
     /// Records the open's target and wants the screen shown; false when no open can be asked for.
     fn request_open(&mut self, target_runtime_id: u64, mount: Option<i64>) -> bool {
-        if self.authority.is_none() || target_runtime_id == 0 || self.storage.is_some() {
+        if self.session.authority.is_none() || target_runtime_id == 0 || self.storage.is_some() {
             return false;
         }
         self.controls.personal_target = target_runtime_id;

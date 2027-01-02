@@ -436,7 +436,7 @@ impl PlayerInventoryLedger {
         &self,
         personal_cells: bool,
     ) -> Result<Option<u64>, InventoryGestureError> {
-        if self.authority.is_none() {
+        if self.session.authority.is_none() {
             return Err(InventoryGestureError::AuthorityUnavailable);
         }
         // A locally closing window only waits out its admitted requests.
@@ -488,7 +488,7 @@ impl PlayerInventoryLedger {
         world_drop: Option<super::queue::WorldDrop>,
     ) -> Result<i32, InventoryGestureError> {
         self.validate_submission(&submission)?;
-        if self.authority == Some(protocol::InventoryAuthority::Client) {
+        if self.session.authority == Some(protocol::InventoryAuthority::Client) {
             self.validate_legacy_submission(&submission)?;
         }
         let request_id = self.peek_request_id()?;

@@ -10,8 +10,8 @@ use super::{
     },
 };
 use crate::{
-    AssetError, BeaconTint, BlockFlags, ContributorRole, ModelFamily, RegistryRecord,
-    registry::BlockTraits,
+    AssetError, BeaconTint, BlockFlags, ContributorRole, ModelFamily, NetworkIdMode,
+    RegistryRecord, registry::BlockTraits,
 };
 
 /// Borrowed identity text and header facts, without decoded collision or state facts.
@@ -68,6 +68,21 @@ pub fn pinned_block_state_by_name(name: &str) -> Option<u32> {
         .iter()
         .find(|identity| identity.name == name)
         .map(|identity| identity.sequential_id)
+}
+
+/// Returns a pinned state's network ID under the active block-ID mode.
+pub fn pinned_block_network_id(
+    name: &str,
+    canonical_state: &str,
+    mode: NetworkIdMode,
+) -> Option<u32> {
+    pinned_block_identities()
+        .iter()
+        .find(|identity| identity.name == name && identity.canonical_state == canonical_state)
+        .map(|identity| match mode {
+            NetworkIdMode::Sequential => identity.sequential_id,
+            NetworkIdMode::Hashed => identity.network_hash,
+        })
 }
 
 /// Every pinned block state in registry order, read once and shared by all pinned lookup tables.

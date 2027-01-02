@@ -434,7 +434,7 @@ impl PlayerInventoryLedger {
         groups: Vec<DeltaGroup>,
         personal_generation: Option<u64>,
     ) -> Result<i32, InventoryGestureError> {
-        if self.authority != Some(protocol::InventoryAuthority::Server) {
+        if self.session.authority != Some(protocol::InventoryAuthority::Server) {
             return Err(InventoryGestureError::LegacyActionUnavailable);
         }
         self.ensure_queue_capacity()?;

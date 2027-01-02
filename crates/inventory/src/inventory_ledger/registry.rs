@@ -123,7 +123,7 @@ impl PlayerInventoryLedger {
         destination: &Held,
     ) -> OccupiedStackRelation {
         let (source_stack, destination_stack) = (&source.stack, &destination.stack);
-        if self.authority == Some(protocol::InventoryAuthority::Server)
+        if self.session.authority == Some(protocol::InventoryAuthority::Server)
             && (self.stack_awaiting_identity(source_stack)
                 || self.stack_awaiting_identity(destination_stack)
                 || (protocol::is_legacy_request_id(source_stack.stack_network_id)

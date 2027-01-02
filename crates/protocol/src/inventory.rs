@@ -60,7 +60,7 @@ mod transaction;
 mod virtual_container;
 mod windows;
 pub(crate) use trade::normalize_trade;
-pub use trade::{TradeEvent, TradeItem, TradeOffer};
+pub use trade::{TradeBlock, TradeEvent, TradeItem, TradeOffer};
 pub use virtual_container::{
     MAX_VIRTUAL_CONTAINER_SLOTS, VirtualContainerCloseCause, VirtualContainerCloseEvent,
     VirtualContainerCloseKind, VirtualContainerOpenEvent, virtual_container_close_packet,
