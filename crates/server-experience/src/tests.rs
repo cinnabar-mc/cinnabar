@@ -200,11 +200,7 @@ fn a_cached_bundle_counts_as_received() {
         offer: offer(&key),
     };
     let download = download::Download::start(verified, root.path().into()).unwrap();
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
-    while download.poll().is_none() {
-        assert!(std::time::Instant::now() < deadline, "the worker answers");
-        std::thread::sleep(std::time::Duration::from_millis(1));
-    }
+    test_time::eventually("the worker answers", || download.poll().is_some());
     assert_eq!(download.received(), 6);
 }
 

@@ -27,8 +27,9 @@ The client currently cannot independently check the pack's optional provenance.
 A part that runs in the OS sandbox starts without a question, as a web page's code
 does. The join shows "Downloading mod" while its bundles download, for at most 60
 seconds; if they don't arrive, the player enters without it. A remembered Never still
-refuses the server, and F9 stops the part at any time. The part shows no status of its
-own unless it draws text labels or stops because of an error.
+refuses the server, F9 stops the part at any time, and "Server Mods" in the Global Resources
+settings turns every server's parts off. The part shows no status of its own unless it draws
+text labels, has a screen open or stops because of an error.
 
 Under the developer switch there is no sandbox, so the client asks first. Consent
 choices are Allow once, Always, Never and Not now. Always pins the exact

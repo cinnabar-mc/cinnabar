@@ -607,9 +607,14 @@ impl<H: Worker> Live<H> {
             })
             .collect();
         if stopped.is_empty() {
-            // Sandboxed mods run as quietly as a resource pack; the status only heads guest text.
-            return (mod_host::helper::developer_mode() || !self.labels().is_empty())
-                .then(|| "Cinnabar: server code running. F9: disable".into());
+            // Sandboxed mods run as quietly as a resource pack; the status heads guest text and
+            // tells a player how to leave a screen that the mod keeps open.
+            return (mod_host::helper::developer_mode()
+                || !self.labels().is_empty()
+                || self
+                    .modal()
+                    .is_some_and(|open| open.modal.template.is_some()))
+            .then(|| "Cinnabar: server code running. F9: disable".into());
         }
         Some(format!("{} F9: disable server code", stopped.join(" ")))
     }

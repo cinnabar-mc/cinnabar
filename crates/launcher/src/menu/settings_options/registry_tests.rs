@@ -715,14 +715,15 @@ fn saved_values_survive_alongside_removed_setting_keys() {
 }
 
 #[test]
-fn custom_pack_hotbar_defaults_on_persists_and_sits_in_global_resources() {
-    let id = SettingId::CustomPackHotbar;
-    let mut settings = SettingsOptions::default();
-    assert_eq!(settings.value(id), 1);
-    for (requested, expected) in [(-1, 0), (0, 0), (1, 1), (2, 1)] {
-        settings.set(id.index(), requested);
-        settings = SettingsOptions::decode(&serde_json::to_vec(&settings).unwrap()).unwrap();
-        assert_eq!(settings.value(id), expected);
+fn global_resources_toggles_default_on_and_persist() {
+    for id in [SettingId::CustomPackHotbar, SettingId::ServerMods] {
+        let mut settings = SettingsOptions::default();
+        assert_eq!(settings.value(id), 1);
+        for (requested, expected) in [(-1, 0), (0, 0), (1, 1), (2, 1)] {
+            settings.set(id.index(), requested);
+            settings = SettingsOptions::decode(&serde_json::to_vec(&settings).unwrap()).unwrap();
+            assert_eq!(settings.value(id), expected);
+        }
     }
     assert_eq!(
         SettingPanel::GlobalResources.section(),
@@ -732,7 +733,7 @@ fn custom_pack_hotbar_defaults_on_persists_and_sits_in_global_resources() {
         .options()
         .map(|row| row.id)
         .collect();
-    assert_eq!(rows, [SettingId::CustomPackHotbar]);
+    assert_eq!(rows, [SettingId::CustomPackHotbar, SettingId::ServerMods]);
 }
 
 /// Opening the plain inventory is opt-in, so the inventory stays vanilla until the player asks.

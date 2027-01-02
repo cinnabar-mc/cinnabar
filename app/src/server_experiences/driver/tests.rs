@@ -743,6 +743,46 @@ fn a_modal_hotbar_key_over_an_inventory_slot_sends_its_swap() {
 }
 
 #[test]
+fn turning_server_mods_off_ends_a_download_and_refuses_offers() {
+    use launcher::menu::settings_options::SettingId;
+    let mut app = join_app(State::Downloading(offer()));
+    app.world_mut()
+        .resource_mut::<ExperienceService>()
+        .cache_root = tempfile::tempdir().unwrap().path().into();
+    app.update();
+    assert!(
+        app.world()
+            .resource::<ExperienceService>()
+            .download
+            .is_some()
+    );
+
+    app.world_mut()
+        .resource_mut::<MenuRuntime>()
+        .set_named_option(SettingId::ServerMods, 0);
+    app.update();
+    assert!(
+        app.world()
+            .resource::<ExperienceService>()
+            .download
+            .is_none()
+    );
+
+    let mut runtime = app.world_mut().resource_mut::<UiRuntimeResource>();
+    let extension = &mut runtime.session.experiences;
+    extension.reset();
+    extension.marker = Some(std::sync::Arc::from(&b"{}"[..]));
+    app.update();
+    let extension = &app
+        .world()
+        .resource::<UiRuntimeResource>()
+        .session
+        .experiences;
+    assert!(extension.handled_marker && !extension.holds_world_entry());
+    assert!(matches!(extension.session.state, State::Disabled));
+}
+
+#[test]
 fn a_new_offers_download_drops_the_previous_runtime() {
     let mut app = join_app(State::Downloading(offer()));
     let cache = tempfile::tempdir().unwrap();

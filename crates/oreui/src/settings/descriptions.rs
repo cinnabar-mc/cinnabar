@@ -93,6 +93,10 @@ fn text(id: SettingId) -> Option<[&'static str; 2]> {
             "Use custom hotbar textures from active resource packs when available. Turn off to keep the vanilla hotbar.",
             "Utilise les textures de barre d’outils des packs de ressources actifs. Désactivez cette option pour garder la barre d’outils d’origine.",
         ],
+        SettingId::ServerMods => [
+            "Let servers run their mods in a sandbox while you play there. Turning this off stops a running mod now; turning it on applies to your next join.",
+            "Autorise les serveurs à exécuter leurs mods dans un bac à sable pendant que vous y jouez. Désactiver cette option arrête tout de suite un mod en cours ; l’activer s’applique à la prochaine connexion.",
+        ],
         SettingId::RecordNetworkSession => [
             "Save each new server session's packets to the logs folder. The recording contains chat messages and player names. It stays on this device and is never uploaded.",
             "Enregistre les paquets de chaque nouvelle session dans le dossier des journaux. L’enregistrement contient les messages du chat et les noms des joueurs. Il reste sur cet appareil et n’est jamais envoyé.",

@@ -695,5 +695,7 @@ settings! {
         [(SettingPanel::Touch, 4)], None, None;
     RenderFog => "render_fog", toggle("options.renderFog", true),
         [(SettingPanel::VideoClouds, 5)], None, None;
+    ServerMods => "server_mods", toggle("Server Mods", true),
+        [(SettingPanel::GlobalResources, 1)], None, None;
 
 }

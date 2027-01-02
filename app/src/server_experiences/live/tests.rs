@@ -207,6 +207,8 @@ fn modal_presses_reach_only_declared_actions_of_the_open_screen() {
         (modal.bundle, modal.modal.template.as_deref()),
         ("bundle0", Some(SCREEN))
     );
+    let status = live.text().expect("an open screen names the way out");
+    assert!(status.contains("F9"), "{status}");
     assert!(!live.press("bundle0.other", Some(2)));
     assert!(live.press("bundle0.pick", Some(2)));
     live.poll(1, CALLBACK_INTERVAL_MS, true, |_| true).unwrap();

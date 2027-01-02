@@ -114,6 +114,7 @@ pub(crate) fn configure(app: &mut App) {
             Update,
             (
                 share_items,
+                follow_setting,
                 drive.before(client_state::ExperienceInputSet),
                 modal_hotbar.before(client_state::ExperienceInputSet),
                 present_media.after(client_state::ExperienceInputSet),
@@ -244,6 +245,20 @@ fn modal_hotbar(
                 bevy::log::debug!(?error, ?hit, slot, "modal hotbar swap refused");
             }
         }
+    }
+}
+
+/// Refuses offers and stops a running mod while the player has server mods turned off.
+fn follow_setting(menu: Res<MenuRuntime>, mut runtime: ResMut<UiRuntimeResource>) {
+    use launcher::menu::settings_options::SettingId;
+    let extension = &runtime.session.experiences;
+    let offered = extension.marker.is_some() && !extension.handled_marker;
+    let running = !matches!(extension.session.state, State::Inert | State::Disabled);
+    if (offered || running) && menu.settings_snapshot().0.value(SettingId::ServerMods) == 0 {
+        let extension = &mut runtime.session.experiences;
+        extension.marker = None;
+        extension.handled_marker = true;
+        extension.session.disable();
     }
 }
 
