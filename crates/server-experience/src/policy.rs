@@ -72,8 +72,6 @@ pub const MAX_PARTICLES: u32 = 4096;
 
 pub const CACHE_QUOTA: u64 = 512 * 1024 * 1024;
 
-pub const MAX_OFFER_LIFETIME_SECS: u64 = 24 * 60 * 60;
-
 pub const NEGOTIATION_TIMEOUT_MS: u64 = 15_000;
 
 pub const DEVELOPER_ENV: &str = "CINNABAR_DEV_SERVER_EXPERIENCES";

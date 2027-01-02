@@ -30,7 +30,6 @@ pub struct Offer {
     pub audience: String,
     pub server_key: String,
     pub revision: u64,
-    pub expires_unix: u64,
     pub scope: Scope,
     pub packages: Vec<PackageOffer>,
     pub fallback: String,
@@ -140,18 +139,13 @@ impl Scope {
 
 impl Offer {
     /// Checks all pre-consent metadata without contacting an external origin.
-    pub fn validate(&self, audience: &str, now_unix: u64) -> Result<()> {
+    pub fn validate(&self, audience: &str) -> Result<()> {
         ensure!(
             self.version == WIRE_VERSION,
             "unsupported extension version"
         );
         ensure!(self.audience == audience, "wrong server audience");
         fixed_hex::<32>(&self.server_key)?;
-        ensure!(self.expires_unix > now_unix, "offer expired");
-        ensure!(
-            self.expires_unix - now_unix <= MAX_OFFER_LIFETIME_SECS,
-            "offer lifetime too long"
-        );
         ensure!(
             self.carrier == protocol::EXPERIENCE_CHANNEL,
             "unsupported carrier"

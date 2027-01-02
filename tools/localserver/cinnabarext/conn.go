@@ -92,7 +92,6 @@ type Conn struct {
 	// hello, session and wire are the Hello, the session and the wire that the Accept bound.
 	hello   Hello
 	session string
-	expires uint64
 	wire    Wire
 	// grant, ingress, egress and sequence are Ready's session, set when active.
 	grant    *Grant
@@ -195,12 +194,9 @@ func (c *Conn) handle(data []byte) (*Envelope, error) {
 	if c.retired || c.phase == fallenBack {
 		return nil, nil
 	}
-	if c.phase != awaitingHello && uint64(now.Unix()) >= c.expires {
-		return nil, errors.New("the grant expired")
-	}
 	switch c.phase {
 	case awaitingHello:
-		return nil, c.acceptHello(data, uint64(now.Unix()))
+		return nil, c.acceptHello(data)
 	case awaitingReady:
 		return nil, c.acceptReady(data, uint64(now.UnixMilli()))
 	}
@@ -288,7 +284,7 @@ func control(data []byte) (Control, error) {
 
 // acceptHello checks the client's Hello and answers it with a signed Accept, which selects the
 // highest wire version both sides speak.
-func (c *Conn) acceptHello(data []byte, nowUnix uint64) error {
+func (c *Conn) acceptHello(data []byte) error {
 	msg, err := control(data)
 	if err != nil {
 		return err
@@ -306,8 +302,6 @@ func (c *Conn) acceptHello(data []byte, nowUnix uint64) error {
 		return fmt.Errorf("hello for subclient %d", h.Subclient)
 	case h.Capabilities == 0:
 		return errors.New("the client cannot run client parts")
-	case nowUnix >= offer.ExpiresUnix:
-		return errors.New("the offer expired")
 	}
 	for _, nonce := range []string{h.ClientChallenge, h.Connection} {
 		if _, err := fixedHex(nonce, nonceBytes); err != nil {
@@ -333,7 +327,6 @@ func (c *Conn) acceptHello(data []byte, nowUnix uint64) error {
 		Audience:        offer.Audience,
 		OfferDigest:     c.s.digest,
 		Revision:        offer.Revision,
-		ExpiresUnix:     offer.ExpiresUnix,
 	}
 	if wire.Version != WireVersion {
 		accept.Wire = &wire
@@ -349,7 +342,7 @@ func (c *Conn) acceptHello(data []byte, nowUnix uint64) error {
 	if err := c.Conn.WritePacket(&packet.ScriptMessage{Identifier: Carrier, Data: reply}); err != nil {
 		return err
 	}
-	c.hello, c.session, c.expires, c.wire = *h, sessionID, offer.ExpiresUnix, wire
+	c.hello, c.session, c.wire = *h, sessionID, wire
 	c.phase = awaitingReady
 	return nil
 }
@@ -456,10 +449,6 @@ func (c *Conn) sendLocked(exp, channel string, schema uint16, payload []Scalar) 
 		return errors.New("control recipient unavailable")
 	}
 	now := c.s.now()
-	if uint64(now.Unix()) >= c.expires {
-		c.fallBack(errors.New("the grant expired"))
-		return errors.New("the grant expired")
-	}
 	recipient, ok := c.grant.Recipients[exp]
 	if !ok || !recipient.Permissions.Has(PermissionMessaging) || c.sequence == ^uint64(0) {
 		return errors.New("control route unavailable")

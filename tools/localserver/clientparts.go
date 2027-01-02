@@ -5,7 +5,6 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
-	"time"
 
 	"github.com/df-mc/dragonfly/server/world"
 	"github.com/google/uuid"
@@ -73,8 +72,7 @@ func startClientParts(cfg settings, log *slog.Logger) (*extension.Server, error)
 	for i, p := range offer.Packages {
 		ids[i] = p.ID
 	}
-	log.Info("client parts offered", "audience", offer.Audience, "revision", offer.Revision,
-		"expires", time.Unix(int64(offer.ExpiresUnix), 0).UTC(), "packages", ids)
+	log.Info("client parts offered", "audience", offer.Audience, "revision", offer.Revision, "packages", ids)
 	return ext, nil
 }
 

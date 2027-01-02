@@ -75,7 +75,7 @@ fn system_node<M>(graph: &ScheduleGraph, system: impl IntoSystemSet<M>) -> NodeI
         .unwrap()
 }
 
-/// A verified offer whose signed expiry never passes.
+/// A verified offer.
 fn offer() -> VerifiedOffer {
     VerifiedOffer {
         offer: Offer {
@@ -83,7 +83,6 @@ fn offer() -> VerifiedOffer {
             audience: "127.0.0.1:19132".into(),
             server_key: String::new(),
             revision: 1,
-            expires_unix: u64::MAX,
             scope: Scope {
                 permissions: BTreeSet::new(),
                 origins: BTreeSet::new(),
@@ -247,7 +246,6 @@ fn running_or_disabled_experiences_never_open_the_popup() {
         connection: "connection".into(),
         subclient: 0,
         wire: server_experience::negotiation::Wire::v1(),
-        expires_unix: u64::MAX,
     };
     for state in [State::Disabled, State::Granted(grant)] {
         let mut app = join_app(state);
@@ -275,7 +273,6 @@ fn steady_experience_chrome_preserves_ui_change_ticks() {
         connection: "connection".into(),
         subclient: 0,
         wire: server_experience::negotiation::Wire::v1(),
-        expires_unix: u64::MAX,
     };
     let mut app = join_app(State::Granted(grant));
     app.world_mut()
@@ -488,7 +485,6 @@ fn committed_dimension_transition_revokes_live_runtime_in_the_same_frame() {
         connection: "connection".into(),
         subclient: 0,
         wire: server_experience::negotiation::Wire::v1(),
-        expires_unix: u64::MAX,
     };
     let mut runtime = UiRuntime::new(1);
     runtime.session.experiences.epoch = old_epoch;
@@ -754,7 +750,6 @@ fn changing_a_signed_bundle_set_drops_the_previous_runtime() {
         connection: "connection".into(),
         subclient: 0,
         wire: server_experience::negotiation::Wire::v1(),
-        expires_unix: u64::MAX,
     };
     let mut service = app.world_mut().resource_mut::<ExperienceService>();
     assert!(!service.select_deployment(&grant));
@@ -791,7 +786,6 @@ fn the_next_session_stops_the_runtime_in_place_and_keeps_only_settings() {
         connection: "connection".into(),
         subclient: 0,
         wire: server_experience::negotiation::Wire::v1(),
-        expires_unix: u64::MAX,
     };
     let cache = tempfile::tempdir().unwrap();
     let mut service = ExperienceService::new("trust.json".into(), cache.path().into());

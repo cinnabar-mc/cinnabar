@@ -29,7 +29,6 @@ const (
 	MaxGuestMemory          = 32 * 1024 * 1024
 	MaxSessionMemory        = 64 * 1024 * 1024
 	MaxGPUBytes             = 128 * 1024 * 1024
-	MaxOfferLifetimeSecs    = 24 * 60 * 60
 	NegotiationTimeoutMs    = 15_000
 	OfferDomain             = "Cinnabar/experience/offer/v1\x00"
 	AcceptDomain            = "Cinnabar/experience/accept/v1\x00"

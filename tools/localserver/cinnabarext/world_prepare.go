@@ -62,9 +62,6 @@ func (c *Conn) PrepareWorldChange(kind WorldChangeKind) (*WorldChange, error) {
 		}
 		return nil, errors.New("player session ended")
 	}
-	if c.phase == active && uint64(c.s.now().Unix()) >= c.expires {
-		c.fallBack(errors.New("the grant expired"))
-	}
 	if c.phase == active && c.wire.Version == WireVersion && kind != InitialPlacement {
 		if kind != NativeChange {
 			return nil, errors.New("world transfers require client-part wire v2")
@@ -106,10 +103,6 @@ func (w *WorldChange) CommitAt(id WorldID, epoch uint64) bool {
 	notices, err := c.fence.Commit(w.token, id)
 	if err != nil {
 		c.fallBack(err)
-		return false
-	}
-	if w.kind != InitialPlacement && c.phase == active && uint64(c.s.now().Unix()) >= c.expires {
-		c.fallBack(errors.New("the grant expired"))
 		return false
 	}
 	if err := c.publishWorldNotices(notices); err != nil {

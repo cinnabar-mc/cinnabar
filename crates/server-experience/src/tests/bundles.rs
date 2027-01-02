@@ -434,7 +434,6 @@ fn media_revisions() -> (
         session: "session".into(),
         connection: "connection".into(),
         subclient: 0,
-        expires_unix: 1500,
         wire: negotiation::Wire::v1(),
     };
     (first, second, grant)
@@ -452,7 +451,6 @@ fn media_grant_binds_the_exact_signed_archive_revision() {
         "media.json",
         &grant,
         1,
-        1000,
         Arc::new(AtomicU64::new(0)),
         std::path::PathBuf::from("/nonexistent/mod-host"),
     )
@@ -462,7 +460,6 @@ fn media_grant_binds_the_exact_signed_archive_revision() {
         "media.json",
         &grant,
         1,
-        1000,
         Arc::new(AtomicU64::new(0)),
         std::path::PathBuf::from("/nonexistent/mod-host"),
     );
@@ -478,7 +475,6 @@ fn delayed_probes_survive_polling_and_unsolicited_replies() {
         "media.json",
         &grant,
         1,
-        1000,
         Arc::new(AtomicU64::new(0)),
         std::path::PathBuf::from("/nonexistent/mod-host"),
     )

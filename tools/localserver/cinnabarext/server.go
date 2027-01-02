@@ -27,10 +27,6 @@ const DeliveryOrigin = "https://cxb.invalid"
 // Fallback is the offer's description of what a player without the client part gets.
 const Fallback = "Without the client part the server plays exactly as it does for any Bedrock client."
 
-// offerLifetimeSecs is how long an offer lasts from startup: an hour less than the client
-// accepts, so a client clock up to an hour behind the server's still takes it.
-const offerLifetimeSecs = MaxOfferLifetimeSecs - 60*60
-
 // MediaGPUBytes is the shared GPU reservation for scene, media and world drawing.
 // It covers a 1280x720 RGBA surface with headroom for retained geometry.
 const MediaGPUBytes = 16 << 20
@@ -95,7 +91,7 @@ type Server struct {
 	handlers    map[Route]func(uuid.UUID, Record)
 }
 
-// New signs the offer of cfg.Bundles, valid from now for a day less an hour.
+// New signs the offer of cfg.Bundles.
 func New(cfg Config) (*Server, error) {
 	if cfg.BundleDirectory != "" {
 		if len(cfg.Bundles) != 0 {
@@ -163,11 +159,10 @@ func (s *Server) newOffer(cfg Config) (Offer, error) {
 		return Offer{}, fmt.Errorf("%d bundles; an offer holds 1 to %d", len(cfg.Bundles), MaxBundles)
 	}
 	offer := Offer{
-		Version:     WireVersion,
-		Audience:    cfg.Audience,
-		ServerKey:   PublicKey(s.key),
-		Revision:    cfg.Revision,
-		ExpiresUnix: uint64(s.now().Unix()) + offerLifetimeSecs,
+		Version:   WireVersion,
+		Audience:  cfg.Audience,
+		ServerKey: PublicKey(s.key),
+		Revision:  cfg.Revision,
 		Scope: Scope{
 			Origins:     []string{DeliveryOrigin},
 			MemoryBytes: min(MaxSessionMemory, uint64(len(cfg.Bundles))*MaxGuestMemory),

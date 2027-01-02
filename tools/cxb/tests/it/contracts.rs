@@ -107,7 +107,6 @@ fn shared_ingress_transitions_match_the_client_boundary() {
             session: accept.session,
             connection: accept.hello.connection,
             subclient: accept.hello.subclient,
-            expires_unix: accept.expires_unix,
             wire: Wire::v1(),
         };
         let capabilities = Capabilities {

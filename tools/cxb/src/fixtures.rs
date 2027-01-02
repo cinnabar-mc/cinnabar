@@ -38,7 +38,6 @@ const PACKAGE: &str = "benergistics";
 const AUDIENCE: &str = "127.0.0.1:19132";
 const ORIGIN: &str = "https://cxb.example";
 const REVISION: u64 = 7;
-const EXPIRES_UNIX: u64 = 1_800_000_000;
 const WORLD_EPOCH: u64 = 3;
 /// 2^53 + 1, the epoch after a dimension change: a decoder that goes through floats fails.
 const NEXT_WORLD_EPOCH: u64 = 9_007_199_254_740_993;
@@ -105,7 +104,6 @@ struct Constants {
     max_envelope_bytes: usize,
     max_messages_per_second: u64,
     max_bytes_per_second: u64,
-    max_offer_lifetime_secs: u64,
     negotiation_timeout_ms: u64,
     max_bundles: usize,
     max_bundle_bytes: usize,
@@ -152,7 +150,6 @@ pub fn generate() -> Result<Fixtures> {
         audience: AUDIENCE.to_owned(),
         server_key: keys::public_key(&server),
         revision: REVISION,
-        expires_unix: EXPIRES_UNIX,
         scope: Scope {
             permissions: implemented_permissions(),
             origins: BTreeSet::from([ORIGIN.to_owned()]),
@@ -201,7 +198,6 @@ pub fn generate() -> Result<Fixtures> {
         audience: offer.audience.clone(),
         offer_digest,
         revision: offer.revision,
-        expires_unix: offer.expires_unix - 1800,
         wire: None,
     };
     let v2 = Wire {
@@ -555,7 +551,6 @@ fn constants() -> Result<Constants> {
         max_envelope_bytes: protocol::MAX_EXPERIENCE_ENVELOPE_BYTES,
         max_messages_per_second: policy::MAX_MESSAGES_PER_SECOND,
         max_bytes_per_second: policy::MAX_BYTES_PER_SECOND,
-        max_offer_lifetime_secs: policy::MAX_OFFER_LIFETIME_SECS,
         negotiation_timeout_ms: policy::NEGOTIATION_TIMEOUT_MS,
         max_bundles: policy::MAX_BUNDLES,
         max_bundle_bytes: policy::MAX_BUNDLE_BYTES,

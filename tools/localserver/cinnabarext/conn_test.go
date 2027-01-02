@@ -358,14 +358,11 @@ func TestHandshakeCarriesBothDirections(t *testing.T) {
 	h := f.hello()
 	accept := f.accept(h)
 	offer, digest := markerOffer(t, f.s.Marker())
-	now := uint64(f.clock.Now().Unix())
 	switch {
 	case !reflect.DeepEqual(accept.Hello, h):
 		t.Fatalf("Accept echoes %+v, not the Hello %+v", accept.Hello, h)
 	case accept.Audience != offer.Audience || accept.OfferDigest != digest || accept.Revision != offer.Revision:
 		t.Fatalf("Accept for %q, offer %s, revision %d", accept.Audience, accept.OfferDigest, accept.Revision)
-	case accept.ExpiresUnix <= now || accept.ExpiresUnix > offer.ExpiresUnix:
-		t.Fatalf("Accept expires %d at %d, offer at %d", accept.ExpiresUnix, now, offer.ExpiresUnix)
 	}
 	for _, nonce := range []string{accept.ServerChallenge, accept.Session} {
 		if _, err := fixedHex(nonce, 32); err != nil {
@@ -666,25 +663,29 @@ func TestDimensionChangeEndsV1ClientParts(t *testing.T) {
 	}
 }
 
-// At its Accept's expiry the client part ends; a Hello after the offer's expiry gets no Accept.
-func TestExpiryFallsBack(t *testing.T) {
+// A server that has run for a month on the offer it signed at startup still carries messages both
+// ways and still accepts a player who joins.
+func TestOffersNeverExpire(t *testing.T) {
 	f := newConn(t, nil)
 	accept := f.activate()
-	f.clock.Advance(time.Duration(accept.ExpiresUnix-uint64(f.clock.Now().Unix())) * time.Second)
+	f.clock.Advance(30 * 24 * time.Hour)
 	f.deliver(f.envelope(accept, 1, nil))
-	if n := len(f.messages()); n != 0 {
-		t.Fatalf("%d messages delivered after the Accept expired", n)
+	if n := len(f.messages()); n != 1 {
+		t.Fatalf("%d messages delivered, want 1", n)
 	}
-	f.fellBack()
+	if !f.sendToClient(1) {
+		t.Fatal("the client part got nothing")
+	}
+	if !f.s.WorldChanged(f.player, "sample:next") {
+		t.Fatal("the world change was refused")
+	}
 
 	g := newConn(t, nil)
-	g.clock.Advance(time.Duration(g.s.offer.ExpiresUnix-uint64(g.clock.Now().Unix())) * time.Second)
-	h := g.hello()
-	g.deliver(g.encode(Control{Hello: &h}))
-	if n := len(g.carrier()); n != 0 {
-		t.Fatalf("%d carrier messages after an expired offer's Hello", n)
+	g.clock.Advance(30 * 24 * time.Hour)
+	g.activate()
+	if !g.sendToClient(1) {
+		t.Fatal("a player who joined late got nothing")
 	}
-	g.fellBack()
 }
 
 // Send refuses what the client part would not take, without consuming a sequence number or ending

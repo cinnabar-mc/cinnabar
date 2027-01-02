@@ -17,7 +17,6 @@
   "max_envelope_bytes": 65536,
   "max_messages_per_second": 64,
   "max_bytes_per_second": 65536,
-  "max_offer_lifetime_secs": 86400,
   "negotiation_timeout_ms": 15000,
   "max_bundles": 4,
   "max_bundle_bytes": 67108864,

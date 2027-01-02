@@ -22,6 +22,8 @@ type lifecycleConn struct {
 	session.Conn
 	id      uuid.UUID
 	in, out []packet.Packet
+	// refuse makes every write fail.
+	refuse bool
 }
 
 // IdentityData binds the fixture connection to its server-side player.
@@ -30,7 +32,13 @@ func (c *lifecycleConn) IdentityData() login.IdentityData {
 }
 
 // WritePacket records extension controls without a socket.
-func (c *lifecycleConn) WritePacket(pk packet.Packet) error { c.out = append(c.out, pk); return nil }
+func (c *lifecycleConn) WritePacket(pk packet.Packet) error {
+	if c.refuse {
+		return errors.New("write refused")
+	}
+	c.out = append(c.out, pk)
+	return nil
+}
 
 // ReadPacket consumes one packet supplied by the test.
 func (c *lifecycleConn) ReadPacket() (packet.Packet, error) {
@@ -94,7 +102,7 @@ func newLifecyclePart(t *testing.T, f *runtimeFixture, existing ...*lifecyclePar
 	}
 	var offer ext.Offer
 	readExtensionFixture(t, "offer_payload.json", &offer)
-	now := time.Unix(int64(offer.ExpiresUnix)-1, 0)
+	now := time.Unix(1_800_000_000, 0)
 	clock := &now
 	if len(existing) != 0 {
 		clock = existing[0].now

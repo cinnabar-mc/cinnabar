@@ -57,10 +57,7 @@ impl ExperienceSession {
             }
             return;
         }
-        if let Err(error) = self
-            .session
-            .receive(message.as_bytes(), unix_seconds(), now_ms)
-        {
+        if let Err(error) = self.session.receive(message.as_bytes(), now_ms) {
             tracing::warn!(%error, "server experience control rejected");
         }
     }
@@ -81,11 +78,4 @@ impl ExperienceSession {
                 server_experience::session::State::Offered(_)
             )
     }
-}
-
-/// Uses wall time only for signed expiration, never for media presentation.
-pub fn unix_seconds() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(u64::MAX, |time| time.as_secs())
 }
