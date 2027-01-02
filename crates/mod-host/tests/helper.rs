@@ -184,6 +184,27 @@ fn failed_callbacks_answer_with_their_reason_and_the_helper_runs_on() {
     assert_eq!(count(call(&mut helper, "terminal.count")), 1);
 }
 
+/// Without the developer switch the helper sees none of the client's environment variables.
+#[cfg(target_os = "linux")]
+#[test]
+fn the_helper_starts_with_an_empty_environment() {
+    let mut helper = spawn(terminal_component(), capabilities());
+    assert!(matches!(reply(&mut helper), Reply::Committed { .. }));
+    let parent = format!("PPid:\t{}", std::process::id());
+    let environments: Vec<_> = std::fs::read_dir("/proc")
+        .unwrap()
+        .filter_map(|entry| {
+            let process = entry.ok()?.path();
+            let status = std::fs::read_to_string(process.join("status")).ok()?;
+            let command = std::fs::read_to_string(process.join("cmdline")).ok()?;
+            (status.lines().any(|line| line == parent) && command.contains("\0server-helper\0"))
+                .then(|| std::fs::read(process.join("environ")).ok())?
+        })
+        .collect();
+    assert!(!environments.is_empty(), "no running helper found");
+    assert!(environments.iter().all(Vec::is_empty));
+}
+
 /// A component that imports what the host does not provide fails to start, and the start's
 /// reply says why instead of the helper vanishing. Files and the network are not provided.
 #[test]

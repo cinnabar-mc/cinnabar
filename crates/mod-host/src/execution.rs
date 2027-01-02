@@ -189,8 +189,8 @@ pub(crate) fn engine_with_policy(
     metered_engine(policy, true, available_compile_threads())
 }
 
-/// Keeps server bundles on their synchronous callback contract. They compile inside the
-/// contained helper, which has one core and few threads, so they compile serially.
+/// Keeps server bundles on their synchronous callback contract. Each compiles in its own helper
+/// process, serially so that a server's code does not take every core while the player joins.
 pub(crate) fn synchronous_engine() -> Result<(Engine, EpochTicker)> {
     let (engine, ticker, _) = metered_engine(EnginePolicy::current(), false, 1)?;
     Ok((engine, ticker))
