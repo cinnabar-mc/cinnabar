@@ -169,6 +169,22 @@ func TestNewServerOffersMediaOriginsAndSurfaceMemory(t *testing.T) {
 	}
 }
 
+// A delivery directory names every package by its digest and puts only its origin in the scope.
+func TestNewServerOffersTheDeliveryDirectory(t *testing.T) {
+	for _, directory := range []string{"https://mods.example.com:8443/a/b", "https://mods.example.com:8443/a/b/"} {
+		s, _ := testServer(t, func(cfg *Config) { cfg.DeliveryURL = directory })
+		offer, _ := markerOffer(t, s.Marker())
+		if want := []string{"https://mods.example.com:8443"}; !slices.Equal(offer.Scope.Origins, want) {
+			t.Errorf("%s: origins %v, want %v", directory, offer.Scope.Origins, want)
+		}
+		for _, p := range offer.Packages {
+			if want := "https://mods.example.com:8443/a/b/" + p.Digest + ".cxb"; p.URL != want {
+				t.Errorf("%s: package URL %s, want %s", directory, p.URL, want)
+			}
+		}
+	}
+}
+
 // Startup refuses an offer the client would refuse or could not reach.
 func TestNewServerRejects(t *testing.T) {
 	tooMany := func(cfg *Config) {
@@ -189,6 +205,16 @@ func TestNewServerRejects(t *testing.T) {
 		{"no bundles", func(cfg *Config) { cfg.Bundles = nil }},
 		{"too many bundles", tooMany},
 		{"a bundle twice", func(cfg *Config) { cfg.Bundles = append(cfg.Bundles, cfg.Bundles[0]) }},
+		{"a delivery URL over HTTP", func(cfg *Config) { cfg.DeliveryURL = "http://mods.example.com" }},
+		{"a delivery URL without a host", func(cfg *Config) { cfg.DeliveryURL = "https:///bundles" }},
+		{"a delivery URL in upper case", func(cfg *Config) { cfg.DeliveryURL = "https://Mods.example.com" }},
+		{"a delivery URL with the default port", func(cfg *Config) { cfg.DeliveryURL = "https://mods.example.com:443" }},
+		{"a delivery URL with credentials", func(cfg *Config) { cfg.DeliveryURL = "https://a:b@mods.example.com" }},
+		{"a delivery URL with a query", func(cfg *Config) { cfg.DeliveryURL = "https://mods.example.com/?a=b" }},
+		{"a delivery URL with a fragment", func(cfg *Config) { cfg.DeliveryURL = "https://mods.example.com/#a" }},
+		{"a delivery URL too long for the client", func(cfg *Config) {
+			cfg.DeliveryURL = "https://mods.example.com/" + strings.Repeat("a", MaxURLBytes)
+		}},
 		{"no key", func(cfg *Config) { cfg.Key = nil }},
 	} {
 		t.Run(c.name, func(t *testing.T) {
