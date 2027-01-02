@@ -35,6 +35,8 @@ mod elements;
 pub use elements::ElementMap;
 #[cfg(test)]
 mod image_tests;
+#[cfg(test)]
+mod legacy_item_tests;
 mod pack_cursor;
 #[cfg(test)]
 mod pack_cursor_tests;
