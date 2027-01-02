@@ -216,7 +216,7 @@ fn text_with_more_lines_than_layout_accepts_still_draws() {
         })
     };
     let limit = ui::MAX_WRAP_LINES;
-    let accepted = "\n".repeat(limit - 1);
+    let accepted = format!("{}x", "\n".repeat(limit - 1));
     let drawn = Some(limit as u16);
     assert_eq!(lines(&accepted, 0), drawn);
     assert_eq!(lines(&format!("Box{}Lore", "\n".repeat(limit)), 0), drawn);
