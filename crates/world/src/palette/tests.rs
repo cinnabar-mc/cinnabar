@@ -399,6 +399,25 @@ fn index_repair_invalidates_counts_without_changing_equality() {
     }
 }
 
+/// Adjacent indices straddling any cutoff must not affect each other's comparison.
+#[test]
+fn index_repair_separates_neighbours_at_every_cutoff() {
+    for bits in PACKED_BITS {
+        let mut storage = PalettedStorage::new(bits, vec![0], vec![]);
+        for limit in 1..1_u32 << bits {
+            let valid = limit - 1;
+            for (word, expected) in [
+                (valid | (limit << bits), valid),
+                (limit | (valid << bits), valid << bits),
+            ] {
+                storage.words[0] = word;
+                storage.zero_indices_at_or_above(limit as usize);
+                assert_eq!(storage.words[0], expected, "bits={bits} limit={limit}");
+            }
+        }
+    }
+}
+
 /// Decoder repair zeroes exactly the cells past the palette at every width; padding bits,
 /// surplus words and cells whose word is missing keep their bits.
 #[test]
@@ -413,7 +432,7 @@ fn index_repair_matches_a_cell_reference_at_every_width() {
     for bits in PACKED_BITS {
         let complete = word_count(bits);
         for word_len in [complete, complete - 3, complete + 2] {
-            for palette_len in [1_usize, 2, 3, 9, 40, 257, 4000] {
+            for palette_len in [0_usize, 1, 2, 3, 9, 40, 257, 4000] {
                 let palette_len = palette_len.min(1 << bits);
                 let words: Vec<u32> = (0..word_len).map(|_| next() as u32).collect();
                 let mut expected = words.clone();
