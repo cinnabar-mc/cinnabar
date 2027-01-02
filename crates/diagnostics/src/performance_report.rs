@@ -123,6 +123,40 @@ pub struct MenuFrames {
     pub frame: Percentiles,
 }
 
+/// One replay path's attempts, grouped by the first cause of each fallback.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ReplayCounts {
+    pub hits: u64,
+    pub misses: Vec<(&'static str, u64)>,
+}
+
+impl ReplayCounts {
+    /// Summarize the hit rate and the three most frequent fallback reasons.
+    fn summary(&self, label: &str) -> Option<String> {
+        let attempts = self.hits + self.misses.iter().map(|(_, count)| count).sum::<u64>();
+        if attempts == 0 {
+            return None;
+        }
+        let mut line = format!(
+            "{label}: {}/{attempts} hit ({:.1}%)",
+            self.hits,
+            self.hits as f64 * 100.0 / attempts as f64
+        );
+        let mut misses = self.misses.clone();
+        misses.retain(|(_, count)| *count != 0);
+        misses.sort_by_key(|(_, count)| std::cmp::Reverse(*count));
+        if !misses.is_empty() {
+            let top = misses
+                .into_iter()
+                .take(3)
+                .map(|(name, count)| format!("{name} {count}"))
+                .collect::<Vec<_>>();
+            line.push_str(&format!(" (top misses: {})", top.join(", ")));
+        }
+        Some(line)
+    }
+}
+
 /// Gameplay frames, or menu and loading frames when there were no others.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Recent {
@@ -141,6 +175,8 @@ pub struct Recent {
     /// The passes to list from the latest individually timed GPU frame, slowest first.
     pub gpu_passes: Vec<(String, Duration)>,
     pub ui_publications: UiPublicationCounts,
+    pub fast_replay: ReplayCounts,
+    pub raw_hal: ReplayCounts,
     pub slow_frames: u64,
     pub hitches: u64,
     pub hard_hitches: u64,
@@ -543,6 +579,13 @@ impl Recent {
             lines.extend(stage_line(heading, stages));
         }
         lines.extend(ui_publication_line(&self.ui_publications));
+        if let Some(mut line) = self.fast_replay.summary("Fast replay") {
+            if let Some(raw) = self.raw_hal.summary("raw HAL") {
+                line.push_str(" | ");
+                line.push_str(&raw);
+            }
+            lines.push(line.into());
+        }
         lines.push(
             format!(
                 "Slow frames: {} | hitches {} | hard hitches {}",

@@ -63,6 +63,7 @@ fn frame_map(frame: f64, main: f64) -> FrameMap {
     FrameMap {
         main_non_tick: spread(2_000, main),
         main_tick: spread(1_000, main * 2.0),
+        tick_stages: vec![("actor_preparation".into(), Duration::from_micros(851))],
         between_updates: spread(3_000, (frame - main).max(0.0)),
         lanes: vec![
             LaneStages {
@@ -150,6 +151,8 @@ fn report([frame, main, render, gpu]: [f64; 4]) -> PerformanceReport {
             slowest_stages: vec![("world_stream".into(), ms(2.5))],
             gpu_passes: vec![("opaque".into(), ms(1.25))],
             ui_publications: ui_publications(),
+            fast_replay: ReplayCounts::default(),
+            raw_hal: ReplayCounts::default(),
             slow_frames: 31,
             hitches: 7,
             hard_hitches: 2,
@@ -239,6 +242,7 @@ fn the_frame_map_lists_each_lane_under_the_limiting_one() {
         MAIN-BOUND | main 18.00 ms | between updates 2.00 ms | render 5.00 ms | GPU 6.00 ms (medians)\n\
         Main (non-tick): 18.00 ms median / 36.00 ms p99 / 22.50 ms mean (2000 frames) | \
         Main (tick): 36.00 ms median / 72.00 ms p99 / 45.00 ms mean (1000 frames)\n\
+        Tick stages (mean per tick): actor_preparation 0.851 ms\n\
         Between updates (frame - main): 2.00 ms median / 4.00 ms p99 / 2.50 ms mean (3000 frames)\n\
         Main stages (mean per frame)\n\
         - main_update 3.00 ms\n\
@@ -312,6 +316,45 @@ fn menu_frames_are_listed_apart_or_named_when_alone() {
     assert!(
         text.contains(&format!("[Last 60 seconds]\n{ALONE}FPS: ")),
         "{text}"
+    );
+}
+
+#[test]
+fn replay_rates_follow_hud_publication_and_rank_misses_per_path() {
+    let mut report = report([20.0, 18.0, 5.0, 6.0]);
+    let recent = report.recent.as_mut().unwrap();
+    recent.raw_hal = ReplayCounts {
+        hits: 72,
+        misses: vec![("ui_unsupported", 18)],
+    };
+    assert!(!report.text(None).contains("Fast replay:"));
+    report.recent.as_mut().unwrap().fast_replay = ReplayCounts {
+        hits: 90,
+        misses: vec![
+            ("input_event", 1),
+            ("streaming", 2),
+            ("tick_due", 4),
+            ("hud_unsettled", 3),
+        ],
+    };
+    let text = report.text(None);
+    let mut lines = text
+        .lines()
+        .skip_while(|line| !line.starts_with("HUD publication:"));
+    assert_eq!(
+        lines.nth(1),
+        Some(
+            "Fast replay: 90/100 hit (90.0%) (top misses: tick_due 4, hud_unsettled 3, streaming 2) | raw HAL: 72/90 hit (80.0%) (top misses: ui_unsupported 18)"
+        )
+    );
+    let recent = report.recent.as_mut().unwrap();
+    recent.raw_hal = ReplayCounts::default();
+    recent.fast_replay.misses.clear();
+    assert!(
+        report
+            .text(None)
+            .lines()
+            .any(|line| line == "Fast replay: 90/90 hit (100.0%)")
     );
 }
 
