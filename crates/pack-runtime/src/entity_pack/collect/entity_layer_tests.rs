@@ -448,3 +448,83 @@ fn a_stack_with_its_own_player_keeps_the_animations_only_skins_name() {
         assert_eq!(names.collect::<Vec<_>>(), expected, "{identifier}");
     }
 }
+
+#[test]
+fn stack_animations_keep_the_vanilla_player_for_server_selected_clips() {
+    let mut vanilla = assets::VanillaEntityRefs::new();
+    vanilla.entities.insert(
+        "minecraft:player".into(),
+        vec![
+            json!({"format_version": "1.10.0", "minecraft:client_entity": {"description": {
+                "identifier": "minecraft:player",
+                "geometry": {"default": "geometry.player"},
+                "render_controllers": ["controller.render.player"],
+                "animations": {"root": "controller.animation.player.root"},
+                "scripts": {"animate": ["root"]}
+            }}}),
+        ],
+    );
+    vanilla.render_controllers.insert(
+        "controller.render.player".into(),
+        json!({"geometry": "Geometry.default", "textures": ["Texture.default"]}),
+    );
+    vanilla.animations.insert(
+        "animation.fixture.idle".into(),
+        json!({"loop": true, "bones": {"body": {"rotation": [0, 0, 0]}}}),
+    );
+    vanilla.animation_controllers.insert(
+        "controller.animation.player.root".into(),
+        json!({"initial_state": "default", "states": {"default": {
+            "animations": ["animation.fixture.idle"]
+        }}}),
+    );
+    vanilla.geometry_index.insert("geometry.player".into(), 0);
+    vanilla.geometry_files.push(assets::VanillaGeometryFile {
+        path: "models/entity/player.json".into(),
+        text: json!({"format_version": "1.12.0", "minecraft:geometry": [{
+            "description": {"identifier": "geometry.player", "texture_width": 64, "texture_height": 64},
+            "bones": [{"name": "body"}, {"name": "head", "parent": "body"}]
+        }]})
+        .to_string(),
+    });
+    let animation = json!({"format_version": "1.8.0", "animations": {
+        "animation.fixture.sit": {"loop": true, "animation_length": 2.0, "bones": {
+            "body": {"rotation": [0, 0, 90]}
+        }}
+    }});
+    let view = resource_pack::LayeredPackView::new(crate::test_support::stack(&[(
+        "animations/server.json",
+        animation.to_string().as_bytes(),
+    )]));
+    let files = super::super::collect_files(&view, Some(&vanilla), None);
+    let compiled = pack_entity_compiler::compile_entity_pack(files.clone())
+        .unwrap()
+        .expect("the stack keeps a compilable player");
+    let runtime = assets::RuntimeEntityAssets::from_compiled(compiled.assets).unwrap();
+    let player = runtime
+        .rig_bindings()
+        .iter()
+        .position(|rig| {
+            runtime.symbols()[rig.entity_symbol as usize]
+                .identifier
+                .as_ref()
+                == "minecraft:player"
+        })
+        .expect("a vanilla player rig");
+    let geometry = runtime.rig_bindings()[player].first_geometry as usize;
+    let clip = runtime
+        .server_animation_clip(geometry, "animation.fixture.sit")
+        .expect("the server-selected clip reaches the player rig");
+    let clip = &runtime.animation_clips()[clip as usize];
+    let channel = &runtime.animation_channels()[clip.first_channel as usize];
+    assert_eq!(channel.bone_name.as_deref(), Some("body"));
+
+    let plain = resource_pack::LayeredPackView::new(crate::test_support::stack(&[]));
+    let files = super::super::collect_files(&plain, Some(&vanilla), None);
+    assert!(
+        !files
+            .iter()
+            .any(|(path, _)| path.as_ref() == "entity/vanilla/player.entity.json"),
+        "a stack without animations leaves the player in the base catalog"
+    );
+}

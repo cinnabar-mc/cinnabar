@@ -1,5 +1,6 @@
 use std::io::Write;
 
+use super::entities::{VanillaEntities, layered_entities};
 use serde_json::json;
 
 #[test]
@@ -741,10 +742,8 @@ fn entity_collection_memory_releases_superseded_payloads() {
         .install(|| {
             super::PEAK_ENTITY_PAYLOAD_BYTES.set(0);
             let view = resource_pack::LayeredPackView::new(stack);
-            let collected = super::entities::layered_entities(
-                &view,
-                &super::entities::VanillaEntities::new(&view, None, None),
-            );
+            let collected =
+                layered_entities(&view, &VanillaEntities::new(&view, None, None), false);
             assert_eq!(collected.files.len(), 1);
             let document: serde_json::Value =
                 serde_json::from_slice(&collected.files[0].1).unwrap();

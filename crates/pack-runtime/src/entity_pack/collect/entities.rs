@@ -167,12 +167,23 @@ pub(super) fn entity_documents(
         .collect()
 }
 
-/// The merged definitions the entity compiler reads, one per file.
+/// The merged definitions the entity compiler reads, one per file. When the stack adds
+/// animations, vanilla's player joins it so a server-selected clip can reach players too.
 pub(super) fn layered_entities(
     view: &LayeredPackView,
     vanilla: &VanillaEntities<'_>,
+    pack_adds_animations: bool,
 ) -> CollectedEntities {
     let mut owners = merged_entities(view, vanilla);
+    if pack_adds_animations
+        && !owners.contains_key(PLAYER)
+        && let Some(document) = vanilla.get(PLAYER)
+    {
+        let path = unused_entity_path(&owners, "entity/vanilla/player.entity.json");
+        if let Some(entity) = LayerEntity::new(path, &document) {
+            owners.insert(PLAYER.to_owned(), entity);
+        }
+    }
     if !vanilla.known() {
         // The compiled vanilla definition stays in use rather than one that cannot animate.
         owners.retain(|identifier, entity| {
@@ -239,6 +250,26 @@ fn layered(mut base: Value, mut upper: Value, ceiling: Option<&EngineVersion>) -
             Some(base)
         }
     }
+}
+
+/// A path no other collected entity already uses, so the synthesized file is not dropped as a
+/// duplicate of an authored one.
+fn unused_entity_path(owners: &BTreeMap<String, LayerEntity>, base: &str) -> Box<str> {
+    if !owners.values().any(|entity| entity.path.as_ref() == base) {
+        return base.into();
+    }
+    let (stem, extension) = base.rsplit_once('.').unwrap_or((base, ""));
+    (1..)
+        .map(|index| {
+            if extension.is_empty() {
+                format!("{stem}_{index}")
+            } else {
+                format!("{stem}_{index}.{extension}")
+            }
+        })
+        .find(|path| !owners.values().any(|entity| entity.path.as_ref() == path))
+        .unwrap_or_else(|| base.into())
+        .into()
 }
 
 fn animates(document: &Value) -> bool {
