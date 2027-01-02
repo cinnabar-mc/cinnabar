@@ -87,8 +87,28 @@ impl TextLayoutCache {
     /// Ellipsis probes can read existing layouts without retaining rejected prefixes.
     pub(super) fn layout_inner(
         &mut self,
+        request: TextLayoutRequest<'_>,
+        retain: bool,
+    ) -> Result<Arc<TextLayout>, TextError> {
+        self.resolve(request, retain, None)
+    }
+
+    /// Uses a worker's exact shaping result on a cold miss. IDs, eviction and hits
+    /// stay in live request order, including the IDs used by obfuscated glyphs.
+    pub fn layout_prepared(
+        &mut self,
+        request: TextLayoutRequest<'_>,
+        prepared: Option<&Self>,
+    ) -> Result<Arc<TextLayout>, TextError> {
+        self.resolve(request, true, prepared)
+    }
+
+    /// Resolves a validated label against the live cache before consulting detached work.
+    fn resolve(
+        &mut self,
         mut request: TextLayoutRequest<'_>,
         retain: bool,
+        prepared: Option<&Self>,
     ) -> Result<Arc<TextLayout>, TextError> {
         request.text = text_prefix(request.text, crate::UiLimits::MAX_LAYOUT_TEXT_BYTES);
         validate_request(request)?;
@@ -120,6 +140,18 @@ impl TextLayoutCache {
                     Ok(layout)
                 };
             }
+        }
+        if let Some(prepared) = prepared
+            && let Some(entry) = prepared.entries.get(&key.index())
+            && entry.key == key
+            && entry.text.as_ref() == request.text
+        {
+            let mut layout = (*entry.layout).clone();
+            layout.id = id;
+            if layout.size_64()[0] > request.width_64 {
+                self.visual_overflows = self.visual_overflows.saturating_add(1);
+            }
+            return self.retain(key, request.text, Arc::new(layout));
         }
         self.shaped += 1;
         #[cfg(test)]

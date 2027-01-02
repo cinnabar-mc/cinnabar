@@ -26,13 +26,13 @@ fn id(value: u32) -> UiNodeId {
 /// A two-page font: `A` on page 0, `B` on page 1, and an Arabic letter with a mark.
 fn font() -> CompiledFontCatalog {
     let page = |index: u8| {
-        let pixels = vec![255; 4].into_boxed_slice();
+        let pixels = vec![255; 8].into_boxed_slice();
         FontTexturePage {
             source_path: format!("font/page{index}.png").into(),
-            source_bytes: 4,
+            source_bytes: 8,
             source_sha256: [index + 1; 32],
             pixels_sha256: Sha256::digest(&pixels).into(),
-            width: 1,
+            width: 2,
             height: 1,
             pixels: FontPixels::Rgba8(pixels.into()),
         }
@@ -40,13 +40,18 @@ fn font() -> CompiledFontCatalog {
     let glyph = |codepoint, page| GlyphMetrics {
         codepoint,
         page,
-        uv: [0, 0, 1, 1],
+        uv: if codepoint == 'C' {
+            [1, 0, 2, 1]
+        } else {
+            [0, 0, 1, 1]
+        },
         bearing: [0, 0],
         advance_64: 64,
     };
     let glyphs = [
         ('A', 0),
         ('B', 1),
+        ('C', 0),
         ('ب', 0),
         ('\u{64e}', 0),
         ('\u{fffd}', 0),
@@ -203,6 +208,67 @@ fn assert_equal(retained: &Retained, nodes: &[UiNode]) {
 fn a_fresh_retained_list_equals_the_full_build() {
     let nodes = hud(&font());
     assert_equal(&retained(&nodes), &nodes);
+}
+
+#[test]
+fn same_width_score_and_tint_changes_preserve_shadow_batches() {
+    let font = font();
+    let mut nodes = hud(&font);
+    let mut draw = retained(&nodes);
+    for (score, color) in [("CB", [32, 64, 128, 203]), ("AB", [255; 4])] {
+        nodes[3] = nodes[3].clone().with_visual(UiVisual::Text {
+            layout: text(&font, score),
+            color,
+            shadow: TextShadow::Offset64(64),
+        });
+        let update = redraw(&mut draw, &nodes).unwrap();
+        assert!(!update.rebuilt);
+        assert_eq!(update.vertices.len(), 1);
+        assert_equal(&draw, &nodes);
+    }
+}
+
+#[test]
+fn transformed_hud_cells_slide_and_change_tint_without_drift() {
+    let mut nodes = hud(&font());
+    let mut draw = retained(&nodes);
+    for u in [8u16, 16, 0, 8] {
+        nodes[1] = nodes[1]
+            .clone()
+            .with_transform(UiTransform {
+                linear: [1., 0.25, -0.125, 1.],
+                translation: [f32::from(u) / 3., -0.75],
+            })
+            .with_visual(UiVisual::Sprite {
+                texture_page: 0,
+                uv: [u, 0, u + 8, 8],
+                color: [u as u8, 81, 37, 210],
+            });
+        let update = redraw(&mut draw, &nodes).unwrap();
+        assert!(!update.rebuilt);
+        assert_eq!(update.vertices.len(), 1);
+        assert_equal(&draw, &nodes);
+    }
+}
+
+#[test]
+fn a_shadowed_text_fade_and_clipped_sprite_slide_match_full_emission() {
+    let mut nodes = hud(&font());
+    let mut draw = retained(&nodes);
+    for alpha in [192, 127, 0, 255] {
+        let mut label = nodes[3].visual().clone();
+        let UiVisual::Text { color, .. } = &mut label else {
+            unreachable!()
+        };
+        color[3] = alpha;
+        nodes[3] = nodes[3].clone().with_visual(label);
+        let x = f32::from(alpha) / 7.0;
+        nodes[6] = nodes[6].clone().with_bounds(rect(x, 0.0, x + 30.0, 30.0));
+        let update = redraw(&mut draw, &nodes).unwrap();
+        assert!(!update.rebuilt);
+        assert_eq!(update.vertices.len(), 2);
+        assert_equal(&draw, &nodes);
+    }
 }
 
 #[test]
@@ -984,5 +1050,72 @@ fn small_glyph_count_flips_reuse_storage_with_exact_draw_lengths() {
             assert_eq!(storage, previous);
         }
         buffers[i % 2] = Some(storage);
+    }
+}
+
+/// Same-page sprite changes and a counter edit keep the HUD's draw order and clipping.
+#[test]
+fn heart_cells_hotbar_motion_and_counter_fades_match_full_emission() {
+    let font = font();
+    let mut nodes = hud(&font);
+    let mut draw = retained(&nodes);
+    for (x, alpha, label) in [(9u16, 200, "A"), (18, 100, "AA"), (0, 255, "B")] {
+        let left = f32::from(x) / 3.0;
+        nodes[1] = nodes[1]
+            .clone()
+            .with_bounds(rect(left, 1.25, left + 9.0, 10.25))
+            .with_visual(UiVisual::Sprite {
+                texture_page: 0,
+                uv: [x + 9, 1, x, 10],
+                color: [255, alpha, 200, alpha],
+            });
+        nodes[3] = nodes[3].clone().with_visual(UiVisual::Text {
+            layout: text(&font, label),
+            color: [255, 255, 255, alpha],
+            shadow: TextShadow::Offset64(64),
+        });
+        let update = redraw(&mut draw, &nodes).unwrap();
+        assert_eq!(update.emitted, 2);
+        assert_equal(&draw, &nodes);
+    }
+}
+
+#[test]
+fn resizing_an_unclipped_panel_keeps_children_and_patches_animated_leaves() {
+    let label = text(&font(), "AB");
+    let make = |width, alpha, u| {
+        vec![
+            UiNode::new(id(1), None, rect(3.0, 2.0, width, 70.0)),
+            UiNode::new(id(2), Some(id(1)), rect(0., 0., 10., 8.)).with_visual(sprite(0, [255; 4])),
+            UiNode::new(id(3), Some(id(1)), rect(5., 1., 30., 18.))
+                .with_transform(UiTransform {
+                    linear: [1., 0.25, 0., 1.],
+                    translation: [0.75, 0.],
+                })
+                .with_visual(UiVisual::Text {
+                    layout: Arc::clone(&label),
+                    color: [255, 255, 255, alpha],
+                    shadow: TextShadow::Offset64(64),
+                }),
+            UiNode::new(id(4), Some(id(1)), rect(9., 0., 14., 5.)).with_visual(
+                UiVisual::InvertedSprite {
+                    texture_page: 0,
+                    uv: [u, 0, u + 1, 1],
+                },
+            ),
+        ]
+    };
+    let mut draw = retained(&make(70., 255, 1));
+    // Exercise direct vertex patches first, then a parent resize on the same draw.
+    let leaves = make(70., 160, 2);
+    let update = redraw(&mut draw, &leaves).unwrap();
+    assert_eq!(update.emitted, 2);
+    assert!(!update.rebuilt);
+    assert_equal(&draw, &leaves);
+    for nodes in [make(55., 115, 3), make(80., 64, 0)] {
+        let update = redraw(&mut draw, &nodes).unwrap();
+        assert_eq!(update.emitted, 3);
+        assert!(!update.rebuilt);
+        assert_equal(&draw, &nodes);
     }
 }
