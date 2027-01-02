@@ -1,5 +1,25 @@
 use super::*;
-use assets::facts::entity::NativeEntityClass;
+
+impl ActorSnapshot {
+    /// Faces an unrotated arrow along its launch velocity without replacing a pending move.
+    pub(super) fn seed_arrow_rotation(&mut self) {
+        if self.entity_fact.native_class != NativeEntityClass::Arrow
+            || self.previous_pose.pitch != 0.0
+            || self.previous_pose.yaw != 0.0
+        {
+            return;
+        }
+        let [x, y, z] = self.velocity;
+        self.yaw = x.atan2(z).to_degrees();
+        self.pitch = y.atan2(x.hypot(z)).to_degrees();
+        self.previous_pose.yaw = self.yaw;
+        self.previous_pose.pitch = self.pitch;
+        if self.interpolation_ticks_remaining == 0 {
+            self.received_pose.yaw = self.yaw;
+            self.received_pose.pitch = self.pitch;
+        }
+    }
+}
 
 impl ActorStore {
     /// Replaces remote velocity and seeds a previously unrotated arrow's launch orientation.
@@ -8,20 +28,7 @@ impl ActorStore {
             actor.velocity = event.motion;
             actor.status.native_velocity = event.motion;
             actor.movement_revision = sequence;
-            let arrow = actor.entity_fact.native_class == NativeEntityClass::Arrow;
-            if arrow && actor.previous_pose.pitch == 0.0 && actor.previous_pose.yaw == 0.0 {
-                let [x, y, z] = event.motion;
-                let yaw = x.atan2(z).to_degrees();
-                let pitch = y.atan2(x.hypot(z)).to_degrees();
-                actor.yaw = yaw;
-                actor.pitch = pitch;
-                actor.previous_pose.yaw = yaw;
-                actor.previous_pose.pitch = pitch;
-                if actor.interpolation_ticks_remaining == 0 {
-                    actor.received_pose.yaw = yaw;
-                    actor.received_pose.pitch = pitch;
-                }
-            }
+            actor.seed_arrow_rotation();
         }
         // A predicted boat takes the server's motion.
         self.note_local_vehicle_motion(event.actor_runtime_id);
