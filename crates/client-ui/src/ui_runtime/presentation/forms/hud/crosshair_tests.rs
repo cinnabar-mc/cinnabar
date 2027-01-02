@@ -257,3 +257,99 @@ fn crosshair_color_toggle_preserves_pack_art_and_geometry() {
         )));
     }
 }
+
+/// How standalone pack art draws with Invert Crosshair off and on, `pixel` giving each texel.
+fn standalone_visuals(side: u32, pixel: impl Fn(u32, u32) -> [u8; 4]) -> [UiVisual; 2] {
+    let mut png = Vec::new();
+    image::RgbaImage::from_fn(side, side, |x, y| image::Rgba(pixel(x, y)))
+        .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+        .unwrap();
+    let engine = engine(&[(format!("{CROSSHAIR_TEXTURE}.png"), png)]);
+    [ui::UiBlendMode::Alpha, ui::UiBlendMode::Invert].map(|blend| {
+        draw(&engine, true, blend)
+            .0
+            .iter()
+            .map(UiNode::visual)
+            .find(|visual| !matches!(visual, UiVisual::None))
+            .expect("crosshair")
+            .clone()
+    })
+}
+
+/// A cross through the middle of a `side` square, reaching its edges when `full`.
+fn on_cross([x, y]: [u32; 2], side: u32, full: bool) -> bool {
+    let margin = if full { 0 } else { side / 4 };
+    let arm = |along: u32, across: u32| {
+        across.abs_diff(side / 2) < side / 16 && (margin..side - margin).contains(&along)
+    };
+    arm(x, y) || arm(y, x)
+}
+
+/// Ported packs ship invert-blend art, whose black background must not show as a box.
+#[test]
+fn standalone_art_on_opaque_black_draws_only_its_cross_when_not_inverted() {
+    // The atlas packs small art on a shared page, and bigger art on its own.
+    for side in [32, 128, 400, 600] {
+        for full in [false, true] {
+            let [normal, inverted] = standalone_visuals(side, |x, y| {
+                if on_cross([x, y], side, full) {
+                    [200, 200, 200, 255]
+                } else {
+                    [0, 0, 0, 255]
+                }
+            });
+            let UiVisual::RgbCoverageSprite {
+                texture_page,
+                uv,
+                color,
+            } = normal
+            else {
+                panic!("side {side}: the black background shows: {normal:?}");
+            };
+            assert_eq!(color, [255; 4]);
+            assert_eq!(inverted, UiVisual::InvertedSprite { texture_page, uv });
+        }
+    }
+}
+
+/// Art with its own transparency, or no black background, keeps every authored colour.
+#[test]
+fn standalone_art_with_its_own_shape_keeps_dark_outlines_when_not_inverted() {
+    let side = 32;
+    let outlined = |x: u32, y: u32| {
+        if on_cross([x, y], side, false) {
+            [255; 4]
+        } else if (8..24).contains(&x) && (8..24).contains(&y) {
+            [0, 0, 0, 255]
+        } else {
+            [0; 4]
+        }
+    };
+    // A black frame around a transparent middle.
+    let framed = |x: u32, y: u32| {
+        let edge = |at: u32| at < 4 || at >= side - 4;
+        [0, 0, 0, if edge(x) || edge(y) { 255 } else { 0 }]
+    };
+    let see_through = |_: u32, _: u32| [0, 0, 0, 128];
+    let colored = |x: u32, y: u32| {
+        if on_cross([x, y], side, false) {
+            [0, 0, 0, 255]
+        } else {
+            [40, 90, 200, 255]
+        }
+    };
+    let arts: [&dyn Fn(u32, u32) -> [u8; 4]; 4] = [&outlined, &framed, &see_through, &colored];
+    for (index, art) in arts.into_iter().enumerate() {
+        let [normal, inverted] = standalone_visuals(side, art);
+        let UiVisual::Sprite {
+            texture_page,
+            uv,
+            color,
+        } = normal
+        else {
+            panic!("art {index} lost its authored colours: {normal:?}");
+        };
+        assert_eq!(color, [255; 4]);
+        assert_eq!(inverted, UiVisual::InvertedSprite { texture_page, uv });
+    }
+}

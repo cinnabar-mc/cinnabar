@@ -395,6 +395,13 @@ impl ServerAtlas {
         self.slots.pages()
     }
 
+    /// The slot image at `page`, counted from the first server page.
+    pub(super) fn slot_page(&self, page: usize) -> Option<UiTexturePage> {
+        self.slot_pages()
+            .into_iter()
+            .nth(page.checked_sub(FIRST_PAGE)?)
+    }
+
     /// Drops every slot image and its memory, as when the session that drew them ends.
     pub fn release_slots(&mut self) {
         let slots = std::mem::take(&mut self.slots).slots;
