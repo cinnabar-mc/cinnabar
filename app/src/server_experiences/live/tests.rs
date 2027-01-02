@@ -736,7 +736,7 @@ fn a_failed_callback_drops_its_transaction_and_frees_the_helper() {
     }
     assert_eq!(
         live.text(),
-        "Cinnabar: server code running (developer helper). F9: disable"
+        "Cinnabar: server code running. F9: disable"
     );
 }
 

@@ -167,11 +167,7 @@ impl Pending {
         let hello = Hello {
             version: WIRE_VERSION,
             api: API_VERSION,
-            capabilities: if std::env::var(DEVELOPER_ENV).as_deref() == Ok("1") {
-                crate::manifest::developer_permissions()
-            } else {
-                Default::default()
-            },
+            capabilities: crate::manifest::client_permissions(),
             offer_digest: offer.digest.clone(),
             client_challenge: crypto::challenge()?,
             connection: crypto::challenge()?,

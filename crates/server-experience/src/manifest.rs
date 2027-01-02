@@ -247,3 +247,13 @@ pub fn developer_permissions() -> BTreeSet<Permission> {
     permissions.extend([Permission::Scene, Permission::Media, Permission::Items]);
     permissions
 }
+
+/// What this client tells a server it can run, and grants: the developer set only under its
+/// switch.
+pub fn client_permissions() -> BTreeSet<Permission> {
+    if std::env::var(DEVELOPER_ENV).as_deref() == Ok("1") {
+        developer_permissions()
+    } else {
+        implemented_permissions()
+    }
+}

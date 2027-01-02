@@ -5,7 +5,7 @@ use anyhow::{Result, ensure};
 use mod_host::helper::{CallFailure, Dispatch, Event, FailureKind, Helper, Reply};
 use server_experience::{
     bundle::VerifiedBundle,
-    manifest::{Manifest, Permission, developer_permissions, implemented_permissions},
+    manifest::{Manifest, Permission, client_permissions},
     negotiation::Grant,
     policy::*,
     rate_limit::{RateClass, RateExceeded, RateLimit},
@@ -194,7 +194,7 @@ pub(super) struct Live<H = Helper> {
 }
 
 impl<H: Worker> Live<H> {
-    /// Launches only developer helpers; unsupported required presentation remains denied.
+    /// Launches the helpers; unsupported required presentation remains denied.
     pub(super) fn start(
         grant: Grant,
         bundles: Vec<VerifiedBundle>,
@@ -607,7 +607,7 @@ impl<H: Worker> Live<H> {
             })
             .collect();
         if stopped.is_empty() {
-            return "Cinnabar: server code running (developer helper). F9: disable".into();
+            return "Cinnabar: server code running. F9: disable".into();
         }
         format!("{} F9: disable server code", stopped.join(" "))
     }
@@ -681,14 +681,10 @@ fn failed<H>(
 fn capabilities(grant: &Grant, manifest: &Manifest, assets: BTreeSet<String>) -> Capabilities {
     let mut scope = grant.offer.offer.scope.clone();
     scope.permissions = manifest.permissions.clone();
-    let implemented = if mod_host::helper::developer_mode() {
-        developer_permissions()
-    } else {
-        implemented_permissions()
-    };
+    let granted = client_permissions();
     scope
         .permissions
-        .retain(|permission| implemented.contains(permission));
+        .retain(|permission| granted.contains(permission));
     let count = grant.offer.offer.packages.len() as u64;
     scope.memory_bytes = (scope.memory_bytes / count).min(MAX_GUEST_MEMORY);
     scope.gpu_bytes /= count;

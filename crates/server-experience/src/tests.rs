@@ -66,6 +66,23 @@ fn signed_offer_checks_audience_key_and_canonical_bytes() {
     );
 }
 
+/// A released client tells the server what it can run; with nothing, the server would never start
+/// the mod.
+#[test]
+fn an_approved_offer_announces_what_the_client_can_run() {
+    let key = Ed25519KeyPair::from_seed_unchecked(&[7; 32]).unwrap();
+    let value = offer(&key);
+    let verified = negotiation::VerifiedOffer {
+        digest: crypto::digest(&serde_json::to_vec(&value).unwrap()),
+        offer: value,
+    };
+    let pending = negotiation::Pending::approve(verified, 0, 0).unwrap();
+    assert_eq!(
+        pending.hello().capabilities,
+        manifest::implemented_permissions()
+    );
+}
+
 /// A server can run for months on the offer it signed at startup, so neither the offer nor its
 /// grant ends while the connection lives.
 #[test]
