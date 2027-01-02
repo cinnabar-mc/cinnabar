@@ -157,7 +157,7 @@ pub struct Grant {
 pub struct Pending {
     offer: VerifiedOffer,
     hello: Hello,
-    started_ms: u64,
+    pub(crate) started_ms: u64,
 }
 
 impl Pending {

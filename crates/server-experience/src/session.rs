@@ -64,6 +64,15 @@ impl SharedPending {
             .ok_or_else(|| anyhow::anyhow!("handshake already consumed"))?;
         pending.accept(document, now_ms)
     }
+
+    /// Starts the challenge's timeout over.
+    fn restart(&self, now_ms: u64) {
+        if let Ok(mut pending) = self.0.lock()
+            && let Some(pending) = pending.as_mut()
+        {
+            pending.started_ms = now_ms;
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default)]
@@ -200,6 +209,15 @@ impl Session {
         };
         self.state = State::Granted(pending.accept(&document, now_ms)?);
         Ok(())
+    }
+
+    /// Keeps the handshake's timeout from running while the client still joins: the server reads the
+    /// Hello only once the client is in the world, which can take longer than that timeout.
+    pub fn wait_for_entry(&mut self, now_ms: u64) {
+        if let State::Awaiting(pending) = &self.state {
+            pending.restart(now_ms);
+            self.started_ms = now_ms;
+        }
     }
 
     /// Ends a download or handshake that outlasts its timeout, without changing the ordinary game

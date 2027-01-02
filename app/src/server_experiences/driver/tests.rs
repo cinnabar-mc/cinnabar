@@ -899,3 +899,47 @@ fn an_offer_this_client_cannot_run_is_never_asked_about() {
     assert!(extension.session.notice.is_none());
     assert!(!consent_owned(&app));
 }
+
+/// The server answers only after the client is in the world, so a slow join can't use up the time
+/// that the handshake allows.
+#[test]
+fn a_slow_join_does_not_time_out_the_handshake() {
+    let mut app = join_app(State::Downloading(offer()));
+    app.insert_resource(ClientWorld::with_stream(chunk_pipeline::WorldStream::new(
+        protocol::WorldBootstrap {
+            dimension: 0,
+            local_player_runtime_id: 1,
+            local_player_unique_id: 1,
+            player_position: [0.0; 3],
+            world_spawn_position: [0; 3],
+            air_network_id: protocol_ids::SEQUENTIAL_AIR_NETWORK_ID,
+            block_network_ids_are_hashes: false,
+        },
+    )));
+    let mut runtime = app.world_mut().resource_mut::<UiRuntimeResource>();
+    let session = &mut runtime.session.experiences.session;
+    session.downloaded(0).unwrap();
+    session.take_outbound().unwrap();
+    // The clock's first update only sets its start.
+    app.world_mut()
+        .resource_mut::<Time<Real>>()
+        .update_with_duration(std::time::Duration::ZERO);
+    let mut after = |seconds: u64, joining: bool| {
+        app.world_mut()
+            .resource_mut::<ClientWorld>()
+            .session_mut()
+            .joining = joining;
+        app.world_mut()
+            .resource_mut::<Time<Real>>()
+            .update_with_duration(std::time::Duration::from_secs(seconds));
+        app.update();
+        let runtime = app.world().resource::<UiRuntimeResource>();
+        matches!(
+            runtime.session.experiences.session.state,
+            State::Awaiting(_)
+        )
+    };
+    assert!(after(40, true), "still joining");
+    assert!(after(14, false), "the server has 15 seconds from here");
+    assert!(!after(2, false));
+}

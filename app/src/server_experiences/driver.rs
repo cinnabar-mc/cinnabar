@@ -334,6 +334,13 @@ fn drive(
             }
         }
     }
+    if world
+        .session
+        .as_ref()
+        .is_some_and(|session| session.joining)
+    {
+        extension.session.wait_for_entry(now_ms);
+    }
     extension.session.tick(now_ms);
     let (text, wants_prompt) = chrome(&extension.session);
     let install = presentation.mod_ui().has_experience_chrome() != text.is_some()
@@ -635,7 +642,7 @@ fn present_media(
         .is_some_and(|settings| settings.media_muted);
     let mut scene = scene;
     if let Some(live) = &mut service.live {
-        // Consent already covers playback here; the autoplay preference awaits a settings UI.
+        // A running part may play its media; the autoplay preference awaits a settings UI.
         live.service_media(local_us, true);
         let defaults = client_audio::audio::settings::AudioSettings::default();
         let settings = audio_settings.as_deref().unwrap_or(&defaults);
