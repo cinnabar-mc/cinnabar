@@ -1,7 +1,10 @@
 //! The screen data source a form binds against: globals, collections and
 //! named-factory feeds a screen controller supplies.
 
-use std::{collections::BTreeMap, sync::Arc};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
 
 use super::FactoryItem;
 use crate::predicate::Scalar;
@@ -115,6 +118,7 @@ pub struct DataSource {
     /// Controller answers selected by the originating control's `#index` bag value.
     pub(super) indexed_globals: BTreeMap<usize, BTreeMap<String, Scalar>>,
     pub(crate) collections: Arc<BTreeMap<String, SharedCollection>>,
+    pub(super) collection_grid_limits: Option<Arc<BTreeSet<String>>>,
     /// Values the controller writes straight into named controls' bags.
     pub(super) controls: BTreeMap<String, BTreeMap<String, Scalar>>,
     pub(crate) collection_defaults: Arc<BTreeMap<String, BTreeMap<String, Scalar>>>,
@@ -278,6 +282,23 @@ impl DataSource {
             scoped_key(parent_key, index, name),
             SharedCollection::Whole(items.into()),
         );
+    }
+
+    /// Leaves unused cells in a fixed-dimension collection grid uninstantiated.
+    pub fn limit_grid_to_collection(&mut self, name: impl Into<String>) {
+        Arc::make_mut(
+            self.collection_grid_limits
+                .get_or_insert_with(Default::default),
+        )
+        .insert(name.into());
+    }
+
+    /// Maximum cells a grid backed by this collection may instantiate.
+    pub(super) fn collection_grid_limit(&self, name: &str) -> Option<usize> {
+        self.collection_grid_limits
+            .as_ref()
+            .filter(|limits| limits.contains(name))
+            .map(|_| self.collection_len(name))
     }
 
     pub(super) fn collection_len(&self, name: &str) -> usize {

@@ -1,6 +1,7 @@
 use crate::controls::Throw;
 use anyhow::{Context, Result, bail, ensure};
 use client_session::{NetworkHandle, PacketSendError};
+use client_world::ui_read::InventoryUi;
 use developer_control::protocol::{ClickButton, InventoryClick, InventoryContainer};
 use inventory::inventory_ledger::{CellGesture, InventoryTarget};
 use player_state::PlayerState;
@@ -107,7 +108,8 @@ impl Items {
         }
     }
 
-    pub fn click(&mut self, click: InventoryClick) -> Result<i32> {
+    /// Applies a controller click using current actor facts for a mount window.
+    pub fn click(&mut self, click: InventoryClick, world: Option<InventoryUi<'_>>) -> Result<i32> {
         let ledger = self.player.inventory_commands();
         ensure!(ledger.screen_accepts_gestures(), "inventory is not ready");
         let target = match click.container {
@@ -140,6 +142,17 @@ impl Items {
             _ => bail!("no such inventory cell"),
         };
         if click.shift {
+            if let (Some(WindowKind::Horse(rules)), Some(actor_id), Some(world)) =
+                (ledger.window_kind(), ledger.window_actor(), world)
+            {
+                let mount = world.actor_mount_equipment(actor_id);
+                let chest = world
+                    .container_actor(actor_id)
+                    .map(|actor| actor.mount_chest_slots(rules.slots()));
+                return ledger
+                    .begin_quick_move_with_mount(target, mount, chest)
+                    .map_err(refused);
+            }
             return ledger.begin_quick_move(target).map_err(refused);
         }
         let gesture = match click.button {
@@ -375,12 +388,15 @@ pub(crate) mod tests {
             before["container"].as_array().map(Vec::len),
             Some(CHEST_CELLS)
         );
-        items.click(InventoryClick {
-            container: InventoryContainer::Inventory,
-            slot: 0,
-            button: ClickButton::Left,
-            shift: true,
-        })?;
+        items.click(
+            InventoryClick {
+                container: InventoryContainer::Inventory,
+                slot: 0,
+                button: ClickButton::Left,
+                shift: true,
+            },
+            None,
+        )?;
         items.flush(&net, 0)?;
         assert_eq!(sent(&mut packets, "ItemStackRequestPacket"), 1);
         let after = items.snapshot();
@@ -405,7 +421,7 @@ pub(crate) mod tests {
         };
         assert!(
             items
-                .click(click(InventoryContainer::Inventory, 0))
+                .click(click(InventoryContainer::Inventory, 0), None)
                 .is_err()
         );
         open_chest(&mut items);
@@ -417,7 +433,7 @@ pub(crate) mod tests {
             (InventoryContainer::CraftingOutput, 1),
         ] {
             assert!(
-                items.click(click(container, slot)).is_err(),
+                items.click(click(container, slot), None).is_err(),
                 "{container:?}"
             );
         }

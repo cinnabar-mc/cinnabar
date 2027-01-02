@@ -448,7 +448,7 @@ id = "gameplay-mount-equip-extra-rules"
 kind = "defect"
 gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
 paths = ["crates/protocol/src/inventory/equip.rs"]
-summary = "Mount windows with more than two equipment rules do not open."
+summary = "Mount windows with more than two equipment rules treat the extra equipment cells as storage."
 closes_when = "Mount windows with more than two rules open and address equipment and chest cells as retail does."
 
 [[gap]]

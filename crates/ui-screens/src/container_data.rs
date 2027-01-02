@@ -88,12 +88,32 @@ pub(crate) fn station_globals(
         }
         WindowKind::Horse(rules) => {
             let chest = mount_chest_len(ledger, rules, source.screen().mount_chest);
-            let equipment = source.screen().mount_equipment;
-            let slots = equipment.slots().unwrap_or(MountSlots::EMPTY);
-            let worn = slots.body != MountBody::None;
-            let equip = u32::from(slots.saddle) + u32::from(worn);
+            let actor_slots = source
+                .screen()
+                .mount_equipment
+                .slots()
+                .unwrap_or(MountSlots::EMPTY);
+            let (slots, equip) = match rules {
+                HorseEquipment::None => (MountSlots::EMPTY, 0),
+                HorseEquipment::One { role } => (
+                    MountSlots {
+                        saddle: role == 0,
+                        body: if role == 1 {
+                            actor_slots.body
+                        } else {
+                            MountBody::None
+                        },
+                    },
+                    1,
+                ),
+                HorseEquipment::Two => (
+                    actor_slots,
+                    u32::from(actor_slots.saddle) + u32::from(actor_slots.body != MountBody::None),
+                ),
+            };
             data.set_grid_dimensions("#equip_grid_dimensions", [1, equip]);
             data.set_grid_dimensions("#inv_grid_dimensions", [chest.div_ceil(3) as u32, 3]);
+            data.limit_grid_to_collection("container_items");
             data.set_global("#is_chested", Scalar::Bool(chest > 0));
             let body = |kind: MountBody| slots.body == kind;
             for (name, shown) in [

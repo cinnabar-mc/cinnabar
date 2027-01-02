@@ -170,7 +170,7 @@ impl Session {
                 reply = json!({"closed":!t.items.is_open(),"inventory":t.items.snapshot()});
             }
             Request::InventoryClick(click) => {
-                let id = t.items.click(click)?;
+                let id = t.items.click(click, Some(t.authority.inventory_ui()))?;
                 t.items.flush(net, now)?;
                 reply = json!({"request_id":id,"inventory":t.items.snapshot()});
             }

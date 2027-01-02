@@ -1,6 +1,6 @@
 //! Whole-stack shift-click: every eligible destination in one request.
 
-use assets::facts::ContainerRoles;
+use assets::{entity::mount::MountEquipment, facts::ContainerRoles};
 use protocol::{HorseEquipment, NetworkItemStack, WindowKind};
 
 use super::cells::{Cell, Held};
@@ -61,6 +61,24 @@ impl PlayerInventoryLedger {
         target: InventoryTarget,
     ) -> Result<i32, InventoryGestureError> {
         self.begin_quick_move_with_storage_filter(target, |_| true)
+    }
+
+    /// Shift-clicks with the current mount's equipment and visible chest admission.
+    pub fn begin_quick_move_with_mount(
+        &mut self,
+        target: InventoryTarget,
+        mount: MountEquipment,
+        chest: Option<u16>,
+    ) -> Result<i32, InventoryGestureError> {
+        let Some(WindowKind::Horse(equipment)) = self.window_kind() else {
+            return self.begin_quick_move(target);
+        };
+        self.begin_quick_move_with_storage_filter(target, |slot| {
+            match slot.checked_sub(u16::from(equipment.slots())) {
+                Some(cell) => chest.is_none_or(|cells| cell < cells),
+                None => equipment != HorseEquipment::Two || mount.permits_inventory_slot(slot),
+            }
+        })
     }
 
     /// Moves a stack only into permitted storage cells, falling back to player
@@ -360,9 +378,11 @@ impl PlayerInventoryLedger {
         });
         // A shop can have confirmed slots but no room for this stack.
         let has_destination = match window {
-            Some(WindowKind::Storage | WindowKind::VirtualContainer) => cells
-                .iter()
-                .any(|&cell| self.has_quick_move_room(cell, from)),
+            Some(WindowKind::Storage | WindowKind::VirtualContainer | WindowKind::Horse(_)) => {
+                cells
+                    .iter()
+                    .any(|&cell| self.has_quick_move_room(cell, from))
+            }
             _ => !cells.is_empty(),
         };
         if has_destination {
