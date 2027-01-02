@@ -133,9 +133,10 @@ pub(crate) fn check_statement_tokens(source: &str) -> Result<(), String> {
     while i < bytes.len() {
         let byte = bytes[i];
         if bytes[i..].starts_with(b"//") {
-            while i < bytes.len() && bytes[i] != b'\n' {
-                i += 1;
-            }
+            // Every WGSL line break ends the comment, not only a line feed.
+            let breaks = |c| matches!(c, '\u{a}'..='\u{d}' | '\u{85}' | '\u{2028}' | '\u{2029}');
+            let rest = &source[i..];
+            i += rest.find(breaks).unwrap_or(rest.len());
             continue;
         }
         if bytes[i..].starts_with(b"/*") {
