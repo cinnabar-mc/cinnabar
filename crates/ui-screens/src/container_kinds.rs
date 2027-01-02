@@ -5,7 +5,7 @@
 //! 26.30 `ui/*_screen.json` templates.
 
 use assets::entity::mount::{MountBody, MountEquipment, MountSlots};
-use protocol::WindowKind;
+use protocol::{HorseEquipment, WindowKind};
 
 use crate::container_actions::InventoryCellHit;
 
@@ -54,8 +54,8 @@ const STORAGE_CELLS: [Cell; protocol::MAX_GENERIC_STORAGE_SLOTS] = storage_run(0
 const VIRTUAL_CONTAINER_CELLS: [Cell; protocol::MAX_VIRTUAL_CONTAINER_SLOTS] = storage_run(0);
 const NINE: [Cell; 9] = storage_run(0);
 const FIVE: [Cell; 5] = storage_run(0);
-/// The largest chest a mount carries; smaller ones show a prefix.
-pub const MOUNT_CHEST: [Cell; 15] = storage_run(2);
+/// Storage cells after two leading equipment cells.
+const MOUNT_CHEST: &[Cell] = STORAGE_CELLS.split_at(2).1;
 
 const fn kind(
     screen: &'static str,
@@ -254,29 +254,39 @@ pub fn window_kind(kind: WindowKind) -> Option<&'static ContainerKind> {
         WindowKind::Dispenser => &DISPENSER,
         WindowKind::Dropper => &DROPPER,
         WindowKind::Crafter => &CRAFTER,
-        WindowKind::Horse => mount_kind(MountEquipment::Unresolved),
+        WindowKind::Horse(rules) => mount_kind(MountEquipment::Unresolved, rules),
         WindowKind::Storage | WindowKind::Workbench | WindowKind::Lectern => return None,
     })
 }
 
 /// The horse screen addressing only the equip slots `slots` has.
-pub fn mount_kind(equipment: MountEquipment) -> &'static ContainerKind {
+pub fn mount_kind(equipment: MountEquipment, rules: HorseEquipment) -> &'static ContainerKind {
     const fn horse(equip: &'static [(&'static str, &'static [Cell])]) -> ContainerKind {
         kind("horse.horse_screen", "entity.horse.name", equip)
     }
+    const STORAGE: ContainerKind = horse(CHEST_CELLS);
+    const SINGLE: ContainerKind = horse(&[
+        ("horse_equip_items", &[Cell::Storage(0)]),
+        ("container_items", STORAGE_CELLS.split_at(1).1),
+    ]);
     const BOTH: ContainerKind = horse(&[
         ("horse_equip_items", &[Cell::Storage(0), Cell::Storage(1)]),
-        ("container_items", &MOUNT_CHEST),
+        ("container_items", MOUNT_CHEST),
     ]);
     const SADDLE: ContainerKind = horse(&[
         ("horse_equip_items", &[Cell::Storage(0)]),
-        ("container_items", &MOUNT_CHEST),
+        ("container_items", MOUNT_CHEST),
     ]);
     const BODY: ContainerKind = horse(&[
         ("horse_equip_items", &[Cell::Storage(1)]),
-        ("container_items", &MOUNT_CHEST),
+        ("container_items", MOUNT_CHEST),
     ]);
-    const BARE: ContainerKind = horse(&[("container_items", &MOUNT_CHEST)]);
+    const BARE: ContainerKind = horse(&[("container_items", MOUNT_CHEST)]);
+    match rules {
+        HorseEquipment::None => return &STORAGE,
+        HorseEquipment::One { .. } => return &SINGLE,
+        HorseEquipment::Two => {}
+    }
     let slots = equipment.slots().unwrap_or(MountSlots::EMPTY);
     match (slots.saddle, slots.body == MountBody::None) {
         (true, false) => &BOTH,
@@ -304,10 +314,20 @@ mod mount_tests {
     fn unresolved_mount_has_no_guessed_horse_equipment_cells() {
         let unresolved = MountEquipment::Unresolved;
         assert_eq!(unresolved.slots(), None);
-        let layout = mount_kind(unresolved);
+        let layout = mount_kind(unresolved, HorseEquipment::Two);
         assert_eq!(layout.cell("horse_equip_items", 0), None);
         assert_eq!(layout.cell("horse_equip_items", 1), None);
         assert_eq!(layout.cell("container_items", 0), Some(Cell::Storage(2)));
+    }
+
+    #[test]
+    fn announced_rules_place_the_storage_cells() {
+        let layout = mount_kind(MountEquipment::Unresolved, HorseEquipment::None);
+        assert_eq!(layout.cell("container_items", 0), Some(Cell::Storage(0)));
+        assert_eq!(layout.cell("horse_equip_items", 0), None);
+        let layout = mount_kind(MountEquipment::Unresolved, HorseEquipment::One { role: 0 });
+        assert_eq!(layout.cell("container_items", 0), Some(Cell::Storage(1)));
+        assert_eq!(layout.cell("horse_equip_items", 0), Some(Cell::Storage(0)));
     }
 
     #[test]
@@ -316,7 +336,7 @@ mod mount_tests {
             saddle: false,
             body: MountBody::Carpet,
         });
-        let layout = mount_kind(equipment);
+        let layout = mount_kind(equipment, HorseEquipment::Two);
         assert_eq!(layout.cell("horse_equip_items", 0), Some(Cell::Storage(1)));
         assert_eq!(layout.cell("horse_equip_items", 1), None);
     }
@@ -336,7 +356,7 @@ mod tests {
         WindowKind::Dispenser,
         WindowKind::Dropper,
         WindowKind::Hopper,
-        WindowKind::Horse,
+        WindowKind::Horse(HorseEquipment::Two),
         WindowKind::Beacon,
         WindowKind::Loom,
         WindowKind::Grindstone,

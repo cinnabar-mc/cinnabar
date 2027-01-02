@@ -82,8 +82,8 @@ impl WorldIngressDrain {
             let footprint = stream
                 .as_deref()
                 .map(|stream| stream.retained_ingress_footprint(sequence(ingress)));
-            let is_barrier = matches!(ingress, WorldIngress::FastTransferBarrier { .. })
-                || footprint.is_some_and(|footprint| footprint.barrier);
+            let is_barrier =
+                is_ingress_fence(ingress) || footprint.is_some_and(|footprint| footprint.barrier);
             if index > 0 && is_barrier {
                 return Ok(None);
             }
@@ -116,11 +116,11 @@ impl WorldIngressDrain {
                 .as_deref_mut()
                 .expect("absent streams accept ingress");
             let footprint = footprint(&ingress, stream);
-            let bypass = bypasses_terrain(&footprint);
+            let is_barrier = footprint.barrier || is_ingress_fence(&ingress);
+            let bypass = !is_barrier && bypasses_terrain(&footprint);
             if bypass && admits(&ingress, Some(stream), Some(&footprint)) {
                 return Ok(Some(self.admitted(ingress)));
             }
-            let is_barrier = footprint.barrier;
             let has_credit = stream.retain_ingress(
                 sequence(&ingress),
                 footprint,
@@ -153,6 +153,9 @@ fn admits_retained(
     stream: Option<&WorldStream>,
     footprint: Option<&Footprint>,
 ) -> bool {
+    if !mount_actor_state_ready(ingress, stream) {
+        return false;
+    }
     match (stream, footprint) {
         (Some(stream), Some(footprint)) if !footprint.heavy => {
             stream.retained_ingress_light_capacity(sequence(ingress)) > 0
@@ -167,6 +170,9 @@ fn admits(
     stream: Option<&WorldStream>,
     footprint: Option<&Footprint>,
 ) -> bool {
+    if !mount_actor_state_ready(ingress, stream) {
+        return false;
+    }
     stream.is_none_or(|stream| {
         let can_admit = |event: &WorldEvent| {
             footprint.map_or_else(
@@ -182,6 +188,27 @@ fn admits(
             WorldIngress::FastTransferBarrier { .. } => stream.light_admission_capacity() > 0,
         }
     })
+}
+
+/// Mount admission reads committed actor state before handing off to inventory.
+fn mount_actor_state_ready(ingress: &WorldIngress, stream: Option<&WorldStream>) -> bool {
+    !opens_mount_window(ingress)
+        || stream.is_none_or(|stream| {
+            stream
+                .inventory_committed_through()
+                .is_some_and(|through| through >= sequence(ingress).saturating_sub(1))
+        })
+}
+
+/// Holds later ingress until a pending mount open has read its actor and opened the window.
+fn is_ingress_fence(ingress: &WorldIngress) -> bool {
+    opens_mount_window(ingress) || matches!(ingress, WorldIngress::FastTransferBarrier { .. })
+}
+
+/// Whether this packet opens a mount window using an existing actor.
+fn opens_mount_window(ingress: &WorldIngress) -> bool {
+    matches!(ingress, WorldIngress::Event(event)
+        if matches!(event.event, WorldEvent::Inventory(protocol::InventoryEvent::Equip { .. })))
 }
 
 /// Allows light session events past retained terrain without reordering terrain preparation.

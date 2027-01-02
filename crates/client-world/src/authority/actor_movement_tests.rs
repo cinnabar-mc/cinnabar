@@ -288,3 +288,16 @@ fn normal_player_moves_without_terrain_preserve_the_active_interpolation() {
     authority.advance_actor_interpolation_ticks(1);
     assert_eq!(authority.actor(2).unwrap().position[0], 9.0);
 }
+
+/// Server menus open on a player clone, so any live actor admits its window.
+#[test]
+fn equipment_windows_need_their_actor() {
+    let authority = authority(true, false);
+    let equip = |actor_unique_id| protocol::InventoryEvent::Equip {
+        container: protocol::ContainerIdentity::window(7),
+        actor_unique_id,
+        equipment: protocol::HorseEquipment::None,
+    };
+    assert!(authority.admits_inventory(&equip(2)));
+    assert!(!authority.admits_inventory(&equip(3)));
+}

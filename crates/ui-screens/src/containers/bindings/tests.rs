@@ -59,6 +59,18 @@ fn engine_with(overlay: impl FnOnce(&mut json_ui::Catalog)) -> FormEngine {
                         "binding_name":"#item_renderer_data"}]}}
         ]}
     }"##);
+    catalog.overlay_text(
+        "ui/horse.json",
+        r##"{
+        "namespace":"horse",
+        "cell":{"type":"button","size":[16,16]},
+        "horse_screen":{"type":"screen","controls":[
+            {"chest":{"type":"grid","collection_name":"container_items",
+                "grid_item_template":"horse.cell","grid_dimension_binding":"#inv_grid_dimensions",
+                "bindings":[{"binding_name":"#inv_grid_dimensions"}]}}
+        ]}
+    }"##,
+    );
     overlay(&mut catalog);
     let bytes = assets::encode_ui_catalog([1; 32], &[], &[], &[], &[]).unwrap();
     FormEngine::new(
@@ -678,3 +690,5 @@ fn double_chest_retains_rows_and_replays_only_static_paint() {
         Some(&expected)
     );
 }
+
+mod mount;

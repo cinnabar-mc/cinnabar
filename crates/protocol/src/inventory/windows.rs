@@ -120,6 +120,12 @@ const fn generic_storage_lengths() -> [usize; MAX_GENERIC_STORAGE_SLOTS] {
 
 const GENERIC_STORAGE_LENGTHS: [usize; MAX_GENERIC_STORAGE_SLOTS] = generic_storage_lengths();
 
+/// Mount cells are addressed by one byte, like every named window's.
+const MOUNT_LENGTHS: &[usize] = GENERIC_STORAGE_LENGTHS
+    .as_slice()
+    .split_at(u8::MAX as usize + 1)
+    .0;
+
 const VIRTUAL_CONTAINER_LENGTHS: &[usize] = GENERIC_STORAGE_LENGTHS
     .as_slice()
     .split_at(super::MAX_VIRTUAL_CONTAINER_SLOTS)
@@ -140,7 +146,8 @@ pub enum WindowKind {
     Dispenser,
     Dropper,
     Hopper,
-    Horse,
+    /// Equipment precedes the storage cells in the same actor inventory.
+    Horse(HorseEquipment),
     Beacon,
     Loom,
     Grindstone,
@@ -154,6 +161,30 @@ pub enum WindowKind {
     },
     /// Server-managed virtual container (`VirtualContainerOpen`, 1..=54 cells).
     VirtualContainer,
+}
+
+/// The equipment rules a mount announced. Their count, not their slot numbers, places the
+/// chest: one rule leaves storage at cell 1 even when it names slot 1, as a llama's carpet does.
+#[derive(Debug, Clone, Copy, Eq, PartialEq)]
+pub enum HorseEquipment {
+    None,
+    /// `role` is the rule's slot number: `0` saddle, `1` armor or decor.
+    One {
+        role: u8,
+    },
+    Two,
+}
+
+impl HorseEquipment {
+    /// The leading cells equipment occupies; storage follows.
+    #[must_use]
+    pub const fn slots(self) -> u8 {
+        match self {
+            Self::None => 0,
+            Self::One { .. } => 1,
+            Self::Two => 2,
+        }
+    }
 }
 
 /// One run of a window's own cells that share a container name.
@@ -201,10 +232,16 @@ const BREWING_SEGMENTS: [WindowSegment; 3] = [
     seg(NAME_BREWING_RESULT, 1, 3),
     seg(NAME_BREWING_FUEL, 4, 1),
 ];
-const HORSE_SEGMENTS: [WindowSegment; 2] = [
-    seg(NAME_HORSE_EQUIP, 0, 2),
-    seg(ContainerName::LevelEntity.wire_value(), 2, 0),
-];
+const fn horse_segments<const N: u8>() -> [WindowSegment; 2] {
+    [
+        seg(NAME_HORSE_EQUIP, 0, N),
+        seg(ContainerName::LevelEntity.wire_value(), N, 0),
+    ]
+}
+const BARE_HORSE_SEGMENTS: [WindowSegment; 1] =
+    [seg(ContainerName::LevelEntity.wire_value(), 0, 0)];
+const ONE_RULE_HORSE_SEGMENTS: [WindowSegment; 2] = horse_segments::<1>();
+const TWO_RULE_HORSE_SEGMENTS: [WindowSegment; 2] = horse_segments::<2>();
 const CRAFTER_SEGMENTS: [WindowSegment; 1] = [seg(NAME_CRAFTER, 0, 0)];
 const VIRTUAL_CONTAINER_SEGMENTS: [WindowSegment; 1] = [seg(
     NAME_VIRTUAL_CONTAINER,
@@ -230,7 +267,7 @@ impl WindowKind {
             WINDOW_TYPE_DISPENSER => Self::Dispenser,
             WINDOW_TYPE_DROPPER => Self::Dropper,
             WINDOW_TYPE_HOPPER | WINDOW_TYPE_CART_HOPPER => Self::Hopper,
-            WINDOW_TYPE_HORSE => Self::Horse,
+            WINDOW_TYPE_HORSE => Self::Horse(HorseEquipment::Two),
             WINDOW_TYPE_BEACON => Self::Beacon,
             WINDOW_TYPE_LOOM => Self::Loom,
             WINDOW_TYPE_GRINDSTONE => Self::Grindstone,
@@ -268,10 +305,17 @@ impl WindowKind {
                 lengths: &[5],
                 segments: &BREWING_SEGMENTS,
             },
-            // Saddle and armor, then the chest a donkey, mule or llama carries.
-            Self::Horse => OpenCells::Named {
-                lengths: &[2, 17, 5, 8, 11, 14],
-                segments: &HORSE_SEGMENTS,
+            // The mount's metadata, not the content length, decides how much chest is shown.
+            Self::Horse(equipment) => OpenCells::Named {
+                lengths: match equipment {
+                    HorseEquipment::None | HorseEquipment::One { .. } => MOUNT_LENGTHS,
+                    HorseEquipment::Two => MOUNT_LENGTHS.split_at(1).1,
+                },
+                segments: match equipment {
+                    HorseEquipment::None => &BARE_HORSE_SEGMENTS,
+                    HorseEquipment::One { .. } => &ONE_RULE_HORSE_SEGMENTS,
+                    HorseEquipment::Two => &TWO_RULE_HORSE_SEGMENTS,
+                },
             },
             Self::Crafter => OpenCells::Named {
                 lengths: &[9],
@@ -550,13 +594,33 @@ mod tests {
                 dynamic_id: None
             }
         );
-        let (horse, _) = open_cell_request(WindowKind::Horse, 9, Some(4), None).expect("chest");
+        let (horse, _) =
+            open_cell_request(WindowKind::Horse(HorseEquipment::Two), 9, Some(4), None)
+                .expect("chest");
         assert_eq!(
             horse,
             StackRequestContainer::LevelEntity {
                 dynamic_id: Some(4)
             }
         );
+    }
+
+    #[test]
+    fn mount_storage_requests_start_after_the_equipment_rules() {
+        for (equipment, slots) in [
+            (HorseEquipment::None, 0),
+            (HorseEquipment::One { role: 1 }, 1),
+            (HorseEquipment::Two, 2),
+        ] {
+            assert_eq!(equipment.slots(), slots);
+            for cell in 0..9 {
+                let (container, slot) =
+                    open_cell_request(WindowKind::Horse(equipment), cell, None, None).unwrap();
+                assert_eq!(slot, cell);
+                let storage = container == StackRequestContainer::LevelEntity { dynamic_id: None };
+                assert_eq!(storage, cell >= u16::from(slots), "{equipment:?}: {cell}");
+            }
+        }
     }
 
     #[test]

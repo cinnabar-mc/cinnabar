@@ -24,6 +24,15 @@ mod tests;
 const RESERVED_CELLS: usize = 256;
 
 impl Binder<'_> {
+    /// Capacity after applying an explicit collection bound, with normal grid dimensions.
+    pub(super) fn grid_collection_capacity(&self, src: &Src, scope: &Scope) -> Option<usize> {
+        let capacity = grid_capacity(src)?;
+        let limit = collection_name(src.get())
+            .filter(|name| self.data.limited_grid_collection.as_deref() == Some(*name))
+            .map(|name| self.data.collection_len(&self.collection_key(name, scope)));
+        Some(limit.map_or(capacity, |limit| capacity.min(limit)))
+    }
+
     /// One `grid_item_template` instance per cell the grid holds (columns × rows,
     /// or `maximum_grid_items` when rescaling), then the template itself, kept
     /// for layout to measure. A grid filling its extent holds one per item.
@@ -37,7 +46,8 @@ impl Binder<'_> {
         let control = src.get();
         let collection = collection_name(control);
         let key = collection.map(|name| self.collection_key(name, scope));
-        let count = grid_capacity(src)
+        let count = self
+            .grid_collection_capacity(src, scope)
             .unwrap_or_else(|| key.as_ref().map_or(0, |key| self.data.collection_len(key)));
         let Some(inner) = self.expansion_scope(scope, template) else {
             return Vec::new();
@@ -292,7 +302,7 @@ fn binds_size(control: &ResolvedControl) -> bool {
 /// A templated grid's cell count, or `None` when a filling grid's count waits
 /// for layout: `maximum_grid_items` (a bound value already patched in, only an
 /// integer counting) when rescaling, else columns × rows.
-pub(super) fn grid_capacity(src: &Src) -> Option<usize> {
+fn grid_capacity(src: &Src) -> Option<usize> {
     if !src.get().is_grid() {
         return None;
     }

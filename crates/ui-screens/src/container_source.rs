@@ -54,6 +54,8 @@ pub trait ContainerSource {
 pub struct ScreenView<'a> {
     /// Admitted equipment facts of the open mount.
     pub mount_equipment: MountEquipment,
+    /// The chest cells the open mount's metadata declares; `None` without its actor.
+    pub mount_chest: Option<u16>,
     pub anvil_name: &'a str,
     /// The anvil name box's caret while it takes typing.
     pub anvil_caret: Option<launcher::menu::MenuCaret>,

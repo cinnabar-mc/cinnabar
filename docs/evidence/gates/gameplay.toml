@@ -428,6 +428,38 @@ summary = "Entity-backed storage closes beyond 11.5 blocks, confirmed live only 
 closes_when = "A retail run sets each rule."
 
 [[gap]]
+id = "gameplay-mount-equip-window"
+kind = "unverified"
+gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
+paths = ["crates/protocol/src/inventory/equip.rs", "crates/client-world/src/actor_store/mount.rs"]
+summary = "UpdateEquip window admission, equipment layout and chest sizing lack a matched retail run."
+closes_when = "Matched retail runs agree on donkey, llama and server-menu windows, including storage grids with a partial column."
+
+[[gap]]
+id = "gameplay-mount-equip-accepted-items"
+kind = "defect"
+gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
+paths = ["crates/protocol/src/inventory/equip.rs"]
+summary = "Mount equipment rules ignore their accepted-item lists."
+closes_when = "Equipment slot admission honors the accepted-item lists as retail does."
+
+[[gap]]
+id = "gameplay-mount-equip-extra-rules"
+kind = "defect"
+gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
+paths = ["crates/protocol/src/inventory/equip.rs"]
+summary = "Mount windows with more than two equipment rules treat the extra equipment cells as storage."
+closes_when = "Mount windows with more than two rules open and address equipment and chest cells as retail does."
+
+[[gap]]
+id = "gameplay-mount-screen-renderer"
+kind = "defect"
+gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
+paths = ["crates/client-ui/src/ui_runtime/presentation/forms/containers.rs"]
+summary = "The mount screen leaves live_horse_renderer empty, so the mount or a server menu's actor is not drawn."
+closes_when = "The screen draws its window actor as retail does."
+
+[[gap]]
 id = "gameplay-late-inventory-answers"
 kind = "defect"
 gate = "P5.5-INTERACTION-COMBAT-INVENTORY"

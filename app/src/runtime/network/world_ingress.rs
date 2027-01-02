@@ -2,7 +2,7 @@
 use ::acceptance::AcceptanceRun;
 
 use super::equipment::{EquipmentIngress, route_equipment_ingress};
-use bevy::log::info;
+use bevy::log::{debug, info};
 use bevy::prelude::{DetectChangesMut, ResMut};
 use chunk_pipeline::WorldStream;
 use client_packs::resource_packs::PackApplication;
@@ -299,8 +299,16 @@ fn route_player_ingress(
             Ok(EquipmentIngress::Buffered) => Ok(None),
             Err(error) => Err(format!("equipment ingress rejected: {error:?}")),
         }
-    } else if matches!(&sequenced.event, WorldEvent::Inventory(_)) {
+    } else if let WorldEvent::Inventory(event) = &sequenced.event {
         let authority = stream.authority();
+        if !authority.admits_inventory(event) {
+            let sequence = sequenced.sequence.get();
+            debug!(sequence, "ignored an equipment window without its actor");
+            return match stream.commit(sequence) {
+                Ok(()) => Ok(None),
+                Err(error) => Err(format!("world FIFO rejected inventory commit: {error}")),
+            };
+        }
         let air = authority.block_network_id(authority.air_block_id());
         // Queueing draws nothing: the drain that applies the event marks what it changes.
         let commit_sequence = match route_inventory_ingress(
@@ -622,3 +630,7 @@ mod registry_worker_tests {
         assert_ne!(worker, std::thread::current().id());
     }
 }
+
+#[cfg(test)]
+#[path = "world_ingress/tests/mount.rs"]
+mod mount_tests;

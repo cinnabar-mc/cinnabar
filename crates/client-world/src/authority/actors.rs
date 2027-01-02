@@ -526,6 +526,15 @@ impl WorldAuthority {
     pub fn actor_by_unique_id(&self, unique_id: i64) -> Option<&ActorSnapshot> {
         self.actors.snapshot_by_unique(unique_id)
     }
+    /// Whether `event` may reach the inventory. Equipment windows of unknown actors stay shut.
+    pub fn admits_inventory(&self, event: &protocol::InventoryEvent) -> bool {
+        match event {
+            protocol::InventoryEvent::Equip {
+                actor_unique_id, ..
+            } => self.actor_by_unique_id(*actor_unique_id).is_some(),
+            _ => true,
+        }
+    }
     /// Borrows the player profile associated with this actor.
     pub fn actor_player_profile(&self, runtime_id: u64) -> Option<&PlayerProfile> {
         self.actors.player_profile(runtime_id)

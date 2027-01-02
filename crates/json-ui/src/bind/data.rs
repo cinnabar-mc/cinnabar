@@ -115,6 +115,7 @@ pub struct DataSource {
     /// Controller answers selected by the originating control's `#index` bag value.
     pub(super) indexed_globals: BTreeMap<usize, BTreeMap<String, Scalar>>,
     pub(crate) collections: Arc<BTreeMap<String, SharedCollection>>,
+    pub(super) limited_grid_collection: Option<String>,
     /// Values the controller writes straight into named controls' bags.
     pub(super) controls: BTreeMap<String, BTreeMap<String, Scalar>>,
     pub(crate) collection_defaults: Arc<BTreeMap<String, BTreeMap<String, Scalar>>>,
@@ -278,6 +279,11 @@ impl DataSource {
             scoped_key(parent_key, index, name),
             SharedCollection::Whole(items.into()),
         );
+    }
+
+    /// Leaves unused cells in the named fixed-dimension collection grid uninstantiated.
+    pub fn limit_grid_to_collection(&mut self, name: impl Into<String>) {
+        self.limited_grid_collection = Some(name.into());
     }
 
     pub(super) fn collection_len(&self, name: &str) -> usize {

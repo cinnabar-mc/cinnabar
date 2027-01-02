@@ -1,7 +1,7 @@
 //! Whole-stack shift-click: every eligible destination in one request.
 
-use assets::facts::ContainerRoles;
-use protocol::{NetworkItemStack, WindowKind};
+use assets::{entity::mount::MountEquipment, facts::ContainerRoles};
+use protocol::{HorseEquipment, NetworkItemStack, WindowKind};
 
 use super::cells::{Cell, Held};
 use super::equipment::equipment_admission;
@@ -61,6 +61,24 @@ impl PlayerInventoryLedger {
         target: InventoryTarget,
     ) -> Result<i32, InventoryGestureError> {
         self.begin_quick_move_with_storage_filter(target, |_| true)
+    }
+
+    /// Shift-clicks with the current mount's equipment and visible chest admission.
+    pub fn begin_quick_move_with_mount(
+        &mut self,
+        target: InventoryTarget,
+        mount: MountEquipment,
+        chest: Option<u16>,
+    ) -> Result<i32, InventoryGestureError> {
+        let Some(WindowKind::Horse(equipment)) = self.window_kind() else {
+            return self.begin_quick_move(target);
+        };
+        self.begin_quick_move_with_storage_filter(target, |slot| {
+            match slot.checked_sub(u16::from(equipment.slots())) {
+                Some(cell) => chest.is_none_or(|cells| cell < cells),
+                None => equipment != HorseEquipment::Two || mount.permits_inventory_slot(slot),
+            }
+        })
     }
 
     /// Moves a stack only into permitted storage cells, falling back to player
@@ -266,7 +284,12 @@ impl PlayerInventoryLedger {
         } else {
             let fact = self.item_facts.get(network_id);
             match window {
-                WindowKind::Horse => item_roles::horse_slot(fact)
+                WindowKind::Horse(equipment) => item_roles::horse_slot(fact)
+                    .and_then(|role| match equipment {
+                        HorseEquipment::None => None,
+                        HorseEquipment::One { role: only } => (role == only).then_some(0),
+                        HorseEquipment::Two => Some(role),
+                    })
                     .map(|slot| Cell::Storage(u16::from(slot)))
                     .map(QuickMoveInput::Single),
                 WindowKind::Loom => {
@@ -355,9 +378,11 @@ impl PlayerInventoryLedger {
         });
         // A shop can have confirmed slots but no room for this stack.
         let has_destination = match window {
-            Some(WindowKind::Storage | WindowKind::VirtualContainer) => cells
-                .iter()
-                .any(|&cell| self.has_quick_move_room(cell, from)),
+            Some(WindowKind::Storage | WindowKind::VirtualContainer | WindowKind::Horse(_)) => {
+                cells
+                    .iter()
+                    .any(|&cell| self.has_quick_move_room(cell, from))
+            }
             _ => !cells.is_empty(),
         };
         if has_destination {
@@ -428,7 +453,9 @@ impl PlayerInventoryLedger {
             | WindowKind::Dropper
             | WindowKind::Hopper
             | WindowKind::Crafter => storage(0),
-            WindowKind::Horse if input.is_none() => storage(2),
+            WindowKind::Horse(equipment) if input.is_none() => {
+                storage(u16::from(equipment.slots()))
+            }
             WindowKind::Anvil => ui(&[1, 2]),
             WindowKind::Grindstone => ui(&[16, 17]),
             WindowKind::Stonecutter => ui(&[3]),

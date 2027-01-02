@@ -206,6 +206,7 @@ impl Track {
 /// untracked component writes).
 pub(super) fn changes(old: &DataSource, new: &DataSource) -> Option<Changes> {
     if old.creation_values != new.creation_values
+        || old.limited_grid_collection != new.limited_grid_collection
         || old.strict != new.strict
         || old.factory_id != new.factory_id
         || old.track_components != new.track_components
