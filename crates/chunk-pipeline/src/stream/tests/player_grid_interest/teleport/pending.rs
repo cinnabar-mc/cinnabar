@@ -1,5 +1,63 @@
 use super::*;
 
+/// A crack after a deferred local teleport sees terrain staged for the destination.
+#[test]
+fn deferred_teleport_block_crack_uses_staged_destination_column() {
+    for with_radius in [true, false] {
+        let mut stream = stream_after_publisher_shrink();
+        if !with_radius {
+            stream.retention.chunk_radius = None;
+        }
+        let column = ChunkKey::new(0, -9, -16);
+        let mut payload = vec![9, 1, (-4_i8) as u8, 1, 0];
+        payload.extend(biome_payload(0, 1));
+        stream
+            .submit(
+                4,
+                WorldEvent::LevelChunk(LevelChunkEvent {
+                    dimension: 0,
+                    x: column.x,
+                    z: column.z,
+                    mode: LevelChunkMode::Inline { count: 1 },
+                    payload,
+                }),
+            )
+            .unwrap();
+        stream.submit(5, landing_teleport()).unwrap();
+        let position = [column.x * 16, -64, column.z * 16];
+        stream
+            .submit(
+                6,
+                WorldEvent::BlockCrack(BlockCrackEvent {
+                    position,
+                    action: BlockCrackAction::Start {
+                        progress_per_tick: 7,
+                    },
+                }),
+            )
+            .unwrap();
+        stream
+            .submit(
+                7,
+                WorldEvent::BlockCrack(BlockCrackEvent {
+                    position,
+                    action: BlockCrackAction::UpdateSpeed {
+                        progress_per_tick: 9,
+                    },
+                }),
+            )
+            .unwrap();
+        complete_pending_decode_jobs(&mut stream);
+        stream.take_committed_ui();
+        let snapshot = stream.block_crack_snapshot();
+        assert_eq!(snapshot.entries.len(), 1, "with_radius = {with_radius}");
+        assert_eq!(snapshot.entries[0].position, position);
+        assert_eq!(snapshot.entries[0].server_value, 9);
+        assert_eq!(snapshot.status.unsupported_targets, 0);
+        assert_eq!(snapshot.status.orphan_updates, 0);
+    }
+}
+
 #[test]
 fn landing_keeps_center_of_preload_for_wider_view() {
     let mut stream = stream_after_publisher_shrink();

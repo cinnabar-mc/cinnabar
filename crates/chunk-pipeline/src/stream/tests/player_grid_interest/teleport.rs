@@ -986,3 +986,208 @@ fn landing_confirms_an_ambiguous_reply_after_redispatch() {
 }
 
 mod pending;
+
+/// Destination columns announced before a single server teleport survive it.
+#[test]
+fn destination_columns_before_server_teleport_survive() {
+    let mut stream = stream_after_publisher_shrink();
+    let columns = [
+        ChunkKey::new(0, 26, 81),
+        ChunkKey::new(0, 25, 81),
+        ChunkKey::new(0, 26, 82),
+        ChunkKey::new(0, 27, 81),
+        ChunkKey::new(0, 26, 80),
+    ];
+    stream
+        .submit(
+            4,
+            WorldEvent::PublisherUpdate(PublisherUpdateEvent {
+                center: [422, 77, 1302],
+                radius_blocks: 192,
+            }),
+        )
+        .unwrap();
+    for (i, &column) in columns.iter().enumerate() {
+        stream
+            .submit(
+                5 + i as u64,
+                request_level_chunk_event(
+                    0,
+                    column.x,
+                    column.z,
+                    LevelChunkMode::LimitedRequests { highest: 9 },
+                    1,
+                ),
+            )
+            .unwrap();
+    }
+    stream
+        .submit(
+            10,
+            WorldEvent::MovePlayer(MovePlayerEvent {
+                runtime_id: 1,
+                position: [431.5, 77.62, 1302.5],
+                mode: MovePlayerMode::Teleport,
+                teleported: true,
+                ..Default::default()
+            }),
+        )
+        .unwrap();
+    complete_pending_decode_jobs(&mut stream);
+    stream.poll([431.5, 77.62, 1302.5], 0);
+    let requested: BTreeSet<_> = stream
+        .take_requests()
+        .into_iter()
+        .map(|r| r.chunk)
+        .collect();
+    for column in columns {
+        assert!(
+            requested.contains(&column),
+            "missing request for {column:?}; got {requested:?}",
+        );
+    }
+}
+
+/// Two local teleports in one ingress burst settle on the final destination without losing
+/// columns the server already published there.
+#[test]
+fn burst_local_teleports_keep_destination_columns() {
+    let mut stream = stream_after_publisher_shrink();
+    let columns = [
+        ChunkKey::new(0, 26, 81),
+        ChunkKey::new(0, 25, 81),
+        ChunkKey::new(0, 26, 82),
+        ChunkKey::new(0, 27, 81),
+        ChunkKey::new(0, 26, 80),
+    ];
+    stream
+        .submit(
+            4,
+            WorldEvent::PublisherUpdate(PublisherUpdateEvent {
+                center: [422, 77, 1302],
+                radius_blocks: 192,
+            }),
+        )
+        .unwrap();
+    for (i, &column) in columns.iter().enumerate() {
+        stream
+            .submit(
+                5 + i as u64,
+                request_level_chunk_event(
+                    0,
+                    column.x,
+                    column.z,
+                    LevelChunkMode::LimitedRequests { highest: 9 },
+                    1,
+                ),
+            )
+            .unwrap();
+    }
+    stream
+        .submit(
+            10,
+            WorldEvent::MovePlayer(MovePlayerEvent {
+                runtime_id: 1,
+                position: PLAYER_POSITION,
+                mode: MovePlayerMode::Teleport,
+                teleported: true,
+                ..Default::default()
+            }),
+        )
+        .unwrap();
+    stream
+        .submit(
+            11,
+            WorldEvent::MovePlayer(MovePlayerEvent {
+                runtime_id: 1,
+                position: [431.5, 77.62, 1302.5],
+                mode: MovePlayerMode::Teleport,
+                teleported: true,
+                ..Default::default()
+            }),
+        )
+        .unwrap();
+    stream
+        .submit(
+            12,
+            request_level_chunk_event(
+                0,
+                27,
+                82,
+                LevelChunkMode::LimitedRequests { highest: 11 },
+                1,
+            ),
+        )
+        .unwrap();
+    complete_pending_decode_jobs(&mut stream);
+    stream.poll([431.5, 77.62, 1302.5], 0);
+    let requested: BTreeSet<_> = stream
+        .take_requests()
+        .into_iter()
+        .map(|r| r.chunk)
+        .collect();
+    for column in columns {
+        assert!(
+            requested.contains(&column),
+            "missing request for {column:?}; got {requested:?}",
+        );
+    }
+    assert!(requested.contains(&ChunkKey::new(0, 27, 82)));
+}
+
+/// A publisher update later in the same ready pass wins over an earlier deferred teleport.
+#[test]
+fn publisher_update_after_deferred_teleport_keeps_its_scope() {
+    let mut stream = stream_after_publisher_shrink();
+    let pending = ChunkKey::new(0, -9, -16);
+    announce_landing_column(&mut stream, 4, pending);
+    stream
+        .submit(
+            5,
+            WorldEvent::MovePlayer(MovePlayerEvent {
+                runtime_id: 1,
+                position: [-129.5, 69.62, -240.5],
+                mode: MovePlayerMode::Teleport,
+                teleported: true,
+                ..Default::default()
+            }),
+        )
+        .unwrap();
+    stream
+        .submit(
+            6,
+            WorldEvent::PublisherUpdate(PublisherUpdateEvent {
+                center: [-512, 64, -512],
+                radius_blocks: 32,
+            }),
+        )
+        .unwrap();
+    complete_pending_decode_jobs(&mut stream);
+    assert_eq!(stream.publisher.center, Some([-512, 64, -512]));
+    assert!(!stream.publisher.provisional_rebase);
+    assert!(stream.publisher.cohort.is_some());
+}
+
+/// A destination column admitted after a deferred teleport stays required across its rebase.
+#[test]
+fn deferred_teleport_keeps_destination_required_columns() {
+    let mut stream = stream_after_publisher_shrink();
+    let pending = ChunkKey::new(0, -32, -32);
+    let destination = ChunkKey::new(0, -9, -16);
+    announce_landing_column(&mut stream, 4, pending);
+    stream.submit(5, landing_teleport()).unwrap();
+    stream
+        .submit(
+            6,
+            request_level_chunk_event(
+                0,
+                destination.x,
+                destination.z,
+                LevelChunkMode::LimitedRequests { highest: 1 },
+                1,
+            ),
+        )
+        .unwrap();
+    complete_pending_decode_jobs(&mut stream);
+    assert_eq!(stream.required_columns(), &BTreeSet::from([destination]));
+}

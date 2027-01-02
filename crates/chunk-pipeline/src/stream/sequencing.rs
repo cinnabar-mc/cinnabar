@@ -434,6 +434,7 @@ impl WorldStream {
                 unreachable!("block-entity updates are prepared on workers")
             }
             WorldEvent::ChunkRadiusUpdated(radius) => {
+                self.apply_pending_local_teleport();
                 if radius < 0 {
                     self.record_normalization_error(NormalizationErrorReason::InvalidChunkRadius);
                     return;
@@ -448,6 +449,7 @@ impl WorldStream {
                 self.reevaluate_chunk_retention();
             }
             WorldEvent::PublisherUpdate(update) => {
+                self.apply_pending_local_teleport();
                 // The publisher epoch uses the raw horizontal geometry. Rounding to chunks
                 // would let a preload survive a move inside the same chunk.
                 let repeats_scope = self
@@ -503,6 +505,7 @@ impl WorldStream {
             }
             WorldEvent::ChangeDimension(change) => {
                 let sequence = sequence.expect("sequenced dimension changes commit through submit");
+                self.apply_pending_local_teleport();
                 self.priority.dimension_transfer_priority = None;
                 self.actor_block_syncs = actor_block_sync::ActorBlockSyncs::default();
                 self.replace_block_crack_dimension(sequence);
@@ -530,6 +533,7 @@ impl WorldStream {
             }
             WorldEvent::Respawn(respawn) => {
                 let sequence = sequence.expect("sequenced respawns commit through submit");
+                self.apply_pending_local_teleport();
                 let resolved = self.authority.commit_respawn(sequence, respawn);
                 if respawn.ready_to_spawn() {
                     self.publisher.early_columns = cohort::EarlyColumns::default();
@@ -551,9 +555,7 @@ impl WorldStream {
                 // Unmarked moves reconcile like corrections against a past tick; only teleports recenter.
                 if movement.mode.is_teleport() {
                     self.retention.local_player_chunk = None;
-                    self.provisionally_rebase_for_local_teleport(resolved.position);
-                    self.accept_landing_columns(sequence);
-                    self.reevaluate_chunk_retention();
+                    self.publisher.pending_local_teleport = Some((sequence, resolved.position));
                 }
             }
             WorldEvent::Particle(mut event) => {
