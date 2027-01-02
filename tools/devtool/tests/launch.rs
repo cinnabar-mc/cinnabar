@@ -41,13 +41,13 @@ fn dev_profile_places_the_core_beside_the_client_without_a_developer_server() {
     }
 }
 #[test]
-fn developer_experiences_build_the_sibling_helper_in_the_selected_profile() {
-    for profile in ["play", "dev"] {
-        let commands = launch(profile, true);
+fn every_launch_builds_the_sibling_helper_in_the_selected_profile() {
+    for (profile, developer) in [("play", true), ("dev", true), ("play", false)] {
+        let commands = launch(profile, developer);
         let build = commands
             .lines()
             .find(|line| line.contains("build") && line.contains("-p mod-host"))
-            .expect("developer launch must build the helper binary");
+            .expect("a launch must build the helper binary");
         assert!(build.contains(&format!("--profile {profile}")));
         assert!(build.contains("--bin mod-host"));
         let launch = if cfg!(target_os = "macos") {
@@ -55,8 +55,10 @@ fn developer_experiences_build_the_sibling_helper_in_the_selected_profile() {
         } else {
             commands.find("run --profile")
         }
-        .expect("developer launch must start the client");
+        .expect("a launch must start the client");
         assert!(commands.find(build).unwrap() < launch);
     }
-    assert!(!launch("play", false).contains("-p mod-host"));
+    // Server media is developer-only, and so is its decoder.
+    assert!(launch("play", true).contains("--bin cinnabar-media-helper"));
+    assert!(!launch("play", false).contains("--bin cinnabar-media-helper"));
 }
