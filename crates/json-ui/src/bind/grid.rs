@@ -27,13 +27,9 @@ impl Binder<'_> {
     /// Capacity after applying an explicit collection bound, with normal grid dimensions.
     pub(super) fn grid_collection_capacity(&self, src: &Src, scope: &Scope) -> Option<usize> {
         let capacity = grid_capacity(src)?;
-        if self.data.collection_grid_limits.is_none() {
-            return Some(capacity);
-        }
-        let limit = collection_name(src.get()).and_then(|name| {
-            self.data
-                .collection_grid_limit(&self.collection_key(name, scope))
-        });
+        let limit = collection_name(src.get())
+            .filter(|name| self.data.limited_grid_collection.as_deref() == Some(*name))
+            .map(|name| self.data.collection_len(&self.collection_key(name, scope)));
         Some(limit.map_or(capacity, |limit| capacity.min(limit)))
     }
 

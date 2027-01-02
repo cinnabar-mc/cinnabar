@@ -293,22 +293,16 @@ pub fn observe_mount_window(
     let Some(WindowKind::Horse(rules)) = ledger.window_kind() else {
         return false;
     };
-    let identifier = ledger
-        .window_actor()
-        .and_then(|unique| world.container_actor(unique))
-        .and_then(|actor| match &actor.kind {
-            protocol::ActorKind::Entity { identifier } => Some(identifier.clone()),
-            protocol::ActorKind::Player { .. } => None,
-        });
-    let equipment = ledger
-        .window_actor()
-        .map_or(MountEquipment::Unresolved, |unique| {
-            world.actor_mount_equipment(unique)
-        });
-    let chest = ledger
-        .window_actor()
-        .and_then(|unique| world.container_actor(unique))
-        .map(|actor| actor.mount_chest_slots(rules.slots()));
+    let actor_id = ledger.window_actor();
+    let actor = actor_id.and_then(|unique| world.container_actor(unique));
+    let identifier = actor.and_then(|actor| match &actor.kind {
+        protocol::ActorKind::Entity { identifier } => Some(identifier.clone()),
+        protocol::ActorKind::Player { .. } => None,
+    });
+    let equipment = actor_id.map_or(MountEquipment::Unresolved, |unique| {
+        world.actor_mount_equipment(unique)
+    });
+    let chest = actor.map(|actor| actor.mount_chest_slots(rules.slots()));
     let screen = runtime.screen_state_mut();
     let changed = screen.mount_identifier != identifier
         || screen.mount_equipment != equipment
