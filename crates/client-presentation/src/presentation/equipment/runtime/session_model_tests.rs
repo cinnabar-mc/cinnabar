@@ -154,8 +154,8 @@ fn session_sprites_and_block_sheets_require_their_declared_identifiers() {
             &color
         );
     }
-    assert!(runtime.session_held_block("crate").is_some());
-    assert!(runtime.session_held_block("minecraft:crate").is_none());
+    assert!(runtime.session_held_block("crate", 0).is_some());
+    assert!(runtime.session_held_block("minecraft:crate", 0).is_none());
 }
 
 /// Installs `icons` as the session's artwork.
@@ -289,4 +289,55 @@ fn faint_texels_of_a_cut_out_icon_are_holes_in_the_hand() {
         let sprite = runtime.session_sprite_pixels(index).unwrap();
         assert!(sprite.rgba8.iter().skip(3).step_by(4).eq(&expected));
     }
+}
+
+#[test]
+fn legacy_color_aux_session_lookups_use_the_colored_sibling() {
+    let (mut runtime, _, _) = block_fixture();
+    let [width, height] = assets::BLOCK_ITEM_SHEET_SIZE.map(u32::from);
+    let sheet = |identifier: &str, color: [u8; 4]| SessionIcon {
+        identifier: identifier.into(),
+        metadata: 0,
+        width,
+        height,
+        rgba8: color.repeat((width * height) as usize).into_boxed_slice(),
+    };
+    let sprite = |identifier: &str, color: [u8; 4]| SessionIcon {
+        identifier: identifier.into(),
+        metadata: 0,
+        width: 1,
+        height: 1,
+        rgba8: Box::new(color),
+    };
+    let white = "minecraft:white_stained_glass_pane";
+    let magenta = "minecraft:magenta_stained_glass_pane";
+    let icons = SessionIcons {
+        icons: vec![
+            sprite(white, [240, 240, 240, 255]),
+            sprite(magenta, [190, 20, 80, 255]),
+        ],
+        block_sheets: vec![
+            sheet(white, [240, 240, 240, 255]),
+            sheet(magenta, [190, 20, 80, 255]),
+        ],
+        ..Default::default()
+    };
+    let staged = StagedSessionIcons::stage_icons(&icons).unwrap();
+    let (_, locations) = ActorArtworkPages::default().with_equipment_rasters(staged.rasters());
+    runtime.set_session_items(None, Some(staged), locations);
+    let (white_sheet, ..) = runtime.session_held_block(white, 0).unwrap();
+    assert_eq!(
+        runtime.session_sprite_pixels(white_sheet).unwrap().rgba8[..4],
+        [240, 240, 240, 255]
+    );
+    let (magenta_sheet, ..) = runtime.session_held_block(white, 2).unwrap();
+    assert_eq!(
+        runtime.session_sprite_pixels(magenta_sheet).unwrap().rgba8[..4],
+        [190, 20, 80, 255]
+    );
+    let (magenta_sprite, ..) = runtime.session_sprite(white, 2).unwrap();
+    assert_eq!(
+        runtime.session_sprite_pixels(magenta_sprite).unwrap().rgba8[..4],
+        [190, 20, 80, 255]
+    );
 }

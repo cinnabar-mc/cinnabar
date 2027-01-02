@@ -157,15 +157,21 @@ fn form_item_key_with_legacy_color_aux_draws_the_colored_sibling_icon() {
     let mut runtime = pack_harness::image_form(
         &mut player,
         "Kits",
-        &["slot"],
-        vec![Some(protocol::FormButtonImage::Path(
-            ((160u32 << 16) | 2).to_string().as_str().into(),
-        ))],
+        &["white", "magenta", "purple"],
+        [0u32, 2, 10]
+            .into_iter()
+            .map(|aux| {
+                Some(protocol::FormButtonImage::Path(
+                    ((160u32 << 16) | aux).to_string().as_str().into(),
+                ))
+            })
+            .collect(),
     );
     runtime.set_session_icons(Some(Arc::new(SessionIcons {
         icons: vec![
             icon("minecraft:white_stained_glass_pane", 10),
             icon("minecraft:magenta_stained_glass_pane", 120),
+            icon("minecraft:purple_stained_glass_pane", 220),
         ],
         cut_out: Default::default(),
         ..Default::default()
@@ -187,14 +193,27 @@ fn form_item_key_with_legacy_color_aux_draws_the_colored_sibling_icon() {
             DpiScale::new(1.0).unwrap(),
         )
         .unwrap();
-    let magenta = presentation
-        .item_icon("minecraft:magenta_stained_glass_pane", 0)
-        .unwrap();
     let nodes = &presentation.publication.last_frame.as_ref().unwrap().nodes;
-    assert!(
-        nodes.iter().any(|node| matches!(node.visual(), UiVisual::Sprite { texture_page, uv, .. } if *texture_page == magenta.page && *uv == magenta.uv)),
-        "aux 2 must draw the magenta pane icon, not the white base"
-    );
+    for (identifier, message) in [
+        (
+            "minecraft:white_stained_glass_pane",
+            "aux 0 draws the white base",
+        ),
+        (
+            "minecraft:magenta_stained_glass_pane",
+            "aux 2 draws the magenta sibling",
+        ),
+        (
+            "minecraft:purple_stained_glass_pane",
+            "aux 10 draws the purple sibling",
+        ),
+    ] {
+        let expected = presentation.item_icon(identifier, 0).unwrap();
+        assert!(
+            nodes.iter().any(|node| matches!(node.visual(), UiVisual::Sprite { texture_page, uv, .. } if *texture_page == expected.page && *uv == expected.uv)),
+            "{message}"
+        );
+    }
 }
 
 // Item keys a pack reads from button image paths through chained string bindings still draw.

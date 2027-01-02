@@ -181,6 +181,8 @@ impl SessionIconPage {
         Arc<[render_model::ActorRigVertex]>,
         render_model::HandItemAlphaMode,
     )> {
+        let (identifier, metadata) = assets::facts::legacy_color_variant(identifier, metadata)
+            .map_or((identifier, metadata), |variant| (variant, 0));
         let source = self.sheets.get(identifier)?;
         let source = *source.get(&metadata).or_else(|| source.get(&0))?;
         let icons = self.source.as_ref()?;

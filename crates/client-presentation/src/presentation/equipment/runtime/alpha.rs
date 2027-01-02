@@ -13,7 +13,7 @@ impl EquipmentRuntime {
         if !block {
             return HandItemAlphaMode::Cutout;
         }
-        self.session_block_alpha(&item.identifier)
+        self.session_block_alpha(&item.identifier, item.metadata)
             .or_else(|| {
                 HeldBlockEntity::from_item(&item.identifier)
                     .filter(|kind| self.block_entities.held.models.contains_key(kind))

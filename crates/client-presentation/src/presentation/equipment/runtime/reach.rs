@@ -498,7 +498,7 @@ impl EquipmentRuntime {
                 .fold(BLOCK_BOUNDS, join)
         };
         let session = self
-            .session_held_block(&item.identifier)
+            .session_held_block(&item.identifier, item.metadata)
             .map(|(index, ..)| model(self.session_block_model(index)));
         let entity = HeldBlockEntity::from_item(&item.identifier)
             .and_then(|kind| self.block_entities.held.models.get(&kind))

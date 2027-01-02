@@ -244,7 +244,7 @@ impl EquipmentRuntime {
             let (index, key, placement, location) = match source {
                 ItemArtwork::SessionCube => {
                     let (index, placement, location) =
-                        runtime.session_held_block(&item.identifier)?;
+                        runtime.session_held_block(&item.identifier, item.metadata)?;
                     (index, MeshKey::SessionBlock(index), placement, location)
                 }
                 ItemArtwork::SessionSprite => {
