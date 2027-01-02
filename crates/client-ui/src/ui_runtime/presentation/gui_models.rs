@@ -459,7 +459,7 @@ impl UiPresentationRuntime {
                 .screen_model_drawn
                 .store(true, std::sync::atomic::Ordering::Relaxed);
         }
-        let live_renderer = matches!(view, player_preview::PreviewView::Live { .. });
+        let live_renderer = view.draws_live_player();
         if live_renderer {
             self.gui_models
                 .live_renderer_shown
@@ -671,7 +671,9 @@ impl UiPresentationRuntime {
             PreviewView::Doll { .. } | PreviewView::DollLook { .. } => {
                 in_hud && self.gui_models.player_layers.has_layers()
             }
-            PreviewView::Live { .. } | PreviewView::SkinSelector { .. } => false,
+            PreviewView::Live { .. }
+            | PreviewView::LiveDoll { .. }
+            | PreviewView::SkinSelector { .. } => false,
         };
         doll && !self.hud_cpu_reference() && self.gui_models.live_player.body.geometry.is_some()
     }

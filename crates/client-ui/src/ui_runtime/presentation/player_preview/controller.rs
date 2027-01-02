@@ -17,6 +17,8 @@ pub struct MenuPreviewConfig {
     pub gesture_rotation: bool,
     pub fit_to_control: bool,
     pub idle_animation: bool,
+    /// Draw the current player entity instead of the selected skin.
+    pub live_player: bool,
 }
 
 impl MenuPreviewConfig {
@@ -26,6 +28,7 @@ impl MenuPreviewConfig {
         gesture_rotation: true,
         fit_to_control: false,
         idle_animation: false,
+        live_player: false,
     };
 
     pub const DRESSING_ROOM: Self = Self {
@@ -43,6 +46,10 @@ impl MenuPreviewConfig {
                 == Some("gesture_x"),
             fit_to_control: false,
             idle_animation: false,
+            live_player: data
+                .get("use_live_player")
+                .and_then(serde_json::Value::as_bool)
+                == Some(true),
         }
     }
 
@@ -52,6 +59,12 @@ impl MenuPreviewConfig {
                 yaw: self.starting_rotation,
                 tilt: self.camera_tilt_degrees,
                 offset,
+            }
+        } else if self.live_player {
+            PreviewView::LiveDoll {
+                yaw: self.starting_rotation,
+                tilt: self.camera_tilt_degrees,
+                offset: self.gesture_rotation.then_some(offset),
             }
         } else if self.gesture_rotation {
             PreviewView::DollLook {
@@ -169,6 +182,15 @@ impl PreviewView {
                 yaw: yaw + rotation,
                 tilt,
                 offset,
+            },
+            Self::LiveDoll {
+                yaw,
+                tilt,
+                offset: Some(offset),
+            } => Self::LiveDoll {
+                yaw: yaw + rotation,
+                tilt,
+                offset: Some(offset),
             },
             Self::SkinSelector { yaw, tilt, offset } => Self::SkinSelector {
                 yaw: yaw + rotation,

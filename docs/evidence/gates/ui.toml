@@ -611,6 +611,30 @@ summary = "The live player renderer replaces head orientation without re-evaluat
 closes_when = "Molang sees the screen's look."
 
 [[gap]]
+id = "ui-live-paper-doll"
+kind = "unverified"
+gate = "P5.2-HUD"
+paths = ["crates/client-ui/src/ui_runtime/presentation/player_preview/controller.rs"]
+summary = "A paper doll with `use_live_player` lacks matched retail captures of its head look, equipment and placement, and its `rotation: auto` holds the starting angle."
+closes_when = "Matched captures pass for both rotations."
+
+[[gap]]
+id = "ui-selected-paper-doll-skin"
+kind = "defect"
+gate = "P5.2-HUD"
+paths = ["crates/client-ui/src/ui_runtime/presentation/gui_models.rs"]
+summary = "A screen's paper doll without `use_live_player` wears the session skin's texture on the launcher skin's model, so a server skin with its own geometry or canvas draws scrambled."
+closes_when = "The doll takes its model and texture from the one skin its bindings give."
+
+[[gap]]
+id = "ui-server-form-player-model"
+kind = "defect"
+gate = "P5.2-HUD"
+paths = ["crates/client-ui/src/ui_runtime/presentation/forms.rs"]
+summary = "Server forms leave a pack's player renderers undrawn."
+closes_when = "A form's player renderers draw as a container screen's do."
+
+[[gap]]
 id = "ui-server-hud-doll-pet"
 kind = "unverified"
 gate = "P5.2-HUD"

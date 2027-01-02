@@ -198,7 +198,8 @@ pub struct ContainerInput<'a> {
     pub pointer: Option<[f32; 2]>,
     /// Whether a controller moves the pointer, which the screen then draws itself.
     pub controller: bool,
-    /// The hovered item's full tooltip (name, enchantments, lore), which replaces its bound name.
+    /// The hovered item's full tooltip (name, enchantments, lore), which replaces its cell's
+    /// native hover text wherever that shows unchanged.
     pub tooltip: Option<&'a str>,
     /// The hovered bundle's tooltip, which replaces the hover text.
     pub bundle: Option<&'a bundle_tooltip::BundleTooltip>,
@@ -281,13 +282,16 @@ impl ContainerScreen {
         if let Some(frame) = previous.filter(|_| !screen.storage_radios.is_empty()) {
             storage_radio::select(Arc::make_mut(&mut data), &frame.hits, screen.storage_radios);
         }
+        let hovered = previous.zip(pointer).and_then(|(frame, point)| {
+            hit_test(&frame.hits, [f64::from(point[0]), f64::from(point[1])])
+        });
+        let native_tooltip = hovered
+            .filter(|_| tooltip.is_some())
+            .map_or_else(String::new, |region| {
+                cell_data::bound_hover_text(&data, region)
+            });
         let view = ViewState {
-            hovered: previous
-                .zip(pointer)
-                .and_then(|(frame, point)| {
-                    hit_test(&frame.hits, [f64::from(point[0]), f64::from(point[1])])
-                })
-                .map(|region| region.key.clone()),
+            hovered: hovered.map(|region| region.key.clone()),
             // The anvil's name, the search field or the book page shows focused
             // while it takes typing.
             focused: match (previous, &screen.book) {
@@ -373,7 +377,10 @@ impl ContainerScreen {
                 select: &select,
             }),
             view: Some(&view),
-            tooltip,
+            tooltip: tooltip.map(|text| ui_engine::engine::tooltip::HostTooltip {
+                text,
+                native: &native_tooltip,
+            }),
             pointer,
             clocks: Some(clocks),
             overlay: &overlay,

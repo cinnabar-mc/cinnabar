@@ -28,6 +28,17 @@ The pinned pack’s `ui/ui_common.json`, `hover_text`, defines max-width zero
 | Oversized-box horizontal centering | −0.5 |
 | Touch-mode bottom reservation, not mouse | 60 |
 
+## Whose text shows
+
+The control draws its own `#hover_text`. Cinnabar's text for the hovered item adds lines the
+binding lacks (enchantments, attributes, mod lines), so it takes the place of the bound text, but
+only where the control shows the slot's native text unchanged. Text a pack computed from it, such
+as a slice of an encoded item name, draws as the pack wrote it.
+
+The native text is the one the hovered cell's collection row binds: `#hover_text`, or
+`#recipe_hover_text` in the recipe book, whose rows bind an empty text. Ghosts, outputs, renamed
+stacks and trade offers compare with their own rows in the same way.
+
 ## Implemented mouse path
 
 The text is measured in virtual UI pixels, keeping every newline. Native bitmap

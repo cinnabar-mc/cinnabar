@@ -44,7 +44,7 @@ impl UiPresentationRuntime {
     ) -> Option<Arc<UiMesh>> {
         let live = &self.gui_models.live_player;
         let controllers = &self.gui_models.player_layers;
-        let ui_context = matches!(view, PreviewView::Live { .. });
+        let ui_context = view.draws_live_player();
         // The HUD uses the actor's UI animation, including equipped models. Standalone dolls
         // have their own controller context and keep their preview items.
         let live_hands = ui_context || view == PreviewView::Hud;

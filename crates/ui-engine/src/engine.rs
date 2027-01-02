@@ -460,8 +460,8 @@ pub struct ScreenArt<'a> {
     pub omit_controls: &'a [&'a str],
     /// The interaction state gated nodes ([`json_ui::render_bound_gated`]) paint under.
     pub view: Option<&'a ViewState>,
-    /// Text a shown hover tooltip draws instead of its bound `#hover_text`.
-    pub tooltip: Option<&'a str>,
+    /// The host's text for the hovered item, for hover text controls that show its native one.
+    pub tooltip: Option<tooltip::HostTooltip<'a>>,
     pub pointer: Option<[f32; 2]>,
     /// Optional label presentation after binding and localization.
     pub text_format: Option<TextFormat<'a>>,
@@ -958,14 +958,9 @@ impl Canvas<'_> {
                 // Drawn above.
                 Draw::Text { .. } => return Ok(()),
                 Draw::Custom { renderer, data } if renderer == tooltip::RENDERER => {
-                    let text = canvas
-                        .art
-                        .tooltip
-                        .or_else(|| data.get("#hover_text")?.as_str())
-                        .filter(|text| !text.is_empty());
-                    return match text {
-                        Some(text) => canvas.tooltip(text, data, dest, &alpha),
-                        None => Ok(()),
+                    return match tooltip::shown_text(canvas.art.tooltip, data) {
+                        "" => Ok(()),
+                        text => canvas.tooltip(text, data, dest, &alpha),
                     };
                 }
                 Draw::Custom { renderer, data } => {

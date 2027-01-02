@@ -748,6 +748,14 @@ summary = "Tooltips lack confirmed equipment line order, colour and units; unkno
 closes_when = "Matched retail tooltips pass per family."
 
 [[gap]]
+id = "gameplay-pack-hover-text"
+kind = "unverified"
+gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
+paths = ["crates/ui-engine/src/engine/tooltip.rs", "docs/reference/inventory-hover-tooltip.md"]
+summary = "A pack's computed hover text over a hovered item has no retail comparison."
+closes_when = "Matched retail and Cinnabar captures of a pack that slices item names agree."
+
+[[gap]]
 id = "gameplay-potion-tooltips"
 kind = "defect"
 gate = "P5.5-INTERACTION-COMBAT-INVENTORY"

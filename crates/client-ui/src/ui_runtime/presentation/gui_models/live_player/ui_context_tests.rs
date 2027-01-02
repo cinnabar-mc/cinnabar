@@ -397,6 +397,18 @@ fn live_ui_hides_body_but_attaches_held_cube_to_animated_item_bone() {
     assert_animated_held_cube(PreviewView::default());
 }
 
+/// A paper doll with `use_live_player` is the same entity in the same UI context.
+#[test]
+fn live_doll_hides_body_but_attaches_held_cube_to_animated_item_bone() {
+    for offset in [None, Some([0.0; 2])] {
+        assert_animated_held_cube(PreviewView::LiveDoll {
+            yaw: 30.0,
+            tilt: -10.0,
+            offset,
+        });
+    }
+}
+
 #[test]
 fn hud_draws_the_ordinary_item_on_the_animated_hand_with_its_authored_scale() {
     assert_animated_held_cube(PreviewView::Hud);

@@ -22,6 +22,7 @@ pub(super) mod hats;
 pub(super) mod model;
 pub(super) mod selection;
 mod skin;
+mod view;
 pub use cape::render_cape_thumbnail;
 pub use controller::MenuPreviewConfig;
 pub use equipment::{
@@ -31,6 +32,7 @@ pub use model::render_skin_thumbnail;
 use render_model::{ActorVertex, standard_biped_overlay_vertices, standard_biped_vertices};
 pub use selection::PreviewEquipmentOwner;
 pub use skin::local_preview_skin;
+pub use view::PreviewView;
 
 impl UiPresentationRuntime {
     /// Retain the CPU quad. Only exact current-render coverage may omit it in
@@ -392,108 +394,6 @@ const SHOULDER_PIVOTS: [[f32; 3]; 2] = [
     [5.0 / 16.0, 22.0 / 16.0, 0.0],
 ];
 
-/// How a UI renderer shows the player model; both face the viewer.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum PreviewView {
-    /// `live_player_renderer`: the model turns toward the pointer, `offset` the
-    /// renderer's centre minus the pointer in GUI pixels.
-    Live { offset: [f32; 2] },
-    /// `paper_doll_renderer`: a fixed turn (`starting_rotation`) under a camera tilt
-    /// (`camera_tilt_degrees`), both in degrees.
-    Doll { yaw: f32, tilt: f32 },
-    /// A gesture-controlled paper doll keeps its camera tilt while its head follows the pointer.
-    DollLook {
-        yaw: f32,
-        tilt: f32,
-        offset: [f32; 2],
-    },
-    /// The skin selector retains menu head tracking while playing the player idle sway.
-    SkinSelector {
-        yaw: f32,
-        tilt: f32,
-        offset: [f32; 2],
-    },
-    /// Native fixed body yaw while the actor keeps its animated pose and relative head look.
-    Hud,
-}
-
-impl Default for PreviewView {
-    fn default() -> Self {
-        Self::Live { offset: [0.0; 2] }
-    }
-}
-
-impl PreviewView {
-    /// Fits a second silhouette inside the control while preserving the native solo frame.
-    pub(super) fn fit_pair(
-        self,
-        frame: [f32; 4],
-        control: [f32; 4],
-        pixel: f32,
-        pair: Option<fitting::OrbitBounds>,
-    ) -> [f32; 4] {
-        match (self, pair) {
-            (Self::Hud, _) | (_, None) => frame,
-            (Self::Live { .. }, Some(bounds)) => {
-                bounds.inventory_frame(fitting::inventory_panel(control, pixel), frame)
-            }
-            (_, Some(bounds)) => bounds.frame(control, self.angles()[3]),
-        }
-    }
-
-    /// `(body yaw, head yaw, head pitch, model pitch)` in degrees. A live renderer
-    /// turns the body `atan(dx / 40) * 20`, head
-    /// `atan(dx / 40) * 40` and `atan(dy / 40) * -20`, the whole model tilted by
-    /// `atan(dy / 40) * -20` about the eyes.
-    fn angles(self) -> [f32; 4] {
-        match self {
-            Self::Live { offset: [dx, dy] } => {
-                let (x, y) = (
-                    (dx / POINTER_DISTANCE_GUI_PIXELS).atan(),
-                    (dy / POINTER_DISTANCE_GUI_PIXELS).atan(),
-                );
-                [
-                    x * POINTER_ANGLE_FACTOR,
-                    x * POINTER_ANGLE_FACTOR * 2.0,
-                    y * -POINTER_ANGLE_FACTOR,
-                    y * -POINTER_ANGLE_FACTOR,
-                ]
-            }
-            Self::Doll { yaw, tilt } => [yaw, yaw, 0.0, tilt],
-            Self::DollLook {
-                yaw,
-                tilt,
-                offset: [dx, dy],
-            }
-            | Self::SkinSelector {
-                yaw,
-                tilt,
-                offset: [dx, dy],
-            } => {
-                let direction = if ((yaw + 180.0).rem_euclid(360.0) - 180.0).abs() > 90.0 {
-                    -1.0
-                } else {
-                    1.0
-                };
-                [
-                    yaw,
-                    yaw + (dx / POINTER_DISTANCE_GUI_PIXELS).atan()
-                        * POINTER_ANGLE_FACTOR
-                        * direction,
-                    (dy / POINTER_DISTANCE_GUI_PIXELS).atan() * -POINTER_ANGLE_FACTOR,
-                    tilt,
-                ]
-            }
-            Self::Hud => {
-                // Vanilla fixes both HUD body-yaw samples.
-                // rotate_y already uses the native yaw direction.
-                let yaw = -22.5;
-                [yaw, yaw, 0.0, 0.0]
-            }
-        }
-    }
-}
-
 /// Builds the live preview or paper-doll pose and logical rect around the model-part origin.
 /// Uses each renderer's scale and rotation; the doll also offsets by inverse GUI scale.
 pub fn renderer_frame(
@@ -692,6 +592,7 @@ impl Rig {
             view,
             PreviewView::Doll { .. }
                 | PreviewView::DollLook { .. }
+                | PreviewView::LiveDoll { .. }
                 | PreviewView::SkinSelector { .. }
         );
         Self {

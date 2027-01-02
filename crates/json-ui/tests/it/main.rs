@@ -28,6 +28,7 @@ mod pack_merging;
 mod pack_reload;
 mod paint_transform;
 mod partial_documents;
+mod region_value;
 mod render;
 mod resolution;
 mod resolve_snapshot;

@@ -53,10 +53,7 @@ impl UiPresentationRuntime {
         let live = &self.gui_models.live_player;
         // A live renderer draws the captured actor, whose emitters it places.
         let live_actor = self.preview.player_preview_view == player_preview::PreviewView::Hud
-            || (matches!(
-                self.preview.player_preview_view,
-                player_preview::PreviewView::Live { .. }
-            ) && live.fresh);
+            || (self.preview.player_preview_view.draws_live_player() && live.fresh);
         let owner = if live_actor {
             Owner::Hud(live.emitter_owner)
         } else {

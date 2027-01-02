@@ -179,6 +179,8 @@ fn furnace_recipe_panel_lists_outputs_and_routes_filter_tabs_and_search() {
             .any(|hit| hit.collection.as_deref() == Some("recipe_book")),
         "opened furnace panel must expose server recipe cells"
     );
+    super::item_tooltip_tests::assert_host_tooltips(&mut presentation, &mut runtime, &player);
+    let frame = presentation.engine_container_frame().unwrap();
     let hit = frame
         .hits
         .iter()

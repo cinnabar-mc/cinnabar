@@ -24,6 +24,28 @@ pub const TEXT_OFFSET: f32 = 5.0;
 // Wrapped line pitch is the default font scale × 10.
 pub const TEXT_PITCH: u32 = 10;
 
+/// The host's fuller text for the hovered item.
+#[derive(Clone, Copy)]
+pub struct HostTooltip<'a> {
+    pub text: &'a str,
+    /// The item's native hover text, empty when its cell binds none. Only a control showing
+    /// exactly this shows `text`; one a pack computed another value for keeps its own.
+    pub native: &'a str,
+}
+
+/// The text a hover control with `data` shows, empty for none.
+pub(super) fn shown_text<'a>(
+    host: Option<HostTooltip<'a>>,
+    data: &'a BTreeMap<String, Value>,
+) -> &'a str {
+    let bound = data
+        .get("#hover_text")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    host.filter(|host| host.native == bound)
+        .map_or(bound, |host| host.text)
+}
+
 /// Current update takes a minimum first-line height, then adds wrap pitch for
 /// each newline. Keep that rule even though the default bitmap metrics choose
 /// pitch ten over the minimum eight.
