@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net"
 	"net/netip"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -19,9 +20,9 @@ import (
 	"github.com/google/uuid"
 )
 
-// DeliveryOrigin is the origin of every offered package URL. It is a reserved name (RFC 6761)
-// that never resolves, so a client takes a bundle only from its digest cache, which
-// `cinnabar-cxb seed-cache` fills; the client's network policy is unchanged.
+// DeliveryOrigin is the origin of every offered package URL when Config.DeliveryURL is empty. It
+// is a reserved name (RFC 6761) that never resolves, so a client then takes a bundle only from its
+// digest cache, which `cinnabar-cxb seed-cache` fills.
 const DeliveryOrigin = "https://cxb.invalid"
 
 // Fallback is the offer's description of what a player without the client part gets.
@@ -47,6 +48,11 @@ type Config struct {
 	BundleDirectory string
 	// AllowedCapabilities rejects bundles requesting capabilities outside this set; nil allows all implemented capabilities.
 	AllowedCapabilities *Permissions
+	// DeliveryURL is the public HTTPS directory clients download bundles from, each served as
+	// BundleName, for example https://mods.example.com/bundles. Its host is a name, not an IP
+	// address. Empty offers bundles only to
+	// clients that already hold them.
+	DeliveryURL string
 	// MediaOrigins are canonical HTTPS origins added to the offer for media descriptor URLs.
 	MediaOrigins []string
 	// Log receives one line per client part that starts or falls back; nil discards.
@@ -158,13 +164,21 @@ func (s *Server) newOffer(cfg Config) (Offer, error) {
 	if len(cfg.Bundles) == 0 || len(cfg.Bundles) > MaxBundles {
 		return Offer{}, fmt.Errorf("%d bundles; an offer holds 1 to %d", len(cfg.Bundles), MaxBundles)
 	}
+	origin, directory := DeliveryOrigin, DeliveryOrigin
+	if cfg.DeliveryURL != "" {
+		var err error
+		if origin, err = deliveryOrigin(cfg.DeliveryURL); err != nil {
+			return Offer{}, err
+		}
+		directory = strings.TrimSuffix(cfg.DeliveryURL, "/")
+	}
 	offer := Offer{
 		Version:   WireVersion,
 		Audience:  cfg.Audience,
 		ServerKey: PublicKey(s.key),
 		Revision:  cfg.Revision,
 		Scope: Scope{
-			Origins:     []string{DeliveryOrigin},
+			Origins:     []string{origin},
 			MemoryBytes: min(MaxSessionMemory, uint64(len(cfg.Bundles))*MaxGuestMemory),
 		},
 		Fallback: Fallback,
@@ -187,6 +201,10 @@ func (s *Server) newOffer(cfg Config) (Offer, error) {
 			return Offer{}, fmt.Errorf("bundle %q offered twice", b.Manifest.ID)
 		}
 		s.bundles[b.Manifest.ID] = &b
+		name := BundleName(b)
+		if len(directory)+1+len(name) > MaxURLBytes {
+			return Offer{}, fmt.Errorf("package URLs over the client's %d bytes", MaxURLBytes)
+		}
 		total += b.Bytes
 		offer.Scope.Permissions |= b.Manifest.Permissions
 		offer.Packages = append(offer.Packages, PackageOffer{
@@ -194,7 +212,7 @@ func (s *Server) newOffer(cfg Config) (Offer, error) {
 			PublisherKey: b.Manifest.PublisherKey,
 			Digest:       b.Digest,
 			Bytes:        b.Bytes,
-			URL:          DeliveryOrigin + "/" + b.Digest + bundleSuffix,
+			URL:          directory + "/" + name,
 		})
 	}
 	if offer.Scope.Permissions.Has(PermissionScene) || offer.Scope.Permissions.Has(PermissionMedia) || offer.Scope.Permissions.Has(PermissionWorldDraw) || offer.Scope.Permissions.Has(PermissionRenderPost) || offer.Scope.Permissions.Has(PermissionEntityHighlight) {
@@ -204,6 +222,36 @@ func (s *Server) newOffer(cfg Config) (Offer, error) {
 		return Offer{}, fmt.Errorf("bundles of %d bytes together, over the client's %d", total, MaxExpandedBytes)
 	}
 	return offer, nil
+}
+
+// BundleName is the file name a bundle is downloaded by: its digest, so a changed bundle never
+// shares a name with an older one that a cache may still serve.
+func BundleName(b Bundle) string {
+	return b.Digest + bundleSuffix
+}
+
+// deliveryOrigin is the origin of a delivery directory as the client writes it: lower case and
+// without the default port. It takes a host name only, since clients refuse private addresses. Its
+// errors leave the URL out, which may hold credentials.
+func deliveryOrigin(directory string) (string, error) {
+	u, err := url.Parse(directory)
+	if err != nil || u.Scheme != "https" || u.User != nil || strings.ContainsAny(directory, "?#") {
+		return "", errors.New("the delivery URL is not an HTTPS directory such as https://mods.example.com/bundles")
+	}
+	host := strings.ToLower(u.Hostname())
+	if _, err := netip.ParseAddr(host); err == nil || !canonicalHost(host) {
+		return "", errors.New("the delivery URL needs a host name such as mods.example.com")
+	}
+	port := uint64(443)
+	if u.Port() != "" {
+		if port, err = strconv.ParseUint(u.Port(), 10, 16); err != nil || port == 0 {
+			return "", errors.New("the delivery URL has an invalid port")
+		}
+	}
+	if port == 443 {
+		return "https://" + host, nil
+	}
+	return "https://" + host + ":" + strconv.FormatUint(port, 10), nil
 }
 
 // checkAudience accepts host:port only in the form the client canonicalizes an address to: a

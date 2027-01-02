@@ -48,10 +48,12 @@ The offer audience must exactly match the canonical host and port players join.
 Do not require the marker pack. No carrier traffic is sent to a player until its
 client initiates the signed handshake after discovery and consent.
 
-Bundle delivery currently retains the local server's cache-only `cxb.invalid`
-origin. Use `cinnabar-cxb seed-cache` on each test client before joining. This
-package does not add a public bundle hosting service or change client execution
-policy.
+Set `Config.DeliveryURL` to the public HTTPS directory that serves each bundle under
+its `BundleName`, and clients download the bundles they accept. Any static file host
+works; this package doesn't serve them. Clients refuse private addresses, and check
+the bytes against the signed digest. When it is empty, as on the local server, the
+offer keeps the cache-only `cxb.invalid` origin: run `cinnabar-cxb seed-cache` on
+each test client before joining.
 
 ## Typed messages
 

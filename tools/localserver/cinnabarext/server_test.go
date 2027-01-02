@@ -169,6 +169,53 @@ func TestNewServerOffersMediaOriginsAndSurfaceMemory(t *testing.T) {
 	}
 }
 
+// A delivery directory names every package by its digest, and the scope holds its origin as the
+// client writes it.
+func TestNewServerOffersTheDeliveryDirectory(t *testing.T) {
+	for _, c := range []struct{ directory, origin string }{
+		{"https://mods.example.com", "https://mods.example.com"},
+		{"https://mods.example.com:8443/a/b", "https://mods.example.com:8443"},
+		{"https://mods.example.com:8443/a/b/", "https://mods.example.com:8443"},
+		{"https://mods.example.com:443/a", "https://mods.example.com"},
+		{"https://Mods.Example.com:08443/a", "https://mods.example.com:8443"},
+	} {
+		s, _ := testServer(t, func(cfg *Config) { cfg.DeliveryURL = c.directory })
+		offer, _ := markerOffer(t, s.Marker())
+		if !slices.Equal(offer.Scope.Origins, []string{c.origin}) {
+			t.Errorf("%s: origins %v, want %s", c.directory, offer.Scope.Origins, c.origin)
+		}
+		for _, p := range offer.Packages {
+			if want := strings.TrimSuffix(c.directory, "/") + "/" + p.Digest + ".cxb"; p.URL != want {
+				t.Errorf("%s: package URL %s, want %s", c.directory, p.URL, want)
+			}
+		}
+	}
+}
+
+// Startup refuses a delivery URL the client would refuse, without repeating it: it may hold
+// credentials.
+func TestNewServerRejectsDeliveryURLs(t *testing.T) {
+	for _, c := range []struct{ directory, reason string }{
+		{"http://mods.example.com", "HTTPS directory"},
+		{"https://a:secret@mods.example.com", "HTTPS directory"},
+		{"https://mods.example.com/?key=secret", "HTTPS directory"},
+		{"https://mods.example.com/#secret", "HTTPS directory"},
+		{"https:///secret", "host name"},
+		{"https://192.168.1.2/secret", "host name"},
+		{"https://[2001:db8::1]/secret", "host name"},
+		{"https://mods.example.com:0/secret", "invalid port"},
+		{"https://mods.example.com:65536/secret", "invalid port"},
+		{"https://mods.example.com/secret" + strings.Repeat("a", MaxURLBytes), "over the client's"},
+	} {
+		cfg, _ := testConfig(t)
+		cfg.DeliveryURL = c.directory
+		_, err := New(cfg)
+		if err == nil || !strings.Contains(err.Error(), c.reason) || strings.Contains(err.Error(), "secret") {
+			t.Errorf("%.60s: error %v, want %q", c.directory, err, c.reason)
+		}
+	}
+}
+
 // Startup refuses an offer the client would refuse or could not reach.
 func TestNewServerRejects(t *testing.T) {
 	tooMany := func(cfg *Config) {
