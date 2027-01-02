@@ -158,6 +158,7 @@ fn decorations() -> Vec<Template> {
             item: Some(stack("minecraft:apple")),
             rotation_degrees: 45.0,
             map_id: None,
+            map_display_players: false,
         },
         Template::Campfire {
             yaw_degrees: 90.0,

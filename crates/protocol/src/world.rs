@@ -69,13 +69,13 @@ pub use self::events::{
     CLASSIC_OVERWORLD_RANGE, ChangeDimensionEvent, ChunkResyncEvent, DaylightCycleUpdateEvent,
     DimensionRange, END_DIMENSION_ID, GameRulesEvent, LEGACY_OVERWORLD_RANGE, LevelChunkEvent,
     LevelChunkMode, MAP_IMAGE_SIDE, MAX_ACTOR_PROPERTY_SYNC_BYTES, MODERN_OVERWORLD_RANGE,
-    MapDataEvent, MovePlayerEvent, MovePlayerMode, MovementCorrectionSubject, MovementEffectEvent,
-    MovementEffectKind, NETHER_DIMENSION_ID, OVERWORLD_DIMENSION_ID, OpenCommandBlockEvent,
-    OpenSignEvent, PLAYER_NETWORK_OFFSET, PlayerMovementCorrectionEvent, PublisherUpdateEvent,
-    RespawnEvent, STANDING_PLAYER_EYE_HEIGHT, SetTimeEvent, SubChunkBatchEvent, SubChunkEntryEvent,
-    SubChunkReplyAdmissionEvent, SubChunkResult, SubChunkUnavailable, SyncedBlockUpdateEvent,
-    TransactionRequestEvent, WeatherChannel, WeatherUpdateEvent, WorldEvent, WorldSpawnEvent,
-    air_network_id, vanilla_dimension_range,
+    MapDataEvent, MapDecoration, MovePlayerEvent, MovePlayerMode, MovementCorrectionSubject,
+    MovementEffectEvent, MovementEffectKind, NETHER_DIMENSION_ID, OVERWORLD_DIMENSION_ID,
+    OpenCommandBlockEvent, OpenSignEvent, PLAYER_NETWORK_OFFSET, PlayerMovementCorrectionEvent,
+    PublisherUpdateEvent, RespawnEvent, STANDING_PLAYER_EYE_HEIGHT, SetTimeEvent,
+    SubChunkBatchEvent, SubChunkEntryEvent, SubChunkReplyAdmissionEvent, SubChunkResult,
+    SubChunkUnavailable, SyncedBlockUpdateEvent, TransactionRequestEvent, WeatherChannel,
+    WeatherUpdateEvent, WorldEvent, WorldSpawnEvent, air_network_id, vanilla_dimension_range,
 };
 pub use self::game_mode::PlayerGameMode;
 use self::game_rules::{

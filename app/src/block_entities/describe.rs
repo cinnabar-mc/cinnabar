@@ -1,7 +1,7 @@
 //! Turns a block entity's id, backing block state and NBT into what the renderer draws.
 
 mod item;
-use item::{held_item, map_id};
+use item::{held_item, map_display_players, map_id};
 
 use assets::{
     banner::{MAX_BANNER_LAYERS, color_unit as banner_color, pattern_texture},
@@ -77,6 +77,8 @@ pub(super) enum Template {
         rotation_degrees: f32,
         /// The filled map's id when the framed item is a map.
         map_id: Option<i64>,
+        /// The item's `map_display_players` tag, which enables map decorations.
+        map_display_players: bool,
     },
     FlowerPot {
         plant: PlantBlock,
@@ -425,6 +427,7 @@ pub(super) fn describe(
                 },
                 item: nbt.compound("Item").and_then(held_item),
                 map_id: nbt.compound("Item").and_then(map_id),
+                map_display_players: nbt.compound("Item").is_some_and(map_display_players),
                 rotation_degrees: frame_rotation(nbt),
             })
         }

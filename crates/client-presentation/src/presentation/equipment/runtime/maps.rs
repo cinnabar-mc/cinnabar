@@ -5,27 +5,46 @@ use super::*;
 pub(super) const MAP_MESH_COUNT: usize = 2;
 
 impl EquipmentRuntime {
-    /// Shares pack paper at its authored resolution, falling back to the startup pack.
-    pub(crate) fn map_background(&self) -> Option<render_model::HandItemAtlas> {
-        let identifier = assets::entity::MAP_BACKGROUND_TEXTURE_IDENTIFIER;
+    /// Shares a map texture at its authored resolution, preferring the session pack.
+    #[must_use]
+    pub fn map_texture(&self, identifier: &str) -> Option<crate::map_render::MapIconTexture> {
         let texture = self
             .pack
             .as_ref()
             .and_then(|pack| pack.catalog.as_ref())
             .into_iter()
             .chain(self.catalog.as_ref())
-            .find_map(|catalog| {
-                catalog
-                    .textures()
-                    .iter()
-                    .find(|texture| texture.identifier.as_ref() == identifier)
-            })?;
+            .find_map(|catalog| catalog.texture(identifier))?;
+        Some(crate::map_render::MapIconTexture {
+            width: texture.width,
+            height: texture.height,
+            rgba8: Arc::clone(&texture.rgba8),
+        })
+    }
+
+    /// Identifies the map texture catalog generation so map caches rebuild after a pack swap.
+    #[must_use]
+    pub fn map_texture_generation(&self) -> u64 {
+        let base = self
+            .catalog
+            .as_ref()
+            .map_or(0, |catalog| Arc::as_ptr(catalog) as usize as u64);
+        let pack = self
+            .pack
+            .as_ref()
+            .map_or(0, |pack| pack.map_texture_generation);
+        base.rotate_left(32) ^ pack
+    }
+
+    /// Shares pack paper at its authored resolution, falling back to the startup pack.
+    pub(crate) fn map_background(&self) -> Option<render_model::HandItemAtlas> {
+        let texture = self.map_texture(assets::entity::MAP_BACKGROUND_TEXTURE_IDENTIFIER)?;
         Some(render_model::HandItemAtlas {
             animation: None,
             width: texture.width,
             height: texture.height,
             layers: 1,
-            rgba8: Arc::clone(&texture.rgba8).into(),
+            rgba8: texture.rgba8.into(),
         })
     }
 

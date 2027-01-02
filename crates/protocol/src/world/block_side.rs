@@ -7,14 +7,15 @@ use bedrock_protocol_1_26_70::packets::{
 };
 
 use super::events::{
-    BlockEventEvent, MAP_IMAGE_SIDE, MapDataEvent, OpenCommandBlockEvent, OpenSignEvent,
+    BlockEventEvent, MAP_IMAGE_SIDE, MapDataEvent, MapDecoration, OpenCommandBlockEvent,
+    OpenSignEvent,
 };
 
 /// The `ContainerOpen` actor value of a window opened over a block.
 const NO_TARGET_ACTOR: i64 = -1;
 
-/// Preserves a pixel update or an empty rectangle that announces a newly saved map.
-/// Unrelated partial packets and invalid pixel rectangles are semantic skips.
+/// Preserves pixel updates, decoration updates and empty rectangles that announce a newly saved
+/// map. Unrelated partial packets and invalid pixel rectangles are semantic skips.
 pub(super) fn normalize_map_data(packet: &ClientboundMapItemData) -> Option<MapDataEvent> {
     let initialized_ids: Arc<[i64]> = match packet.creation_map_ids.as_deref() {
         Some(ids) if ids.is_empty() || ids.len() > 5 => return None,
@@ -22,6 +23,17 @@ pub(super) fn normalize_map_data(packet: &ClientboundMapItemData) -> Option<MapD
         None => Default::default(),
     };
     let map_id = initialized_ids.first().copied().unwrap_or(packet.map_id.0);
+    let decorations: Option<Arc<[MapDecoration]>> = packet.decorations.as_deref().map(|list| {
+        list.iter()
+            .map(|decoration| MapDecoration {
+                image_type: decoration.image_type.to_raw(),
+                rotation: decoration.rotation.0,
+                x: decoration.x.0 as i8,
+                y: decoration.y.0 as i8,
+                color: decoration.color.0,
+            })
+            .collect()
+    });
     let (Some(width), Some(height), Some(start_x), Some(start_y), Some(pixels)) = (
         packet.width.map(|value| value.0),
         packet.height.map(|value| value.0),
@@ -29,7 +41,7 @@ pub(super) fn normalize_map_data(packet: &ClientboundMapItemData) -> Option<MapD
         packet.start_y.map(|value| value.0),
         packet.pixels.as_deref(),
     ) else {
-        return (!initialized_ids.is_empty()).then(|| MapDataEvent {
+        return (!initialized_ids.is_empty() || decorations.is_some()).then(|| MapDataEvent {
             map_id,
             initialized_ids,
             start_x: 0,
@@ -37,6 +49,7 @@ pub(super) fn normalize_map_data(packet: &ClientboundMapItemData) -> Option<MapD
             width: 0,
             height: 0,
             pixels: Default::default(),
+            decorations,
         });
     };
     let (Ok(width), Ok(height), Ok(start_x), Ok(start_y)) = (
@@ -60,6 +73,7 @@ pub(super) fn normalize_map_data(packet: &ClientboundMapItemData) -> Option<MapD
         width,
         height,
         pixels: pixels.iter().map(|pixel| pixel.0).collect(),
+        decorations,
     })
 }
 

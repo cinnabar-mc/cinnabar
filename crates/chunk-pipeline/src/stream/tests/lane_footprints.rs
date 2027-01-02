@@ -367,6 +367,7 @@ fn samples() -> Vec<WorldEvent> {
             width: 1,
             height: 1,
             pixels: Arc::from([0]),
+            decorations: None,
         }),
         WorldEvent::OpenSign(OpenSignEvent {
             dimension: 0,

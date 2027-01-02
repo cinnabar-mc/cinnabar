@@ -66,7 +66,7 @@ fn negotiated_map_identity_survives_modern_empty_definition_rebinding() {
             );
             assert_eq!(held.identity.network_id, source.network_id);
             assert_eq!(held.identity.count, 1);
-            assert_eq!(held.map_id, Some(i64::MIN));
+            assert_eq!(held.map_id, Some(MapItemRef::new(i64::MIN, false)));
         }
     }
 }

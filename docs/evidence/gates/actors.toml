@@ -834,9 +834,17 @@ closes_when = "Each matches a native capture."
 id = "actors-maps"
 kind = "defect"
 gate = "P4.5-ITEM-ACTIONS"
-paths = ["crates/client-presentation/src/presentation/equipment/runtime/maps.rs"]
-summary = "Maps lack moving-camera wall qualification, art past the atlas texture-side budget, custom-paper transparency, narrow-aspect placement, decorations, explorer overlays, other icon variants and third-person presentation."
+paths = ["crates/client-presentation/src/presentation/equipment/runtime/maps.rs", "crates/client-presentation/src/map_render.rs"]
+summary = "Maps lack moving-camera wall qualification, art past the atlas texture-side budget, custom-paper transparency, narrow-aspect placement, explorer overlays, other icon variants and third-person presentation."
 closes_when = "Each matches native pixels."
+
+[[gap]]
+id = "actors-map-decorations"
+kind = "unverified"
+gate = "P4.5-ITEM-ACTIONS"
+paths = ["crates/client-presentation/src/map_render.rs"]
+summary = "Held and framed map decorations lack a version-matched retail comparison."
+closes_when = "Matched captures show the same decorations on held and framed maps."
 
 [[gap]]
 id = "actors-pickup-flight"

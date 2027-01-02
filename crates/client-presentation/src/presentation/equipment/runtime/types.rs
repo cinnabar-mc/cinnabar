@@ -51,8 +51,8 @@ pub(super) struct JavaRasterFrame {
 #[derive(Clone, Debug)]
 pub struct WornItem {
     pub trim: Option<render_api::ItemTrim>,
-    /// Image identity a held map samples, independent of its atlas icon variant.
-    pub map_id: Option<i64>,
+    /// Image identity and decoration flag a held map samples, independent of its atlas icon variant.
+    pub map_id: Option<protocol::MapItemRef>,
     /// Shield decoration shared with canonical inventory and actor equipment.
     pub shield_pattern: Option<Arc<render_api::ShieldPattern>>,
     /// Loaded projectile admitted for this stack, independent of display metadata.

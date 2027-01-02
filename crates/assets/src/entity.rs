@@ -41,7 +41,9 @@ pub use poly_mesh::{EntityGeometryPolyCorner, EntityGeometryPolyMesh};
 pub use source_paths::{
     ACTOR_GLINT_TEXTURE_IDENTIFIER, BED_GEOMETRY_IDENTIFIER, CAPE_GEOMETRY_IDENTIFIER,
     ELYTRA_GEOMETRY_IDENTIFIER, GLINT_TEXTURE_IDENTIFIERS, ITEM_GLINT_TEXTURE_IDENTIFIER,
-    LEGACY_ENTITY_GEOMETRY_PATH, MAP_BACKGROUND_TEXTURE_IDENTIFIER, shared_equipment_textures,
+    LEGACY_ENTITY_GEOMETRY_PATH, MAP_BACKGROUND_TEXTURE_IDENTIFIER, MAP_ICONS_TEXTURE_IDENTIFIER,
+    MAP_STRUCTURE_TEXTURE_IDENTIFIERS, MapDecorationArt, map_decoration_art,
+    shared_equipment_textures,
 };
 use source_paths::{validate_relative_path, validate_symbol_source};
 pub use texture_mesh::{EntityGeometryTextureMesh, MAX_ENTITY_GEOMETRY_TEXTURE_MESHES};
@@ -75,9 +77,9 @@ pub use v4::{
 
 pub const ENTITY_BLOB_MAGIC: [u8; 8] = *b"MCBEENT3";
 /// Includes item-use, seat, interaction, rig-frame, intrinsic shine, geometry-locator facts,
-/// authored held-item visibility, resolved entity material definitions, Cinnabar material masks
-/// and the animations a player's skin can name; stale carriers need `make assets`.
-pub const ENTITY_BLOB_VERSION: u32 = 30;
+/// authored held-item visibility, map marker art, resolved entity material definitions,
+/// Cinnabar material masks and the animations a player's skin can name; stale carriers need `make assets`.
+pub const ENTITY_BLOB_VERSION: u32 = 31;
 /// Actor rig id ranges (a rig id is a `u32`):
 /// - `0..PACK_RIG_ID_BASE`: vanilla catalog rig-geometry bindings, and from `0x2000_0000`
 ///   the catalog geometries render controllers draw beside the rig (`0x2000_0000 + index`).

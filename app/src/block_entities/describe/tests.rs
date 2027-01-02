@@ -374,6 +374,67 @@ fn framed_maps_keep_numeric_and_decimal_string_identities() {
 }
 
 #[test]
+fn framed_map_display_players_reads_the_item_byte_tag() {
+    use world::NbtValue;
+    for (tag, expected) in [(Some(1), true), (Some(0), false), (None, false)] {
+        let mut map = NbtCompound::default();
+        map.insert("map_uuid", NbtValue::Long(266));
+        if let Some(flag) = tag {
+            map.insert("map_display_players", NbtValue::Byte(flag));
+        }
+        let mut stack = NbtCompound::default();
+        stack.insert(
+            "Name",
+            NbtValue::String(assets::facts::FILLED_MAP_IDENTIFIER.into()),
+        );
+        stack.insert("tag", NbtValue::Compound(map));
+        let mut root = NbtCompound::default();
+        root.insert("Item", NbtValue::Compound(stack));
+        let Some(Template::ItemFrame {
+            map_id,
+            map_display_players,
+            ..
+        }) = describe(
+            "ItemFrame",
+            "minecraft:frame",
+            &state(r#"{"facing_direction":3,"item_frame_map_bit":1}"#),
+            &root,
+            [0; 3],
+        )
+        else {
+            panic!("framed filled map expected");
+        };
+        assert_eq!(map_id, Some(266));
+        assert_eq!(map_display_players, expected, "flag {tag:?}");
+    }
+    let mut stack = NbtCompound::default();
+    stack.insert(
+        "Name",
+        NbtValue::String(assets::facts::FILLED_MAP_IDENTIFIER.into()),
+    );
+    stack.insert("map_uuid", NbtValue::Long(267));
+    stack.insert("map_display_players", NbtValue::Byte(1));
+    let mut root = NbtCompound::default();
+    root.insert("Item", NbtValue::Compound(stack));
+    let Some(Template::ItemFrame {
+        map_id,
+        map_display_players,
+        ..
+    }) = describe(
+        "ItemFrame",
+        "minecraft:frame",
+        &state(r#"{"facing_direction":3,"item_frame_map_bit":1}"#),
+        &root,
+        [0; 3],
+    )
+    else {
+        panic!("root-tagged framed map expected");
+    };
+    assert_eq!(map_id, Some(267));
+    assert!(map_display_players);
+}
+
+#[test]
 fn item_frames_preserve_all_six_outward_facing_states() {
     for (id, name, glow) in [
         ("ItemFrame", "minecraft:frame", false),

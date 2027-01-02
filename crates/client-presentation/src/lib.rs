@@ -15,6 +15,7 @@ pub mod session_assets;
 pub mod camera;
 pub mod local_player;
 pub mod local_player_camera_receipt;
+pub mod map_render;
 pub mod observations;
 pub mod server_camera;
 
