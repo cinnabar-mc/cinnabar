@@ -24,6 +24,7 @@ mod locator;
 mod long_chat;
 mod menu_crosshair;
 mod offhand;
+mod older_pack_items;
 mod pack_snapshots;
 mod popups;
 mod retained_paint;
