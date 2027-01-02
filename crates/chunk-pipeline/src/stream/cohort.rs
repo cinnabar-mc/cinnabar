@@ -169,6 +169,9 @@ pub(super) struct PublisherScope {
     pub(super) cohort: Option<ViewCohort>,
     /// A local teleport dropped the cohort; the next publisher update recommits it.
     pub(super) provisional_rebase: bool,
+    /// Last local teleport committed in the current ready pass, applied when it ends so
+    /// consecutive teleports settle the terrain scope once.
+    pub(super) pending_local_teleport: Option<(u64, [f32; 3])>,
     pub(super) epoch: u64,
     pub(super) early_columns: EarlyColumns,
     pub(super) required_columns: BTreeSet<ChunkKey>,
@@ -185,6 +188,7 @@ impl PublisherScope {
     /// Restarts scope at a new dimension's position; the epoch survives.
     pub(super) fn reset_for_dimension(&mut self, center: [i32; 3]) {
         self.early_columns = EarlyColumns::default();
+        self.pending_local_teleport = None;
         self.center = Some(center);
         self.radius_blocks = None;
         self.radius_chunks = None;

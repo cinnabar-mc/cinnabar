@@ -509,6 +509,7 @@ impl WorldStream {
                 self.block_observers = Default::default();
                 self.clear_block_events();
                 self.evict_all_resident();
+                self.publisher.pending_local_teleport = None;
                 self.reset_far_terrain_dimension();
                 self.mesh_inputs.biome_records = None;
                 let resolved = self.authority.commit_dimension_change(sequence, change);
@@ -532,6 +533,7 @@ impl WorldStream {
                 let sequence = sequence.expect("sequenced respawns commit through submit");
                 let resolved = self.authority.commit_respawn(sequence, respawn);
                 if respawn.ready_to_spawn() {
+                    self.publisher.pending_local_teleport = None;
                     self.publisher.early_columns = cohort::EarlyColumns::default();
                     self.retention.local_player_chunk = None;
                     self.provisionally_rebase_for_local_teleport(resolved.position);
@@ -551,9 +553,7 @@ impl WorldStream {
                 // Unmarked moves reconcile like corrections against a past tick; only teleports recenter.
                 if movement.mode.is_teleport() {
                     self.retention.local_player_chunk = None;
-                    self.provisionally_rebase_for_local_teleport(resolved.position);
-                    self.accept_landing_columns(sequence);
-                    self.reevaluate_chunk_retention();
+                    self.publisher.pending_local_teleport = Some((sequence, resolved.position));
                 }
             }
             WorldEvent::Particle(mut event) => {

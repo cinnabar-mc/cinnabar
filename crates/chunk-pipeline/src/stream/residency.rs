@@ -22,6 +22,14 @@ impl WorldStream {
         self.reset_light_column_waits();
     }
 
+    /// Applies a committed local teleport's terrain scope and landing once.
+    pub(super) fn apply_local_teleport_scope(&mut self, sequence: u64, position: [f32; 3]) {
+        self.retention.local_player_chunk = None;
+        self.provisionally_rebase_for_local_teleport(position);
+        self.accept_landing_columns(sequence);
+        self.reevaluate_chunk_retention();
+    }
+
     /// Stages a same-dimension snapshot without granting it terrain or request authority.
     pub(super) fn stage_early_column(
         &mut self,

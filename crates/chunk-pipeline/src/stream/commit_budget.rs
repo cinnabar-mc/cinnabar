@@ -148,6 +148,7 @@ impl WorldStream {
     pub(super) fn apply_ready(&mut self) {
         self.apply_due_chunk_retention();
         if self.retention.retention_due || self.service_yield_requested() {
+            self.apply_pending_local_teleport();
             return;
         }
         #[cfg(feature = "tracy")]
@@ -251,9 +252,17 @@ impl WorldStream {
             }
             self.record_service_item(started);
         }
+        self.apply_pending_local_teleport();
         if !self.budget.polling && !self.budget.ingress_draining && !self.service_yield_requested()
         {
             self.dispatch_urgent_work();
+        }
+    }
+
+    /// Settles consecutive local teleports in one commit pass on their final scope.
+    fn apply_pending_local_teleport(&mut self) {
+        if let Some((sequence, position)) = self.publisher.pending_local_teleport.take() {
+            self.apply_local_teleport_scope(sequence, position);
         }
     }
 
