@@ -47,6 +47,8 @@ const SYS_FCHMODAT2: libc::c_long = 452;
 const SYS_LISTMOUNT: libc::c_long = 457;
 const SYS_STATMOUNT: libc::c_long = 458;
 const SYS_SETXATTRAT: libc::c_long = 463;
+const SYS_GETXATTRAT: libc::c_long = 464;
+const SYS_LISTXATTRAT: libc::c_long = 465;
 const SYS_REMOVEXATTRAT: libc::c_long = 466;
 const SYS_OPEN_TREE_ATTR: libc::c_long = 467;
 const SYS_FILE_GETATTR: libc::c_long = 468;
@@ -98,6 +100,18 @@ const DENIED: &[libc::c_long] = &[
     libc::SYS_lremovexattr,
     libc::SYS_fremovexattr,
     SYS_REMOVEXATTRAT,
+    // Extended attributes can hold private text, such as where a file was downloaded from, and
+    // watches report the names of files as the user opens them.
+    libc::SYS_getxattr,
+    libc::SYS_lgetxattr,
+    libc::SYS_fgetxattr,
+    SYS_GETXATTRAT,
+    libc::SYS_listxattr,
+    libc::SYS_llistxattr,
+    libc::SYS_flistxattr,
+    SYS_LISTXATTRAT,
+    libc::SYS_inotify_init1,
+    libc::SYS_inotify_add_watch,
     // Inode flags such as no-atime, no-dump or synchronous writes, which Landlock does not
     // cover either.
     SYS_FILE_GETATTR,
@@ -183,6 +197,7 @@ const DENIED_ARCH: &[libc::c_long] = &[
     libc::SYS_utime,
     libc::SYS_utimes,
     libc::SYS_futimesat,
+    libc::SYS_inotify_init,
 ];
 #[cfg(not(target_arch = "x86_64"))]
 const DENIED_ARCH: &[libc::c_long] = &[];
@@ -574,6 +589,27 @@ mod tests {
             libc::SYS_ftruncate,
         ];
         for &call in calls.iter().chain(legacy) {
+            assert_eq!(helper(call, &[0, 0, 0]), EPERM, "{call}");
+        }
+    }
+
+    /// The helper reads no extended attributes and watches no paths.
+    #[test]
+    fn attribute_reads_and_file_watches_are_refused() {
+        #[cfg(target_arch = "x86_64")]
+        assert_eq!(helper(libc::SYS_inotify_init, &[]), EPERM);
+        for call in [
+            libc::SYS_getxattr,
+            libc::SYS_lgetxattr,
+            libc::SYS_fgetxattr,
+            SYS_GETXATTRAT,
+            libc::SYS_listxattr,
+            libc::SYS_llistxattr,
+            libc::SYS_flistxattr,
+            SYS_LISTXATTRAT,
+            libc::SYS_inotify_init1,
+            libc::SYS_inotify_add_watch,
+        ] {
             assert_eq!(helper(call, &[0, 0, 0]), EPERM, "{call}");
         }
     }

@@ -203,7 +203,7 @@ every kernel: `kill`, `tgkill` and queued signals only to its own process id, no
 descriptors or I/O signal owners, so signal isolation does not depend on Landlock's ABI 6 scope,
 which stays as a second layer), other processes' resource limits, priorities and scheduling,
 changes to any file's mode, owner, times, extended attributes, inode flags or length (by path,
-which Landlock does not cover, or by descriptor), System V IPC and POSIX message queues,
+which Landlock does not cover, or by descriptor), reading extended attributes, `inotify` watches, System V IPC and POSIX message queues,
 namespaces, mounts and their listings, BPF, performance counters, keys, io_uring, modules,
 quotas, the x86-64 local descriptor table and administration calls, and the `prctl` options that
 would drop its death signal, make it dumpable, name a tracer or adopt orphans. Every call
@@ -217,13 +217,16 @@ on a kernel without Landlock or without delegated memory and pids controllers.
 
 Known gap: the helper can still learn metadata the lockdown does not hide. Path-based `stat`,
 `statx`, `access` and `readlink` report whether files exist and their sizes, owners and times
-(Landlock does not cover reading metadata), `inotify` watches can observe activity on paths, and
-`get_robust_list` reads the robust futex list address of another process of the user, which can
+(Landlock does not cover reading metadata), and `get_robust_list` reads the robust futex list address of another process of the user, which can
 reveal its memory layout. None of these reads file contents or changes anything.
 
 macOS and Windows have no restricted launch, so server mods don't run there. The Linux launch has
 not had the independent security review the gate requires. Wasmtime and native decoders remain
 attack surfaces.
+
+A part's shaders (`render_post`, `render_material`) are outside that sandbox: the client and its
+GPU driver compile them. They are checked first: small source, bounded statements, nesting,
+texture reads and expressions, no loops, and no resources of their own.
 
 ## Bundles and low-level tooling
 
