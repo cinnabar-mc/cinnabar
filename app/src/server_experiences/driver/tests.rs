@@ -383,7 +383,7 @@ fn only_an_unanswered_offer_or_a_download_holds_the_world_entry() {
         .session
         .choose(Choice::Once, &mut Settings::default(), 0)
         .unwrap();
-    assert!(extension.downloading() && extension.holds_world_entry());
+    assert!(extension.downloading().is_some() && extension.holds_world_entry());
     extension.session.downloaded(0).unwrap();
     assert!(matches!(extension.session.state, State::Awaiting(_)));
     // Dragonfly reads the hello only after the client initializes, so the handshake must not wait.
@@ -751,6 +751,11 @@ fn a_new_offers_download_drops_the_previous_runtime() {
         .session
         .experiences
         .epoch = 1;
+    app.world_mut()
+        .resource_mut::<UiRuntimeResource>()
+        .session
+        .experiences
+        .downloaded = 9;
     let mut service = app.world_mut().resource_mut::<ExperienceService>();
     service.cache_root = cache.path().into();
     service.bundles = Some(Vec::new());
@@ -779,6 +784,12 @@ fn a_new_offers_download_drops_the_previous_runtime() {
     let service = app.world().resource::<ExperienceService>();
     assert!(service.download.is_some());
     assert!(service.live.is_none() && service.bundles.is_none());
+    let extension = &app
+        .world()
+        .resource::<UiRuntimeResource>()
+        .session
+        .experiences;
+    assert_eq!(extension.downloading(), Some((0, 0)), "the bar starts over");
 }
 
 /// Guest code must stop with its session, not when the release thread frees the ended value.

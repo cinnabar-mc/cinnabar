@@ -160,11 +160,11 @@ pub(super) fn prepare_loading(
     #[cfg(not(target_arch = "wasm32"))]
     let downloading_mod = runtime.session.experiences.downloading();
     #[cfg(target_arch = "wasm32")]
-    let downloading_mod = false;
+    let downloading_mod = None;
     presentation.set_loading_stage(if covered {
         None
-    } else if downloading_mod {
-        Some(LoadingStage::DownloadingMod)
+    } else if let Some((received, total)) = downloading_mod {
+        Some(LoadingStage::DownloadingMod { received, total })
     } else if !connected {
         Some(LoadingStage::Connecting)
     } else if released && !client_world.dimension_transfer_active() {

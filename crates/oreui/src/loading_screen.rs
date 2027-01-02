@@ -62,7 +62,7 @@ impl OreUiScreen {
             &progress::Progress {
                 title: words[0],
                 detail: words[1],
-                fraction: None,
+                fraction: stage.fraction(),
                 cancel: None,
                 indicator: stage != LoadingStage::ChangingDimension,
                 stage,

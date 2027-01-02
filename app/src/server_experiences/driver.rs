@@ -692,6 +692,7 @@ fn advance_runtime(
                 let offer = offer.clone();
                 service.stop();
                 extension.active = false;
+                extension.downloaded = 0;
                 while extension.pop().is_some() {}
                 service.download = Some(server_experience::download::Download::start(
                     offer,
@@ -699,6 +700,7 @@ fn advance_runtime(
                 )?);
                 return Ok(());
             };
+            extension.downloaded = download.received();
             if let Some(result) = download.poll() {
                 service.download = None;
                 service.bundles = Some(result?);

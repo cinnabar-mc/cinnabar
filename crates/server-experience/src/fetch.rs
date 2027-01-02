@@ -83,12 +83,14 @@ pub fn public_address(ip: IpAddr) -> bool {
     }
 }
 
-/// Fetches one immutable object or exact byte range; dropping the future cancels it.
+/// Fetches one immutable object or exact byte range; dropping the future cancels it. Calls
+/// `received` with the size of each chunk that arrives.
 pub async fn fetch(
     text: &str,
     origins: &BTreeSet<String>,
     expected_bytes: usize,
     range: Option<(u64, u64, u64)>,
+    received: impl Fn(usize),
 ) -> Result<Vec<u8>> {
     ensure!(
         expected_bytes > 0 && expected_bytes <= crate::policy::MAX_BUNDLE_BYTES,
@@ -180,6 +182,7 @@ pub async fn fetch(
             "download exceeds limit"
         );
         bytes.extend_from_slice(&chunk);
+        received(chunk.len());
     }
     ensure!(bytes.len() == expected_bytes, "truncated download");
     Ok(bytes)

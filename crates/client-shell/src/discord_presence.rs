@@ -69,7 +69,9 @@ fn joining_screen(stage: Option<LoadingStage>) -> bool {
     matches!(
         stage,
         Some(
-            LoadingStage::Connecting | LoadingStage::DownloadingMod | LoadingStage::BuildingTerrain
+            LoadingStage::Connecting
+                | LoadingStage::DownloadingMod { .. }
+                | LoadingStage::BuildingTerrain
         )
     )
 }

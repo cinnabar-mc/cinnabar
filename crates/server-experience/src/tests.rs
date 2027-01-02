@@ -185,6 +185,29 @@ fn cache_revalidates_corruption_and_never_uses_a_url_as_a_path() {
     assert!(cache.publish(&hash, b"modified").is_err());
 }
 
+/// The loading screen's bar fills for a bundle that an earlier join already stored.
+#[test]
+fn a_cached_bundle_counts_as_received() {
+    let root = tempfile::tempdir().unwrap();
+    let cache = cache::BundleCache::open(root.path()).unwrap();
+    cache
+        .publish(&crypto::digest(b"bundle"), b"bundle")
+        .unwrap();
+    drop(cache);
+    let key = Ed25519KeyPair::from_seed_unchecked(&[7; 32]).unwrap();
+    let verified = negotiation::VerifiedOffer {
+        digest: String::new(),
+        offer: offer(&key),
+    };
+    let download = download::Download::start(verified, root.path().into()).unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while download.poll().is_none() {
+        assert!(std::time::Instant::now() < deadline, "the worker answers");
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    assert_eq!(download.received(), 6);
+}
+
 #[test]
 fn aggregate_budget_and_trap_quarantine_cannot_be_multiplied() {
     let mut budget = runtime::Budget::default();

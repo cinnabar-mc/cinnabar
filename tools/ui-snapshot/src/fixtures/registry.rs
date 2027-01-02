@@ -388,6 +388,17 @@ pub(super) const STATES: &[State] = &[
         fixture: || Fixture::Loading(ui::LoadingStage::Connecting),
     },
     State {
+        name: "loading-mod",
+        size: SIZE,
+        gui_scale: GUI_SCALE,
+        fixture: || {
+            Fixture::Loading(ui::LoadingStage::DownloadingMod {
+                received: 3 << 20,
+                total: 5 << 20,
+            })
+        },
+    },
+    State {
         name: "loading-terrain",
         size: SIZE,
         gui_scale: GUI_SCALE,
