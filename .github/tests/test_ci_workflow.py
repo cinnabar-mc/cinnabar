@@ -220,6 +220,19 @@ class GuardrailTests(unittest.TestCase):
         for tests in ("go test ./core/...", "working-directory: tools/localserver"):
             self.assertIn("GOFLAGS: ${{ env.RACE_TEST_FLAGS }}", step("go", tests))
 
+    def test_go_rust_fixtures_build_before_their_tests(self):
+        """Cold Rust fixture builds inside `go test` hit Go's default 10-minute timeout on Windows."""
+        steps = re.split(r"^      - ", jobs()["go"], flags=re.MULTILINE)[1:]
+        for build, tests in (
+            ("cargo build -p asset-compiler --bin registryc --locked", "go -C tools/registrygen test"),
+            ("cargo build -p cinnabar-cxb --locked", "working-directory: tools/localserver"),
+        ):
+            build_indices = [i for i, lines in enumerate(steps) if build in lines]
+            test_indices = [i for i, lines in enumerate(steps) if tests in lines]
+            self.assertEqual(len(build_indices), 1, build)
+            self.assertEqual(len(test_indices), 1, tests)
+            self.assertLess(build_indices[0], test_indices[0], build)
+
     def test_release_caches_leave_superseded_units_out(self):
         """Cargo keeps every old unit, so an unpruned cache outgrows its budget and stops saving."""
         steps = re.split(r"^      - ", WORKFLOW.with_name("package.yml").read_text(), flags=re.MULTILINE)
