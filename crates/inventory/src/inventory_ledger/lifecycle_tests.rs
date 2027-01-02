@@ -527,7 +527,7 @@ fn storage_sized_content_tracing_is_session_bounded_and_does_not_admit() {
 
     ledger.apply(&wrong_window);
     ledger.apply(&rejected);
-    assert_eq!(ledger.authority, Some(InventoryAuthority::Server));
+    assert_eq!(ledger.session.authority, Some(InventoryAuthority::Server));
     assert_eq!(
         ledger
             .displayed_stack(0)

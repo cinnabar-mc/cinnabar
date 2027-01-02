@@ -297,13 +297,19 @@ impl PlayerInventoryLedger {
         })
     }
 
-    /// Resolves one saved block descriptor into the session's block network ID.
+    /// Resolves one saved block descriptor into the session's wire block network ID.
     fn resolve_trade_block(&self, block: &TradeBlock) -> Option<i32> {
-        let id = if self.block_network_ids_are_hashes {
+        let id = if self.session.block_network_ids_are_hashes {
             block.network_hash?
         } else {
             let state = block.canonical_state.as_deref()?;
-            assets::pinned_block_network_id(&block.name, state, assets::NetworkIdMode::Sequential)?
+            let pinned = assets::pinned_block_network_id(
+                &block.name,
+                state,
+                assets::NetworkIdMode::Sequential,
+            )?;
+            let wire = self.session.sequential_id_remap.to_wire(pinned);
+            (wire != u32::MAX).then_some(wire)?
         };
         Some(i32::from_ne_bytes(id.to_ne_bytes()))
     }

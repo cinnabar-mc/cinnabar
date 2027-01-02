@@ -28,7 +28,7 @@ impl PlayerInventoryLedger {
         }
         if let Some(held) = before {
             let id = held.stack.stack_network_id;
-            if self.authority == Some(protocol::InventoryAuthority::Server)
+            if self.session.authority == Some(protocol::InventoryAuthority::Server)
                 && self.queue.iter().any(|request| {
                     request.request_id == id
                         && request
@@ -52,7 +52,7 @@ impl PlayerInventoryLedger {
         owner: i32,
         accepted: bool,
     ) {
-        let wire_owner = self.authority == Some(protocol::InventoryAuthority::Server);
+        let wire_owner = self.session.authority == Some(protocol::InventoryAuthority::Server);
         for request in self
             .queue
             .iter_mut()
@@ -177,7 +177,7 @@ impl PlayerInventoryLedger {
     /// Restores client-authority views after unsent work is discarded; server owners stay sparse.
     /// Cells the server restated since keep its value.
     pub(in crate::inventory_ledger) fn restore_local_prediction_owners(&mut self) {
-        if self.authority != Some(protocol::InventoryAuthority::Client) {
+        if self.session.authority != Some(protocol::InventoryAuthority::Client) {
             return;
         }
         let mut owned = Vec::new();

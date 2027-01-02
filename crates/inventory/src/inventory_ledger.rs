@@ -210,6 +210,14 @@ pub struct InventoryPermissions {
     pub instabuild: Option<bool>,
 }
 
+/// Session-level inventory authority and the block network-ID space it uses.
+#[derive(Debug, Clone, Default)]
+struct SessionMode {
+    authority: Option<InventoryAuthority>,
+    block_network_ids_are_hashes: bool,
+    sequential_id_remap: std::sync::Arc<assets::SequentialIdRemap>,
+}
+
 /// The level's off-hand rule and the write epoch of its single equipment cell.
 #[derive(Debug, Clone, Default)]
 struct OffhandState {
@@ -230,7 +238,7 @@ impl OffhandState {
 
 #[derive(Debug, Clone)]
 pub struct PlayerInventoryLedger {
-    authority: Option<InventoryAuthority>,
+    session: SessionMode,
     permissions: InventoryPermissions,
     /// Backing truth, including client-authoritative writes admitted to transport.
     confirmed: Cells,
@@ -243,7 +251,6 @@ pub struct PlayerInventoryLedger {
     offhand: OffhandState,
     slot_revisions: [u64; PLAYER_INVENTORY_SLOT_COUNT],
     item_registry: Option<std::sync::Arc<BTreeMap<i32, ItemRegistryEntry>>>,
-    block_network_ids_are_hashes: bool,
     item_facts: std::sync::Arc<crate::SessionItemFacts>,
     fuel_catalog: Option<std::sync::Arc<assets::RuntimeEntityAssets>>,
     fuel_facts: BTreeMap<i32, assets::item::fuel::ItemFuel>,
@@ -283,7 +290,7 @@ pub struct PlayerInventoryLedger {
 impl Default for PlayerInventoryLedger {
     fn default() -> Self {
         Self {
-            authority: None,
+            session: SessionMode::default(),
             permissions: InventoryPermissions::default(),
             confirmed: Cells::default(),
             view: None,
@@ -293,7 +300,6 @@ impl Default for PlayerInventoryLedger {
             offhand: OffhandState::default(),
             slot_revisions: [0; PLAYER_INVENTORY_SLOT_COUNT],
             item_registry: None,
-            block_network_ids_are_hashes: false,
             item_facts: Default::default(),
             fuel_catalog: None,
             fuel_facts: BTreeMap::new(),
@@ -327,10 +333,13 @@ impl PlayerInventoryLedger {
         self.permissions = permissions;
     }
 
-    /// Selects the session's block network-ID space for resolving saved trade descriptors.
-    pub fn set_block_network_ids_are_hashes(&mut self, hashes: bool) {
-        if self.block_network_ids_are_hashes != hashes {
-            self.block_network_ids_are_hashes = hashes;
+    /// Selects the session's block network-ID space and sequential wire mapping.
+    pub fn set_block_palette(&mut self, hashes: bool, remap: assets::SequentialIdRemap) {
+        if self.session.block_network_ids_are_hashes != hashes
+            || self.session.sequential_id_remap.as_ref() != &remap
+        {
+            self.session.block_network_ids_are_hashes = hashes;
+            self.session.sequential_id_remap = std::sync::Arc::new(remap);
             self.refresh_trade_items();
         }
     }
@@ -628,7 +637,7 @@ impl PlayerInventoryLedger {
         self.started_craft_packet().is_some()
             || self.queue.iter().any(|request| {
                 request.state == InventoryPendingState::AwaitingTransport
-                    && (self.authority == Some(InventoryAuthority::Client)
+                    && (self.session.authority == Some(InventoryAuthority::Client)
                         || request.world_drop.is_some())
                     && request.touches(Cell::Inventory(slot))
             })
@@ -687,7 +696,7 @@ impl PlayerInventoryLedger {
         if let Some(control) = self.pending_control_packet()? {
             return Ok(Some((control, 1)));
         }
-        if self.authority == Some(InventoryAuthority::Client) {
+        if self.session.authority == Some(InventoryAuthority::Client) {
             return self
                 .legacy_pending_packet()
                 .map(|packet| packet.map(|packet| (packet, 1)));
@@ -743,7 +752,7 @@ impl PlayerInventoryLedger {
         if self.mark_control_enqueued(now_millis) {
             return true;
         }
-        if self.authority == Some(InventoryAuthority::Client) {
+        if self.session.authority == Some(InventoryAuthority::Client) {
             return self.commit_legacy_transport();
         }
         let Some(index) = self

@@ -16,7 +16,7 @@ impl PlayerInventoryLedger {
     /// server-authoritative inventories the packet is not expected and is skipped, as are
     /// slots outside the armor surface; an empty slot stays empty.
     pub(super) fn apply_armor_damage(&mut self, event: &ArmorDamageEvent) {
-        if self.authority != Some(InventoryAuthority::Server) {
+        if self.session.authority != Some(InventoryAuthority::Server) {
             tracing::warn!(target: "cinnabar::inventory_requests",
                 "skipping armor damage without server-authoritative inventories");
             self.note_unrouted_container();

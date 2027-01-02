@@ -24,7 +24,6 @@ fn mining_mode_requires_current_complete_bootstrap_and_failed_repeat_stays_unkno
         &mut runtime,
         None,
         InventoryEvent::Authority(InventoryAuthority::Server),
-        false,
     ));
     player_runtime
         .facts
@@ -54,7 +53,6 @@ fn mining_mode_requires_current_complete_bootstrap_and_failed_repeat_stays_unkno
             slot: 0,
             select_slot: true,
         }),
-        false,
     ));
     player_runtime
         .facts

@@ -181,7 +181,8 @@ impl PlayerInventoryLedger {
 
     /// Captures one request from its screen or consumption-adjusted transaction inputs.
     pub(super) fn enqueue(&mut self, mut request: PendingRequest) {
-        let server_authoritative = self.authority == Some(protocol::InventoryAuthority::Server);
+        let server_authoritative =
+            self.session.authority == Some(protocol::InventoryAuthority::Server);
         if server_authoritative {
             self.bind_request_dependencies(&mut request.actions, request.request_id);
         }
@@ -266,7 +267,7 @@ impl PlayerInventoryLedger {
 
     /// Whether a stack lacks a server id, a settled legacy id, or a queued sparse owner.
     pub(super) fn stack_awaiting_identity(&self, stack: &protocol::NetworkItemStack) -> bool {
-        if self.authority == Some(protocol::InventoryAuthority::Client) {
+        if self.session.authority == Some(protocol::InventoryAuthority::Client) {
             return false;
         }
         let id = stack.stack_network_id;

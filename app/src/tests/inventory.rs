@@ -52,7 +52,6 @@ fn bootstrap_registry_precedes_authority_and_enables_first_occupied_merge() {
         &mut runtime,
         Some(registry),
         InventoryEvent::Authority(InventoryAuthority::Server),
-        false,
     ));
 
     let stack = |stack_network_id, count| NetworkItemStack {

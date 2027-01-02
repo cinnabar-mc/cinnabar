@@ -1,4 +1,6 @@
 use super::*;
+
+mod block;
 use protocol::{
     ContainerIdentity, InventoryAuthority, InventoryEvent, SlotIdentity, StackRequestAction,
     StackRequestContainer, StackResponse, StackResponseStatus,
@@ -396,53 +398,6 @@ fn block_item_purchases_preserve_the_authoritative_result_identity() {
         ledger.cursor_stack().unwrap(),
         &result
     ));
-}
-
-#[test]
-fn saved_block_outputs_resolve_without_a_server_preview() {
-    let sequential = i32::from_ne_bytes(
-        assets::pinned_block_state_by_name("minecraft:red_wool")
-            .unwrap()
-            .to_ne_bytes(),
-    );
-    for (hashed, expected) in [(true, 1_885_700_022_i32), (false, sequential)] {
-        let mut ledger = ledger(true);
-        ledger.set_block_network_ids_are_hashes(hashed);
-        let mut offer = ledger.trading().unwrap().offers[0].offer.clone();
-        offer.output.block = Some(TradeBlock {
-            name: Arc::from("minecraft:red_wool"),
-            canonical_state: Some(Arc::from("{}")),
-            network_hash: Some(1_885_700_022),
-        });
-        ledger.apply(&InventoryEvent::Trade(TradeEvent {
-            container: ContainerIdentity::window(7),
-            actor_unique_id: 90,
-            title: Arc::from("Blocks"),
-            modern: true,
-            tier: 0,
-            offers: Arc::from([offer]),
-        }));
-        let output = ledger.trade_output().expect("resolved block output");
-        assert_eq!(output.block_runtime_id, expected);
-        assert!(ledger.trade_input_valid(0));
-        ledger.begin_trade().unwrap();
-        assert_eq!(ledger.cursor_stack().unwrap().block_runtime_id, expected);
-        let results = ledger
-            .queue
-            .back()
-            .unwrap()
-            .actions
-            .iter()
-            .find_map(|action| match action {
-                StackRequestAction::CraftResultsDeprecated { results, .. } => Some(results),
-                _ => None,
-            })
-            .expect("purchase declares its result");
-        assert_eq!(
-            results[0].block_runtime_id,
-            u32::from_ne_bytes(expected.to_ne_bytes())
-        );
-    }
 }
 
 #[test]

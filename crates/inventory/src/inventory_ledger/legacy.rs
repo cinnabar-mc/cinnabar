@@ -18,7 +18,7 @@ use super::{
 impl PlayerInventoryLedger {
     /// Cancels unsent transactions whose exact source was authoritatively rewritten.
     pub(super) fn retire_legacy_write(&mut self, cell: Cell) {
-        let client_authority = self.authority == Some(protocol::InventoryAuthority::Client);
+        let client_authority = self.session.authority == Some(protocol::InventoryAuthority::Client);
         let cancels = |request: &PendingRequest| {
             request.state == InventoryPendingState::AwaitingTransport
                 && request.touches(cell)

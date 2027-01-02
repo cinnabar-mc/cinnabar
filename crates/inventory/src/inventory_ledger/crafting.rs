@@ -287,7 +287,7 @@ impl PlayerInventoryLedger {
     pub(super) fn created_stack_id(&self) -> Result<i32, InventoryGestureError> {
         let request_id = self.peek_request_id()?;
         Ok(
-            if self.authority == Some(protocol::InventoryAuthority::Client) {
+            if self.session.authority == Some(protocol::InventoryAuthority::Client) {
                 protocol::NetworkItemStack::empty().stack_network_id
             } else {
                 request_id
