@@ -324,20 +324,35 @@ fn a_suppressed_button_drag_still_ends_without_a_tap() {
     assert_eq!(state.sample()[0].hit_id, Some(touch::LOOK_SURFACE));
 }
 
-/// A region that bars looking keeps its button held through a drag without turning the camera.
+/// A slot button acts when its finger lifts inside it, also after a drag. Until then the finger only turns
+/// the camera, and not even that in a region that bars looking.
 #[test]
-fn a_button_that_cannot_look_stays_held_without_turning() {
-    let mut state = TouchControlState::default();
-    let slot = TouchControlRegion {
-        can_look: false,
-        ..region(touch::HOTBAR_7)
-    };
-    assert!(state.begin(1, [0.2, 0.8], 1, Some(slot)));
-    for x in [0.26, 0.4] {
-        state.move_to(1, [x, 0.8], 2);
-        let samples = state.sample();
-        assert_eq!(samples[0].hit_id, Some(touch::HOTBAR_7));
-        assert_eq!(samples[0].delta, [0.0; 2]);
+fn a_slot_button_only_turns_the_camera_until_its_finger_lifts() {
+    for can_look in [true, false] {
+        let mut state = TouchControlState::default();
+        let slot = TouchControlRegion {
+            can_look,
+            ..region(touch::HOTBAR_7)
+        };
+        assert!(state.begin(1, [0.2, 0.8], 1, Some(slot)));
+        assert!(state.sample().is_empty());
+        for x in [0.26, 0.4] {
+            state.move_to(1, [x, 0.8], 2);
+            let turned: Vec<_> = state.sample().iter().map(|sample| sample.hit_id).collect();
+            let expected: &[_] = if can_look {
+                &[Some(touch::BUTTON_LOOK)]
+            } else {
+                &[]
+            };
+            assert_eq!(turned, expected);
+        }
+        state.move_to(1, [0.2, 0.8], 3);
+        assert_eq!(state.end(1).unwrap().hit_id, Some(touch::HOTBAR_7));
+
+        // Another button for the same slot may lie where the finger lifts.
+        assert!(state.begin(1, [0.2, 0.8], 4, Some(slot)));
+        state.move_to(1, [0.4, 0.8], 5);
+        assert_eq!(state.end(1), None);
     }
 }
 

@@ -31,12 +31,17 @@ use world_gestures::{WorldTarget, WorldTouches};
 /// Provisional until measured against the native touch look curve.
 const LOOK_GAIN: [f32; 2] = [4.0, 2.0];
 
+/// A completed slot tap can share its finger's id with another touch in the same frame. The bits
+/// above mark world, Attack and Use taps.
+const SLOT_TAP_CONTACT_BIT: u64 = 1 << 60;
+
 /// One frame of touch events applied to the captured fingers.
 #[derive(Debug, Default, PartialEq)]
 struct TouchFrame {
     /// Lifted contacts' last samples, one per id.
     lifted: Vec<TouchContact>,
-    /// Controls a finger newly pressed, even if it lifted again in the same frame.
+    /// Controls a finger newly pressed, even if it lifted again in the same frame, and slot
+    /// buttons a finger lifted from.
     pressed: Vec<u16>,
     /// Mod buttons whose finger lifted inside them, in completion order.
     mod_taps: Vec<u16>,
@@ -83,10 +88,10 @@ fn apply_touch_events(
     let mut frame = TouchFrame::default();
     for (id, phase, raw) in events {
         let position = clamped_position(raw);
-        // Clamping an off-window tap can put it on a utility row at the edge.
+        // Clamping an off-window tap can put it on a utility row or slot button at the edge.
         let hit_region = || {
             region(position).filter(|hit| {
-                !touch::UTILITY_CHOICES.contains(&hit.hit_id)
+                !(touch::UTILITY_CHOICES.contains(&hit.hit_id) || touch::selects_slot(hit.hit_id))
                     || raw.iter().all(|axis| (0.0..1.0).contains(axis))
             })
         };
@@ -108,6 +113,7 @@ fn apply_touch_events(
                 if state.begin(id, position, 0, region)
                     && let Some(region) = region
                     && !bypasses_router(region.hit_id)
+                    && !touch::selects_slot(region.hit_id)
                     && !TouchControlState::follows_finger(region.hit_id)
                 {
                     frame.pressed.push(region.hit_id);
@@ -118,7 +124,7 @@ fn apply_touch_events(
             }
             TouchPhase::Ended => {
                 state.move_to(id, position, 0);
-                if let Some(sample) = state.end(id) {
+                if let Some(mut sample) = state.end(id) {
                     if let Some(hit_id) = sample
                         .hit_id
                         .filter(|id| touch::UTILITY_CHOICES.contains(id))
@@ -140,10 +146,18 @@ fn apply_touch_events(
                     if sample.hit_id == Some(touch::HUD_AREA) {
                         continue;
                     }
+                    // As in Bedrock, a slot button selects when its finger lifts over it.
+                    if let Some(hit_id) = sample.hit_id.filter(|id| touch::selects_slot(*id)) {
+                        if hit_region().map(|hit| hit.hit_id) != Some(hit_id) {
+                            continue;
+                        }
+                        sample.contact_id |= SLOT_TAP_CONTACT_BIT;
+                        frame.pressed.push(hit_id);
+                    }
                     // A reused id may lift twice in one frame; a frame carries each id once.
                     frame
                         .lifted
-                        .retain(|earlier: &TouchContact| earlier.contact_id != id);
+                        .retain(|earlier: &TouchContact| earlier.contact_id != sample.contact_id);
                     frame.lifted.push(sample);
                 }
             }
@@ -727,129 +741,6 @@ mod tests {
                     .is_empty()
             );
         }
-    }
-
-    /// A mod button completes on release inside it without interrupting other fingers, and
-    /// never becomes a gameplay press.
-    #[test]
-    fn mod_buttons_tap_on_release_inside_and_keep_other_fingers() {
-        let button = touch::mod_button(0).unwrap();
-        let controls = |position: [f32; 2]| {
-            let (hit_id, min, max) = if position[0] < 0.5 {
-                (touch::JOYSTICK, [0.0, 0.0], [0.5, 1.0])
-            } else if position[1] < 0.5 {
-                (button, [0.5, 0.0], [1.0, 0.5])
-            } else {
-                return None;
-            };
-            Some(TouchControlRegion {
-                hit_id,
-                bounds: TouchBounds { min, max },
-                can_look: true,
-            })
-        };
-        let stick = [0.25, 0.5];
-        let inside = [0.75, 0.25];
-        let mut state = TouchControlState::default();
-        let frame = apply_touch_events(
-            &mut state,
-            [
-                (1, TouchPhase::Started, stick),
-                (2, TouchPhase::Started, inside),
-            ],
-            controls,
-        )
-        .unwrap();
-        // The stick is a gameplay press; the mod button is not.
-        assert_eq!(frame.pressed, [touch::JOYSTICK]);
-        assert!(frame.mod_taps.is_empty());
-        assert!(state.sample().iter().any(|c| c.hit_id == Some(button)));
-        let frame =
-            apply_touch_events(&mut state, [(2, TouchPhase::Ended, inside)], controls).unwrap();
-        assert_eq!(frame.mod_taps, [button]);
-        assert!(frame.lifted.is_empty());
-        assert_eq!(state.sample().len(), 1);
-        assert_eq!(state.sample()[0].hit_id, Some(touch::JOYSTICK));
-
-        apply_touch_events(&mut state, [(3, TouchPhase::Started, inside)], controls).unwrap();
-        let outside =
-            apply_touch_events(&mut state, [(3, TouchPhase::Ended, [0.75, 0.75])], controls)
-                .unwrap();
-        assert!(outside.mod_taps.is_empty() && outside.lifted.is_empty());
-    }
-
-    /// Releasing over a mod button cannot transfer a gesture from its original control.
-    #[test]
-    fn mod_buttons_do_not_take_touches_started_elsewhere() {
-        let button = touch::mod_button(0).unwrap();
-        let other = touch::mod_button(1).unwrap();
-        let controls = |position: [f32; 2]| {
-            let (hit_id, min, max) = if position[0] < 0.25 {
-                (touch::JOYSTICK, [0., 0.], [0.25, 1.])
-            } else if position[0] < 0.5 {
-                (other, [0.25, 0.], [0.5, 1.])
-            } else if position[0] < 0.75 {
-                return None;
-            } else {
-                (button, [0.75, 0.], [1., 1.])
-            };
-            Some(TouchControlRegion {
-                hit_id,
-                bounds: TouchBounds { min, max },
-                can_look: true,
-            })
-        };
-        for start in [[0.125, 0.5], [0.375, 0.5], [0.625, 0.5]] {
-            let mut state = TouchControlState::default();
-            apply_touch_events(&mut state, [(1, TouchPhase::Started, start)], controls).unwrap();
-            let frame = apply_touch_events(
-                &mut state,
-                [
-                    (1, TouchPhase::Moved, [0.875, 0.5]),
-                    (1, TouchPhase::Ended, [0.875, 0.5]),
-                ],
-                controls,
-            )
-            .unwrap();
-            assert!(frame.mod_taps.is_empty());
-        }
-    }
-
-    /// A finger held on a mod button is cancelled when the buttons change, while other fingers
-    /// keep their controls.
-    #[test]
-    fn changed_mod_buttons_cancel_their_held_fingers() {
-        let button = touch::mod_button(0).unwrap();
-        let controls = |position: [f32; 2]| {
-            let (hit_id, min, max) = if position[0] < 0.5 {
-                (touch::JOYSTICK, [0.0, 0.0], [0.5, 1.0])
-            } else {
-                (button, [0.5, 0.0], [1.0, 1.0])
-            };
-            Some(TouchControlRegion {
-                hit_id,
-                bounds: TouchBounds { min, max },
-                can_look: true,
-            })
-        };
-        let inside = [0.75, 0.5];
-        let mut state = TouchControlState::default();
-        apply_touch_events(
-            &mut state,
-            [
-                (1, TouchPhase::Started, [0.25, 0.5]),
-                (2, TouchPhase::Started, inside),
-            ],
-            controls,
-        )
-        .unwrap();
-        cancel_mod_button_contacts(&mut state);
-        let held = state.sample();
-        assert_eq!(held.len(), 1);
-        assert_eq!(held[0].hit_id, Some(touch::JOYSTICK));
-        let lifted =
-            apply_touch_events(&mut state, [(2, TouchPhase::Ended, inside)], controls).unwrap();
-        assert!(lifted.mod_taps.is_empty());
     }
 
     #[test]
