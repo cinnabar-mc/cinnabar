@@ -15,7 +15,9 @@ impl EquipmentRuntime {
         }
         self.session_block_alpha(&item.identifier, item.metadata)
             .or_else(|| {
-                HeldBlockEntity::from_item(&item.identifier)
+                let (identifier, _) =
+                    super::session::session_visual_identity(&item.identifier, item.metadata);
+                HeldBlockEntity::from_item(identifier)
                     .filter(|kind| self.block_entities.held.models.contains_key(kind))
                     .map(|_| HandItemAlphaMode::Cutout)
             })

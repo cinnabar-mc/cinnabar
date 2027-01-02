@@ -500,7 +500,9 @@ impl EquipmentRuntime {
         let session = self
             .session_held_block(&item.identifier, item.metadata)
             .map(|(index, ..)| model(self.session_block_model(index)));
-        let entity = HeldBlockEntity::from_item(&item.identifier)
+        let (identifier, _) =
+            super::session::session_visual_identity(&item.identifier, item.metadata);
+        let entity = HeldBlockEntity::from_item(identifier)
             .and_then(|kind| self.block_entities.held.models.get(&kind))
             .and_then(|(rig, ..)| {
                 let mut models = self.block_entities.held.geometries.iter();

@@ -465,6 +465,15 @@ fn legacy_color_aux_selects_the_flattened_sibling_visual() {
             .visual,
         ItemVisualRoute::BlockItem(BlockVisualId(1))
     );
+    assert_eq!(
+        store
+            .canonicalize(&plain_stack(retail_id(white), 2, 7))
+            .unwrap()
+            .visual,
+        ItemVisualRoute::RetainedBlock {
+            block_runtime_id: 7
+        }
+    );
 }
 
 /// The UI canonicalizes its stacks every frame, so that must not search by identifier again.

@@ -178,9 +178,11 @@ impl EquipmentRuntime {
         let Some(visual) = self.held_block_visual(item.kind) else {
             return false;
         };
+        let (identifier, _) =
+            super::session::session_visual_identity(&item.identifier, item.metadata);
         assets::registry::pinned_block_model_family(visual) == Some(assets::ModelFamily::Wall)
             && assets::registry::pinned_block_identity(visual)
-                .is_some_and(|(name, _)| name == item.identifier.as_ref())
+                .is_some_and(|(name, _)| name == identifier)
     }
 
     /// Selects the button placement only for a matching pinned block-item identity.
@@ -188,14 +190,18 @@ impl EquipmentRuntime {
         let Some(visual) = self.held_block_visual(item.kind) else {
             return false;
         };
+        let (identifier, _) =
+            super::session::session_visual_identity(&item.identifier, item.metadata);
         assets::registry::pinned_block_model_family(visual) == Some(assets::ModelFamily::Button)
             && assets::registry::pinned_block_identity(visual)
-                .is_some_and(|(name, _)| name == item.identifier.as_ref())
+                .is_some_and(|(name, _)| name == identifier)
     }
 
     /// Selects the carried block's first-person turn from its family and active model.
     pub(super) fn first_person_block_quarter_turn(&self, item: &WornItem) -> bool {
-        if assets::facts::pack::face_slots(&item.identifier)
+        let (identifier, _) =
+            super::session::session_visual_identity(&item.identifier, item.metadata);
+        if assets::facts::pack::face_slots(identifier)
             == Some(assets::facts::pack::FaceSlots::Pumpkin)
         {
             return true;
@@ -205,7 +211,7 @@ impl EquipmentRuntime {
         };
         if assets::registry::pinned_block_model_family(visual) == Some(assets::ModelFamily::Stair)
             && assets::registry::pinned_block_identity(visual)
-                .is_some_and(|(name, _)| name == item.identifier.as_ref())
+                .is_some_and(|(name, _)| name == identifier)
         {
             return true;
         }

@@ -341,3 +341,27 @@ fn legacy_color_aux_session_lookups_use_the_colored_sibling() {
         [190, 20, 80, 255]
     );
 }
+
+#[test]
+fn legacy_color_aux_held_block_entity_uses_the_colored_sibling() {
+    let (mut runtime, _, mut item) = block_fixture();
+    item.identifier = Arc::from("minecraft:white_shulker_box");
+    item.metadata = 2;
+    item.kind = HeldKind::Other;
+    let kind = HeldBlockEntity::from_item("minecraft:magenta_shulker_box").unwrap();
+    runtime.block_entities.held.models.insert(
+        kind,
+        (
+            equipment_rig_id(0),
+            ActorArtworkLocation {
+                page: 0,
+                layer: 0,
+                pose_mode: assets::ActorPoseMode::CompiledLiteral,
+                multitexture: None,
+            },
+            [1.0; 2],
+        ),
+    );
+    let (rig, ..) = runtime.held_mesh(&item, false).unwrap();
+    assert_eq!(rig, equipment_rig_id(0));
+}

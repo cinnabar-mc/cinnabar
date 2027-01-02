@@ -254,9 +254,10 @@ impl EquipmentRuntime {
                     (index, MeshKey::Session(index), placement, location)
                 }
                 ItemArtwork::StartupCube => {
-                    if let Some(&(rig, location, span)) =
-                        HeldBlockEntity::from_item(&item.identifier)
-                            .and_then(|kind| runtime.block_entities.held.models.get(&kind))
+                    let (identifier, _) =
+                        session::session_visual_identity(&item.identifier, item.metadata);
+                    if let Some(&(rig, location, span)) = HeldBlockEntity::from_item(identifier)
+                        .and_then(|kind| runtime.block_entities.held.models.get(&kind))
                     {
                         return Some((rig, location, true, span));
                     }
