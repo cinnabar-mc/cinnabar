@@ -19,7 +19,7 @@ use crate::sources::{LocalPack, RemoteImage, RemoteSource, is_remote};
 pub(super) struct FallbackCaches {
     /// Vanilla images and downloaded URLs, found on first use; `None` when absent.
     pub(super) extra: RefCell<BTreeMap<String, Option<Source>>>,
-    /// Hotbar pieces sliced lazily from the pack's `textures/gui/gui`.
+    /// Hotbar and status sprites sliced lazily from the pack's GUI sheets.
     pub(super) gui_sheet_crops: RefCell<BTreeMap<String, Option<Source>>>,
     pub(super) gui_sheet_slices: GuiSheetSlices,
     pub(super) local_reads: SourceReads,

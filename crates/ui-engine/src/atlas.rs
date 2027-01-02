@@ -564,7 +564,7 @@ impl ServerAtlas {
     /// Whether the pack has an image at `key`, without reading it.
     pub fn has_image(&self, key: &str) -> bool {
         !self.hotbar_pack_blocked(key)
-            && (self.has_direct_image(key) || self.has_gui_hotbar_fallback(key))
+            && (self.has_direct_image(key) || self.gui_sheet_fallback(key).is_some())
     }
 
     /// The pack's image at `key`, read on first use.
@@ -572,10 +572,7 @@ impl ServerAtlas {
         if self.hotbar_pack_blocked(key) {
             return None;
         }
-        if self.has_direct_image(key) {
-            return self.direct_image(key);
-        }
-        self.gui_hotbar_image(key)
+        self.direct_image(key).or_else(|| self.gui_sheet_image(key))
     }
 
     /// A declared server source waits for its read instead of caching a lower layer under its key.
@@ -716,9 +713,14 @@ impl ServerAtlas {
         let mut changed = Vec::new();
         let mut overflow = Vec::new();
         for key in missing {
-            if !self.residency.resident.contains_key(key)
-                && let Some(page) = self.place(key, self.work.before(deadline), &mut overflow)
-            {
+            if self.residency.resident.contains_key(key) {
+                continue;
+            }
+            let mut page = self.place(key, self.work.before(deadline), &mut overflow);
+            if page.is_none() && self.retry_status_from_sheet(key) {
+                page = self.place(key, self.work.before(deadline), &mut overflow);
+            }
+            if let Some(page) = page {
                 changed.push(page);
             }
         }
