@@ -259,13 +259,6 @@ impl WorldStream {
         }
     }
 
-    /// Settles consecutive local teleports in one commit pass on their final scope.
-    fn apply_pending_local_teleport(&mut self) {
-        if let Some((sequence, position)) = self.publisher.pending_local_teleport.take() {
-            self.apply_local_teleport_scope(sequence, position);
-        }
-    }
-
     /// Prepares and commits a small block batch on this thread, skipping the worker hop.
     fn apply_block_mutations_inline(&mut self, job: DecodeJob) {
         let completion = job.run(Instant::now());

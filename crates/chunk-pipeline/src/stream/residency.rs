@@ -30,6 +30,13 @@ impl WorldStream {
         self.reevaluate_chunk_retention();
     }
 
+    /// Settles a local teleport deferred by the current ready pass before a later scope change.
+    pub(super) fn apply_pending_local_teleport(&mut self) {
+        if let Some((sequence, position)) = self.publisher.pending_local_teleport.take() {
+            self.apply_local_teleport_scope(sequence, position);
+        }
+    }
+
     /// Stages a same-dimension snapshot without granting it terrain or request authority.
     pub(super) fn stage_early_column(
         &mut self,

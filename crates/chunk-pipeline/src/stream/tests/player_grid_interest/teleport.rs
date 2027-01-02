@@ -1134,3 +1134,36 @@ fn burst_local_teleports_keep_destination_columns() {
     }
     assert!(requested.contains(&ChunkKey::new(0, 27, 82)));
 }
+
+/// A publisher update later in the same ready pass wins over an earlier deferred teleport.
+#[test]
+fn publisher_update_after_deferred_teleport_keeps_its_scope() {
+    let mut stream = stream_after_publisher_shrink();
+    let pending = ChunkKey::new(0, -9, -16);
+    announce_landing_column(&mut stream, 4, pending);
+    stream
+        .submit(
+            5,
+            WorldEvent::MovePlayer(MovePlayerEvent {
+                runtime_id: 1,
+                position: [-129.5, 69.62, -240.5],
+                mode: MovePlayerMode::Teleport,
+                teleported: true,
+                ..Default::default()
+            }),
+        )
+        .unwrap();
+    stream
+        .submit(
+            6,
+            WorldEvent::PublisherUpdate(PublisherUpdateEvent {
+                center: [-512, 64, -512],
+                radius_blocks: 32,
+            }),
+        )
+        .unwrap();
+    complete_pending_decode_jobs(&mut stream);
+    assert_eq!(stream.publisher.center, Some([-512, 64, -512]));
+    assert!(!stream.publisher.provisional_rebase);
+    assert!(stream.publisher.cohort.is_some());
+}
