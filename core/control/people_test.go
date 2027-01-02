@@ -1,12 +1,15 @@
 package control
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/hashimthearab/rust-mcbe/core/internal/bridgecontract"
 )
 
 type stubPeople struct {
@@ -118,5 +121,77 @@ func TestFriendsPeopleFitsOneFrame(t *testing.T) {
 	friends := reply.Result.Friends
 	if len(friends) == 0 || len(friends) >= len(people) || friends[0] != people[0] || friends[len(friends)-1] != people[len(friends)-1] {
 		t.Fatalf("kept %d friends", len(friends))
+	}
+}
+
+func TestPeopleResultLongestPrefix(t *testing.T) {
+	people := []Person{
+		{XUID: "1", Online: true, Gamertag: "a\x00\xff\u2028", Gamerpic: Image{Path: "a\\b"}},
+		{XUID: "2", Gamertag: "雪", Gamerpic: Image{URL: "https://example.test/?a=1&b=<b>"}},
+		{XUID: "3", Gamertag: "last"},
+	}
+	// Leave one byte on either side of an exact fit, with another small friend after it.
+	for _, count := range []int{1, 2} {
+		for _, delta := range []int{-1, 0, 1} {
+			input := append([]Person(nil), people...)
+			result := peopleResultV1{SchemaVersion: bridgecontract.ControlSchemaVersion, Friends: input[:count]}
+			input[count-1].Gamertag += strings.Repeat("x", frameBudget-encodedLen(result)+delta)
+			want := count
+			if delta > 0 {
+				want--
+			}
+			result.Friends = input[:want]
+			expected, err := json.Marshal(result)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := peopleResult(input)
+			actual, err := json.Marshal(got)
+			if err != nil || !bytes.Equal(actual, expected) {
+				t.Fatalf("prefix %d at budget %+d: kept %d, want %d, error %v", count, delta, len(got.Friends), want, err)
+			}
+		}
+	}
+}
+
+func TestPeopleResultDiscardedTailAllocations(t *testing.T) {
+	people := make([]Person, 64)
+	people[1].Gamertag = strings.Repeat("x", frameBudget)
+	allocs := testing.AllocsPerRun(5, func() {
+		if got := peopleResult(people); len(got.Friends) != 1 {
+			t.Fatalf("kept %d friends, want 1", len(got.Friends))
+		}
+	})
+	if allocs >= float64(len(people)-1) {
+		t.Fatalf("%.0f allocations for %d discarded friends", allocs, len(people)-1)
+	}
+}
+
+func BenchmarkPeopleResult(b *testing.B) {
+	for _, tc := range []struct {
+		count, urlBytes int
+		fill            string
+	}{
+		{30, 80, "x"}, {100, 80, "x"}, {100, 512, "x"},
+		{100, 768, "x"}, {100, 1200, "x"}, {100, 2048, "x"},
+		{100, 256, "&"}, {2048, 80, "x"},
+	} {
+		const prefix = "https://images.example.test/"
+		url := prefix + strings.Repeat(tc.fill, tc.urlBytes-len(prefix))
+		people := make([]Person, tc.count)
+		for i := range people {
+			people[i] = Person{
+				XUID: fmt.Sprintf("%016d", i+1), Gamertag: fmt.Sprintf("Gamer%07d", i),
+				Online: i%3 == 0, Gamerpic: Image{URL: url},
+			}
+		}
+		b.Run(fmt.Sprintf("%d_url%d", tc.count, tc.urlBytes), func(b *testing.B) {
+			b.ReportAllocs()
+			var result peopleResultV1
+			for b.Loop() {
+				result = peopleResult(people)
+			}
+			b.ReportMetric(float64(len(result.Friends)), "friends/op")
+		})
 	}
 }
