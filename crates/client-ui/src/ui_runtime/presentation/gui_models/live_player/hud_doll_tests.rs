@@ -246,8 +246,14 @@ fn with_companion() -> UiPresentationRuntime {
     ui.set_player_preview_skin(Some(&[255; 64 * 64 * 4]), Default::default());
     let pet = render_model::hats::fixture::ground_companion();
     ui.set_preview_cosmetics(&[pet]);
+    place_companion_artwork(&mut ui);
+    ui
+}
+
+/// Gives the fixture pet its texture place, without which a doll leaves it out.
+pub(super) fn place_companion_artwork(ui: &mut UiPresentationRuntime) {
     ui.menu.menu_artwork.refs.insert(
-        pet.texture_key(),
+        render_model::hats::fixture::ground_companion().texture_key(),
         IconRef {
             color_mask: None,
             page: 3,
@@ -255,7 +261,6 @@ fn with_companion() -> UiPresentationRuntime {
             glint: false,
         },
     );
-    ui
 }
 
 /// Measures both projected silhouettes in the control's pixel coordinates.

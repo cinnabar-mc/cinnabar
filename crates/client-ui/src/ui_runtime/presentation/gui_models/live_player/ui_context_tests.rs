@@ -679,9 +679,11 @@ fn a_server_hud_compass_stays_centred_at_its_size_beside_a_ground_pet() {
         &super::hud_doll_tests::compass_screen(r#""renderer":"paper_doll_renderer""#),
     );
     let pet = render_model::hats::fixture::ground_companion();
+    let mut without_pet = None;
     for cosmetics in [&[][..], &[pet], &[]] {
         ui.set_preview_cosmetics(cosmetics);
         ui.capture_hud_player(Some(stream.authority().local_player_ui()), false);
+        super::hud_doll_tests::place_companion_artwork(&mut ui);
         let mut nodes = super::hud_doll_tests::hud_nodes(&mut ui);
         let drawn = 0..nodes.len();
         ui.apply_gui_models_in(
@@ -704,18 +706,22 @@ fn a_server_hud_compass_stays_centred_at_its_size_beside_a_ground_pet() {
             .lock()
             .unwrap()
             .reference_vertices(mesh);
-        // On-screen GUI pixels; the doll's own body lies left of the screen.
-        let along = |axis: usize, min: f32, max: f32| {
-            let on_screen = vertices.iter().filter(|vertex| vertex.position[0] > 1.);
-            let edges = on_screen.map(|vertex| (min + vertex.position[axis] * (max - min)) / 3.);
+        let (min, max) = (bounds.min(), bounds.max());
+        // On-screen GUI pixels; the doll's own body and its pet lie left of the screen.
+        let along = |axis: usize, low: f32, high: f32| {
+            let on_screen = vertices
+                .iter()
+                .filter(|vertex| min.x() + vertex.position[0] * (max.x() - min.x()) > 0.);
+            let edges = on_screen.map(|vertex| (low + vertex.position[axis] * (high - low)) / 3.);
             edges.fold([f32::INFINITY, f32::NEG_INFINITY], |[low, high], edge| {
                 [low.min(edge), high.max(edge)]
             })
         };
-        let (min, max) = (bounds.min(), bounds.max());
         let [left, right] = along(0, min.x(), max.x());
         let [top, bottom] = along(1, min.y(), max.y());
         let pet = !cosmetics.is_empty();
+        let solo = *without_pet.get_or_insert(vertices.len());
+        assert_eq!(vertices.len() > solo, pet, "the pet shares the doll's mesh");
         // 152 by 10 model pixels at the player's 0.9375 scale.
         assert!(
             (right - left - 142.5).abs() < 0.01,
