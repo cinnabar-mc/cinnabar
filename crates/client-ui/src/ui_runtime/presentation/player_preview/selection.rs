@@ -213,6 +213,8 @@ impl UiPresentationRuntime {
 pub(super) fn standalone_hands(held: Option<(&str, u32)>) -> [Option<(PreviewHandItem, bool)>; 2] {
     [
         held.map(|(identifier, metadata)| {
+            let (identifier, metadata) = assets::facts::legacy_color_variant(identifier, metadata)
+                .map_or((identifier, metadata), |variant| (variant, 0));
             (
                 PreviewHandItem {
                     shield_pattern: None,

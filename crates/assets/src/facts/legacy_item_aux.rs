@@ -31,13 +31,20 @@ const COLORS: [&str; 16] = [
     "black",
 ];
 
-/// Returns the flattened colour identifier selected by a legacy aux value.
+/// A flattened colour sibling and its pinned retail network ID.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct LegacyColorSibling {
+    pub identifier: &'static str,
+    pub network_id: i32,
+}
+
+/// Returns the flattened colour sibling selected by a legacy aux value.
 ///
 /// Only the white member of a coloured family (with all other colours carrying
 /// negative IDs) and aux values 1..=15 map; metadata 0 and other items keep their
 /// own key.
 #[must_use]
-pub fn legacy_color_variant(identifier: &str, metadata: u32) -> Option<&'static str> {
+pub fn legacy_color_sibling(identifier: &str, metadata: u32) -> Option<LegacyColorSibling> {
     if metadata == 0 || metadata >= COLORS.len() as u32 {
         return None;
     }
@@ -45,13 +52,19 @@ pub fn legacy_color_variant(identifier: &str, metadata: u32) -> Option<&'static 
     Some(variants[metadata as usize])
 }
 
-fn families() -> &'static BTreeMap<&'static str, [&'static str; 16]> {
-    static FAMILIES: LazyLock<BTreeMap<&'static str, [&'static str; 16]>> =
+/// Returns the flattened colour identifier selected by a legacy aux value.
+#[must_use]
+pub fn legacy_color_variant(identifier: &str, metadata: u32) -> Option<&'static str> {
+    legacy_color_sibling(identifier, metadata).map(|sibling| sibling.identifier)
+}
+
+fn families() -> &'static BTreeMap<&'static str, [LegacyColorSibling; 16]> {
+    static FAMILIES: LazyLock<BTreeMap<&'static str, [LegacyColorSibling; 16]>> =
         LazyLock::new(build_families);
     &FAMILIES
 }
 
-fn build_families() -> BTreeMap<&'static str, [&'static str; 16]> {
+fn build_families() -> BTreeMap<&'static str, [LegacyColorSibling; 16]> {
     let ids = parse_ids();
     let mut families = BTreeMap::new();
     for (&identifier, &network_id) in &ids {
@@ -68,7 +81,10 @@ fn build_families() -> BTreeMap<&'static str, [&'static str; 16]> {
         } else {
             continue;
         };
-        let mut variants = [""; 16];
+        let mut variants = [LegacyColorSibling {
+            identifier: "",
+            network_id: 0,
+        }; 16];
         let complete = COLORS.iter().enumerate().all(|(index, color)| {
             let wanted = format!("{namespace}:{prefix}{color}_{suffix}");
             let Some((&key, &id)) = ids.get_key_value(wanted.as_str()) else {
@@ -77,7 +93,10 @@ fn build_families() -> BTreeMap<&'static str, [&'static str; 16]> {
             if (index == 0) != (id == network_id) || (index != 0 && id >= 0) {
                 return false;
             }
-            variants[index] = key;
+            variants[index] = LegacyColorSibling {
+                identifier: key,
+                network_id: id,
+            };
             true
         });
         if complete {
@@ -164,9 +183,19 @@ mod tests {
         for (&base, variants) in families {
             assert_eq!(legacy_color_variant(base, 0), None);
             for (index, variant) in variants.iter().enumerate().skip(1) {
-                assert_eq!(legacy_color_variant(base, index as u32), Some(*variant));
+                assert_eq!(legacy_color_sibling(base, index as u32), Some(*variant));
+                assert_eq!(
+                    legacy_color_variant(base, index as u32),
+                    Some(variant.identifier)
+                );
             }
             assert_eq!(legacy_color_variant(base, 16), None);
         }
+        assert_eq!(
+            legacy_color_sibling("minecraft:white_stained_glass_pane", 2)
+                .unwrap()
+                .network_id,
+            parse_ids()["minecraft:magenta_stained_glass_pane"]
+        );
     }
 }

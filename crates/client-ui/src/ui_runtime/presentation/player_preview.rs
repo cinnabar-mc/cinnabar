@@ -152,13 +152,14 @@ impl UiPresentationRuntime {
         });
         let hands = [held.as_ref(), off_hand.as_ref()].map(|item| {
             let (identifier, stack, item) = item?;
+            let (identifier, metadata) = equipment::preview_identity(identifier, stack.metadata);
             Some((
                 PreviewHandItem {
                     shield_pattern: item.shield_pattern.clone(),
                     grip: Some(item.grip),
                     glint: Some(runtime.item_glint(stack, item.glint)),
-                    identifier: Arc::clone(identifier),
-                    metadata: stack.metadata,
+                    identifier,
+                    metadata,
                     use_animation: item.use_animation,
                     charged_projectile: item.charged_projectile_role,
                 },
@@ -187,14 +188,18 @@ impl UiPresentationRuntime {
         if self.preview.player_preview_gear.armor[assets::ArmorSlot::Helmet as usize].is_none() {
             self.preview.player_preview_gear.head = armor[assets::ArmorSlot::Helmet as usize]
                 .as_ref()
-                .map(|(identifier, stack, item)| PreviewHandItem {
-                    shield_pattern: None,
-                    grip: None,
-                    glint: Some(runtime.item_glint(stack, item.glint)),
-                    identifier: Arc::clone(identifier),
-                    metadata: stack.metadata,
-                    use_animation: item.use_animation,
-                    charged_projectile: item.charged_projectile_role,
+                .map(|(identifier, stack, item)| {
+                    let (identifier, metadata) =
+                        equipment::preview_identity(identifier, stack.metadata);
+                    PreviewHandItem {
+                        shield_pattern: None,
+                        grip: None,
+                        glint: Some(runtime.item_glint(stack, item.glint)),
+                        identifier,
+                        metadata,
+                        use_animation: item.use_animation,
+                        charged_projectile: item.charged_projectile_role,
+                    }
                 });
         }
         self.note_player_model_change();

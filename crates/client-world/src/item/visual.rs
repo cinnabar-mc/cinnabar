@@ -131,8 +131,19 @@ impl ItemStateStore {
         metadata: u32,
         block_runtime_id: i32,
     ) -> ItemVisualRoute {
-        if let Some(variant) = assets::facts::legacy_color_variant(&record.identifier, metadata) {
-            return self.resolve_visual(variant, 0, block_runtime_id);
+        if let Some(sibling) = assets::facts::legacy_color_sibling(&record.identifier, metadata) {
+            if let Some(sibling_record) = self.registry.get(&sibling.network_id)
+                && sibling_record.identifier.as_ref() == sibling.identifier
+                && let Some(assets) = self.assets.as_deref()
+            {
+                return sibling_record.visuals.route(
+                    assets,
+                    sibling.identifier,
+                    0,
+                    block_runtime_id,
+                );
+            }
+            return self.resolve_visual(sibling.identifier, 0, block_runtime_id);
         }
         self.assets
             .as_deref()

@@ -470,12 +470,25 @@ fn legacy_color_aux_selects_the_flattened_sibling_visual() {
 /// The UI canonicalizes its stacks every frame, so that must not search by identifier again.
 #[test]
 fn canonicalizing_a_stack_never_searches_the_tables_by_identifier() {
+    let white = "minecraft:white_stained_glass_pane";
+    let magenta = "minecraft:magenta_stained_glass_pane";
     let mut store = ItemStateStore::with_assets(catalog_assets(
-        &[(ARROW, 0, SPRITE), (TERRACOTTA, 0, block(0))],
+        &[
+            (ARROW, 0, SPRITE),
+            (TERRACOTTA, 0, block(0)),
+            (magenta, 0, block(1)),
+            (white, 0, block(0)),
+        ],
         &[(ARROW, 5, 0)],
     ));
-    let stacks = [(ARROW, 0), (ARROW, 5), (ARROW, 65), (TERRACOTTA, 11)]
-        .map(|(identifier, metadata)| plain_stack(retail_id(identifier), metadata, 0));
+    let stacks = [
+        (ARROW, 0),
+        (ARROW, 5),
+        (ARROW, 65),
+        (TERRACOTTA, 11),
+        (white, 2),
+    ]
+    .map(|(identifier, metadata)| plain_stack(retail_id(identifier), metadata, 0));
     let admitted = TABLE_SEARCHES.get();
     for _ in 0..100 {
         for stack in &stacks {

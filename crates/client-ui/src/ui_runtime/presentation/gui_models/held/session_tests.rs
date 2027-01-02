@@ -827,3 +827,52 @@ fn session_block_previews_keep_material_alpha_in_both_hands_and_on_head() {
         );
     }
 }
+
+#[test]
+fn legacy_color_aux_preview_hand_uses_the_colored_sibling_identity() {
+    let mut presentation = presentation();
+    presentation
+        .set_player_preview_gear([None; 4], Some(("minecraft:white_stained_glass_pane", 2)));
+    let standalone = presentation.preview.player_preview_gear.hands[0]
+        .as_ref()
+        .unwrap();
+    assert_eq!(
+        standalone.identifier.as_ref(),
+        "minecraft:magenta_stained_glass_pane"
+    );
+    assert_eq!(standalone.metadata, 0);
+
+    let mut player = player_state::PlayerState::new(1);
+    player.inventory.set_local_selected_slot(0);
+    player
+        .inventory
+        .ledger_mut()
+        .apply(&protocol::InventoryEvent::Content(
+            protocol::InventoryContentEvent {
+                container: protocol::ContainerIdentity::window(
+                    protocol::PLAYER_INVENTORY_WINDOW_ID,
+                ),
+                slots: Arc::from([protocol::NetworkItemStack {
+                    network_id: 1,
+                    metadata: 2,
+                    count: 1,
+                    ..Default::default()
+                }]),
+                storage_item: Default::default(),
+            },
+        ));
+    let runtime = crate::ui_runtime::UiRuntime::new(1);
+    presentation.dress_player_preview(&player, &runtime, None, Default::default(), |_| {
+        Some(crate::test_support::fixture_item(
+            "minecraft:white_stained_glass_pane",
+        ))
+    });
+    let dressed = presentation.preview.player_preview_gear.hands[0]
+        .as_ref()
+        .unwrap();
+    assert_eq!(
+        dressed.identifier.as_ref(),
+        "minecraft:magenta_stained_glass_pane"
+    );
+    assert_eq!(dressed.metadata, 0);
+}
