@@ -116,6 +116,9 @@ impl WorldStream {
                 {
                     return;
                 }
+                if self.column_is_data_interesting(column) {
+                    self.claim_early_column_for_mutation(column);
+                }
                 let Some(layers) = self.crack_layers(column, event.position) else {
                     self.block_cracks.status.unsupported_targets = self
                         .block_cracks

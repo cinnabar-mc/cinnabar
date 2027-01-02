@@ -127,7 +127,7 @@ impl WorldStream {
         }
     }
 
-    /// Applies the older snapshot before preparing a live mutation in an interesting column.
+    /// Applies the older snapshot before a live mutation or terrain read in an interesting column.
     pub(super) fn claim_early_column_for_mutation(&mut self, key: ChunkKey) {
         if let Some(column) = self.publisher.early_columns.remove(key) {
             self.apply_early_column(column);
@@ -839,11 +839,28 @@ impl WorldStream {
         }
         .clamp(0, MAX_VIEW_RADIUS_CHUNKS)
     }
+
+    /// The publisher centre the current scope will have once a deferred teleport is applied.
+    fn publisher_center_for_interest(&self) -> Option<[i32; 3]> {
+        let center = self.publisher.center?;
+        let Some((_, position)) = self.publisher.pending_local_teleport else {
+            return Some(center);
+        };
+        let pending = position.map(floor_to_i32);
+        let radius = u64::try_from(self.active_radius_chunks()).unwrap_or(0);
+        let center_x = center[0].div_euclid(16);
+        let center_z = center[2].div_euclid(16);
+        let destination_active = i64::from(pending[0].div_euclid(16)).abs_diff(i64::from(center_x))
+            <= radius
+            && i64::from(pending[2].div_euclid(16)).abs_diff(i64::from(center_z)) <= radius;
+        Some(if destination_active { center } else { pending })
+    }
+
     pub(super) fn column_is_active(&self, key: ChunkKey) -> bool {
         if key.dimension != self.authority.current_dimension() {
             return false;
         }
-        let Some(center) = self.publisher.center else {
+        let Some(center) = self.publisher_center_for_interest() else {
             return true;
         };
         let radius = u64::try_from(self.active_radius_chunks()).unwrap_or(0);
