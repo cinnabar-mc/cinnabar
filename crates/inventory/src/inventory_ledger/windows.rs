@@ -23,7 +23,7 @@ impl PlayerInventoryLedger {
             return None;
         }
         let storage = self.storage.as_ref()?;
-        Some(id == storage.window_id)
+        Some(super::helpers::same_window_id(id, storage.window_id))
     }
 
     /// Ordinary windows admit complete content by window ID, ignoring packet names.
@@ -68,6 +68,9 @@ impl PlayerInventoryLedger {
         }
         self.bind_storage_request_identity();
         self.confirmed.replace_storage(slots);
+        if let Some(storage) = self.storage.as_mut() {
+            storage.sized_by_slots = false;
+        }
         self.surface_refreshed(CellSurface::Storage);
         true
     }
@@ -82,19 +85,31 @@ impl PlayerInventoryLedger {
         let Some(matches) = self.ordinary_window(&identity) else {
             return false;
         };
-        let kind = self
-            .storage
-            .as_ref()
-            .expect("ordinary window observed")
-            .kind;
+        let storage = self.storage.as_ref().expect("ordinary window observed");
+        let kind = storage.kind;
+        let index = usize::from(slot);
         let cell = if kind.is_ui_backed() {
-            ordinary_ui_cell(kind, usize::from(slot))
+            ordinary_ui_cell(kind, index)
         } else {
+            if matches
+                && !storage.closing
+                && (self.confirmed.storage_len() == 0 || storage.sized_by_slots)
+                && let Some(target) = initial_generic_storage_len(kind, index)
+            {
+                self.confirmed.ensure_storage(target);
+                if let Some(storage) = self.storage.as_mut() {
+                    storage.sized_by_slots = true;
+                }
+            }
             Some(Cell::Storage(slot))
         };
         if !matches || !cell.is_some_and(|cell| self.set_authoritative_cell(cell, Held::new(stack)))
         {
             self.note_unrouted_container();
+        } else if !kind.is_ui_backed()
+            && matches!(kind.open_cells(), Some(protocol::OpenCells::Generic(_)))
+        {
+            self.bind_storage_request_identity();
         }
         true
     }
@@ -104,7 +119,11 @@ impl PlayerInventoryLedger {
         let Some(storage) = self.storage.as_mut() else {
             return;
         };
-        if data.container.window_id != Some(storage.window_id) {
+        if !data
+            .container
+            .window_id
+            .is_some_and(|id| super::helpers::same_window_id(id, storage.window_id))
+        {
             return;
         }
         if storage.data.len() >= MAX_WINDOW_DATA && !storage.data.contains_key(&data.property) {
@@ -118,4 +137,29 @@ impl PlayerInventoryLedger {
 fn ordinary_ui_cell(kind: protocol::WindowKind, index: usize) -> Option<Cell> {
     let layout = super::screen_actions::input_layout(kind)?;
     (index < layout.ordinary_inputs).then(|| Cell::Craft(layout.slots[index]))
+}
+
+/// Picks the smallest slot capacity holding `index` when a server populates a generic window via `InventorySlot`
+/// before any `InventoryContent` arrives.
+fn initial_generic_storage_len(kind: protocol::WindowKind, index: usize) -> Option<usize> {
+    let protocol::OpenCells::Generic(lengths) = kind.open_cells()? else {
+        return None;
+    };
+    match lengths {
+        [fixed] => (index < *fixed).then_some(*fixed),
+        _ if kind == protocol::WindowKind::Storage => {
+            if index < 27 {
+                Some(27)
+            } else if index < 54 {
+                Some(54)
+            } else {
+                (index < protocol::MAX_GENERIC_STORAGE_SLOTS).then_some(index + 1)
+            }
+        }
+        _ => lengths
+            .last()
+            .copied()
+            .filter(|max| index < *max && lengths.contains(&(index + 1)))
+            .map(|_| index + 1),
+    }
 }

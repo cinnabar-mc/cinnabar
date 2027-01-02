@@ -171,6 +171,8 @@ struct StorageWindow {
     /// Set by a local close while admitted predictions still await their
     /// responses, retaining the generation they reconcile against.
     closing: bool,
+    /// Single slots sized this window, so a later slot may still prove it larger.
+    sized_by_slots: bool,
 }
 
 #[derive(Debug, Clone, Copy, Eq, PartialEq, Error)]
