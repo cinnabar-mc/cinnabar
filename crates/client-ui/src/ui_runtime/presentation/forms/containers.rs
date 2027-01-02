@@ -500,11 +500,13 @@ impl UiPresentationRuntime {
             .then(|| tooltip_text(&window_text.tooltip))
             .flatten();
         let preview_view = std::cell::Cell::new(None);
+        let preview_control = std::cell::Cell::new(None);
         let mut preview = PreviewRenderer {
             pair: self.live_pair_bounds(),
             preview: self.hud.hud_frame.player_preview,
             view: Some(&preview_view),
-            ..PreviewRenderer::default()
+            control: Some(&preview_control),
+            rotation: runtime.screen_state().doll_turn,
         };
         let mut renderers: [&mut dyn CustomRenderer; 1] = [&mut preview];
         let translate = |key: &str| runtime.translation(key);
@@ -583,9 +585,14 @@ impl UiPresentationRuntime {
                     .and_then(|paint| renderer.retained_holds_until(paint)),
             );
         }
-        if let Some(view) = preview_view.get() {
-            self.preview.player_preview_view = view;
+        if let Some(request) = preview_view.get() {
+            self.preview.player_preview_view =
+                self.preview.screen_turn.view(request, &self.time.clock);
         }
+        self.projections.container_doll = preview_control.get().map(|control| {
+            let (min, max) = (control.bounds.min(), control.bounds.max());
+            [min.x(), min.y(), max.x(), max.y()].map(|edge| f64::from(edge / control.gui_pixel))
+        });
         drawn
     }
 
@@ -677,6 +684,26 @@ impl UiPresentationRuntime {
             .flat_map(|frame| frame.hits.iter())
             .filter(|region| region.enabled)
             .filter_map(ui_screens::recipe_book::item_tab)
+    }
+
+    /// Whether a press at `gui` takes hold of the open container's doll: on the control tracking
+    /// its gesture, or on the doll itself where none does.
+    pub fn container_doll_at(&self, gui: [f32; 2]) -> bool {
+        let (Some([left, top, right, bottom]), Some((frame, _))) =
+            (self.projections.container_doll, &self.projections.container)
+        else {
+            return false;
+        };
+        let point = gui.map(f64::from);
+        let mut tracked = frame
+            .hits
+            .iter()
+            .filter(|region| region.enabled && region.widget.gesture.is_some())
+            .peekable();
+        if tracked.peek().is_some() {
+            return tracked.any(|region| region.contains(point));
+        }
+        (left..right).contains(&point[0]) && (top..bottom).contains(&point[1])
     }
 
     /// The press sound the pack declares on the enabled container-screen control under a point.

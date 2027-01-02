@@ -77,8 +77,12 @@ pub struct ScreenState {
     pub container_scroll: std::collections::BTreeMap<String, f64>,
     /// The engine scroll view whose scrollbar thumb is being dragged, and its last pointer axis.
     pub container_scroll_drag: Option<(String, f64)>,
-    /// Selected radio tabs of a server pack's storage screen, by group key.
+    /// Selected radio tabs and pressed toggles of a server pack's storage screen, by key.
     pub storage_radios: std::collections::BTreeMap<u64, u16>,
+    /// How far drags turned a pack's doll on this screen, in degrees.
+    pub doll_turn: f32,
+    /// Where the pointer last was, in GUI px across, while a drag turns that doll.
+    doll_drag: Option<f32>,
     /// Caret and selection of the focused text field.
     field_editor: FieldEditor,
     /// Explicit activation of an inventory editor, including retaps after keyboard dismissal.
@@ -182,6 +186,8 @@ impl ScreenState {
             self.container_scroll.clear();
             self.container_scroll_drag = None;
             self.storage_radios.clear();
+            self.doll_turn = 0.0;
+            self.doll_drag = None;
             self.creative_expanded.clear();
         }
     }
@@ -199,6 +205,7 @@ impl ScreenState {
     pub fn holds_gesture(&self) -> bool {
         self.pointer.is_dragging()
             || self.container_scroll_drag.is_some()
+            || self.doll_drag.is_some()
             || self.container_close_armed
             || self.text_field_held()
     }
@@ -208,8 +215,25 @@ impl ScreenState {
     pub fn end_gestures(&mut self) {
         self.pointer.reset();
         self.container_scroll_drag = None;
+        self.doll_drag = None;
         self.container_close_armed = false;
         self.cancel_text_field_press();
+    }
+
+    /// Turns a pack's doll with the pointer at `across` GUI px, from a press that `starts` on it
+    /// until the release. Whether the drag owns this frame's pointer.
+    pub fn drag_doll(&mut self, across: f32, starts: bool, released: bool) -> bool {
+        use super::presentation::player_preview::DRAG_DEGREES_PER_GUI_PIXEL;
+        if starts {
+            self.doll_drag = Some(across);
+        }
+        let Some(last) = self.doll_drag else {
+            return false;
+        };
+        self.doll_turn =
+            (self.doll_turn - (across - last) * DRAG_DEGREES_PER_GUI_PIXEL).rem_euclid(360.0);
+        self.doll_drag = (!released).then_some(across);
+        true
     }
 
     /// Installs a preference snapshot with every inventory list at its first page.
@@ -383,7 +407,7 @@ mod tests {
     fn ending_gestures_drops_every_kind_of_held_press() {
         use crate::ui_runtime::inventory_drag::PointerFrame;
 
-        let presses: [fn(&mut ScreenState); 4] = [
+        let presses: [fn(&mut ScreenState); 5] = [
             |state| {
                 state.pointer.step(PointerFrame {
                     primary_pressed: true,
@@ -400,6 +424,7 @@ mod tests {
             },
             |state| state.container_scroll_drag = Some(("list".into(), 0.0)),
             |state| state.container_close_armed = true,
+            |state| assert!(state.drag_doll(0.0, true, false)),
             |state| state.press_text_field(true, [0.0; 2]),
         ];
         for press in presses {

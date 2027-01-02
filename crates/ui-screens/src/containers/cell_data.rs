@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use json_ui::{CollectionItem, Scalar};
+use json_ui::{CollectionItem, DataSource, HitRegion, Scalar};
 use protocol::NetworkItemStack;
 use serde_json::Value;
 use ui::IconRef;
@@ -37,6 +37,19 @@ pub(crate) fn hover_text(
     }
     text.push_str("§r§r");
     text
+}
+
+/// The hover text the cell under `region` binds, empty when it binds none. Recipe book rows name
+/// theirs apart from the other cells.
+pub(super) fn bound_hover_text(data: &DataSource, region: &HitRegion) -> String {
+    use json_ui::vanilla::Binding;
+    [Binding::HoverText, Binding::RecipeHoverText]
+        .into_iter()
+        .find_map(|name| match data.region_value(region, name.as_str())? {
+            Scalar::Text(text) => Some(text.clone()),
+            _ => None,
+        })
+        .unwrap_or_default()
 }
 
 /// Builds collections with one icon-table entry per cell, keeping later bindings stable.

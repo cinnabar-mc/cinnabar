@@ -205,6 +205,12 @@ impl DataSource {
             .insert(format!("#radio:{toggle_name}"), Scalar::Num(index as f64));
     }
 
+    /// Hold the plain toggles named `toggle_name` checked or not, over what their bindings answer.
+    pub fn set_toggle(&mut self, toggle_name: &str, checked: bool) {
+        Arc::make_mut(&mut self.globals)
+            .insert(super::radio::held_key(toggle_name), Scalar::Bool(checked));
+    }
+
     /// Publish `values` in the bag of controls named `name`, as their components
     /// do (a scroll view's `#scrolled_to_end`), for `view` bindings to read.
     pub fn set_control_values(
@@ -284,6 +290,33 @@ impl DataSource {
     /// Leaves unused cells in the named fixed-dimension collection grid uninstantiated.
     pub fn limit_grid_to_collection(&mut self, name: impl Into<String>) {
         self.limited_grid_collection = Some(name.into());
+    }
+
+    /// What the collection item `region` is in answers for `name`, read from the same list its
+    /// bindings read: an enclosing item's own list before the shared one.
+    pub fn region_value(&self, region: &crate::HitRegion, name: &str) -> Option<&Scalar> {
+        // A widget may edit another list than the one it is laid out in.
+        let named = region.collection.clone().zip(region.collection_index);
+        let items = match &named {
+            Some(named) if region.collections.last() != Some(named) => std::slice::from_ref(named),
+            _ => &region.collections,
+        };
+        let mut items = items.iter();
+        let (mut entered, mut index) = items.next().map(|(name, at)| (name, at))?;
+        let mut key = entered.clone();
+        for (collection, at) in items {
+            // A control naming the item it is already in enters nothing.
+            if collection != entered {
+                let scoped = scoped_key(&key, *index, collection);
+                key = if self.collections.contains_key(&scoped) {
+                    scoped
+                } else {
+                    collection.clone()
+                };
+            }
+            (entered, index) = (collection, at);
+        }
+        self.collections.get(&key)?.get(*index)?.values.get(name)
     }
 
     pub(super) fn collection_len(&self, name: &str) -> usize {

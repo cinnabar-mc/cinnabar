@@ -100,6 +100,32 @@ fn paint_hover_text(text: &str) -> Vec<ui::UiNode> {
     nodes
 }
 
+/// The host's text stands in for the slot's own text alone, an empty or unbound one included.
+#[test]
+fn host_text_replaces_only_the_native_hover_text() {
+    let host = |native| {
+        Some(HostTooltip {
+            text: "Host",
+            native,
+        })
+    };
+    let bag = |text: Value| BTreeMap::from([("#hover_text".to_owned(), text)]);
+    for (host, data, shown) in [
+        (host("Item"), bag("Item".into()), "Host"),
+        (host("Item"), bag("Pack".into()), "Pack"),
+        (host("Item"), bag("".into()), ""),
+        (host(""), bag("".into()), "Host"),
+        (host(""), bag("Pack".into()), "Pack"),
+        // A strict screen reads an unbound name as false.
+        (host(""), bag(false.into()), "Host"),
+        (host(""), BTreeMap::new(), "Host"),
+        (None, bag("Item".into()), "Item"),
+        (None, BTreeMap::new(), ""),
+    ] {
+        assert_eq!(shown_text(host, &data), shown, "{data:?}");
+    }
+}
+
 #[test]
 fn whitespace_format_and_invisible_hover_text_draws_no_tooltip() {
     for text in [" ", "§r §r", "\n", "§r", "\u{200b}", "§r\u{fe0f}"] {

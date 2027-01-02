@@ -691,4 +691,5 @@ fn double_chest_retains_rows_and_replays_only_static_paint() {
     );
 }
 
+mod hover_text;
 mod mount;

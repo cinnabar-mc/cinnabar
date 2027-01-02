@@ -11,7 +11,10 @@ use ui::{IconRef, UiVisual};
 
 use super::super::{
     UiPresentationRuntime,
-    player_preview::{PreviewView, controller::PreviewControl},
+    player_preview::{
+        PreviewRequest,
+        controller::{self, PreviewControl},
+    },
 };
 use ui_engine::engine::{
     Canvas,
@@ -25,7 +28,7 @@ pub(in crate::ui_runtime::presentation) struct PreviewRenderer<'a> {
     /// The player's and a ground pet's shared bounds, where the control must hold both.
     pub(super) pair: Option<super::super::player_preview::fitting::OrbitBounds>,
     /// Where a drawn player renderer records how it wants the model posed.
-    pub(super) view: Option<&'a Cell<Option<PreviewView>>>,
+    pub(super) view: Option<&'a Cell<Option<PreviewRequest>>>,
     pub(super) control: Option<&'a Cell<Option<PreviewControl>>>,
     pub(super) rotation: f32,
 }
@@ -72,10 +75,10 @@ impl PreviewRenderer<'_> {
         let view = view.with_menu_rotation(self.rotation);
         let frame = view.fit_pair(frame, dest, canvas.px(), self.pair);
         if let Some(request) = self.view {
-            request.set(Some(view));
+            request.set(Some(PreviewRequest::new(view, node.renderer, data)));
         }
         if let Some(control) = self.control
-            && data.get("rotation").and_then(Value::as_str) == Some("gesture_x")
+            && controller::rotation(data) == Some("gesture_x")
         {
             control.set(Some(PreviewControl {
                 bounds: crate::ui_runtime::presentation::rect(dest[0], dest[1], dest[2], dest[3])
@@ -106,27 +109,56 @@ impl UiPresentationRuntime {
         let Some(engine) = self.engine.as_deref() else {
             return false;
         };
-        let catalog = engine.catalog();
-        if let Some((searched, found)) = &self.screens.hud_player_model
-            && Arc::ptr_eq(searched, catalog)
-        {
-            return *found;
-        }
-        let found = has_player_model(catalog);
-        self.screens.hud_player_model = Some((Arc::clone(catalog), found));
-        found
+        searched(
+            &mut self.screens.hud_player_model,
+            engine.catalog(),
+            &HUD_SCREENS,
+        )
+    }
+
+    /// Whether the open server form may draw the player model, so that its first frame already
+    /// shows the captured one.
+    pub fn form_may_draw_player_model(&mut self, runtime: &crate::ui_runtime::UiRuntime) -> bool {
+        let Some(engine) = self.engine.as_deref() else {
+            return false;
+        };
+        runtime.server_forms().active().is_some()
+            && searched(
+                &mut self.screens.form_player_model,
+                engine.catalog(),
+                &[Reference::ServerFormThirdPartyServerScreen],
+            )
     }
 }
 
-/// Whether the HUD screens of `catalog` hold a player renderer besides vanilla's paper doll, whose
+/// The HUD's own screens.
+const HUD_SCREENS: [Reference; 2] = [
+    Reference::HudHudScreen,
+    Reference::HudCrosshairHudCrosshairScreen,
+];
+
+/// [`has_player_model`], searched once per catalog.
+fn searched(
+    last: &mut Option<(Arc<Catalog>, bool)>,
+    catalog: &Arc<Catalog>,
+    screens: &[Reference],
+) -> bool {
+    if let Some((searched, found)) = last
+        && Arc::ptr_eq(searched, catalog)
+    {
+        return *found;
+    }
+    let found = has_player_model(catalog, screens);
+    *last = Some((Arc::clone(catalog), found));
+    found
+}
+
+/// Whether `screens` of `catalog` hold a player renderer besides vanilla's paper doll, whose
 /// visibility is known before the HUD paints. Follows every control the screens name anywhere, as
 /// a factory or variable may create any of them.
-fn has_player_model(catalog: &Catalog) -> bool {
+fn has_player_model(catalog: &Catalog, screens: &[Reference]) -> bool {
     let mut pending = Vec::new();
-    for screen in [
-        Reference::HudHudScreen,
-        Reference::HudCrosshairHudCrosshairScreen,
-    ] {
+    for screen in screens {
         let screen = ControlRef::parse(screen.as_str(), "");
         let Some(screen) = catalog.lookup(&screen.namespace, &screen.name) else {
             continue;

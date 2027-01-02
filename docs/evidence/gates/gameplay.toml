@@ -748,6 +748,22 @@ summary = "Tooltips lack confirmed equipment line order, colour and units; unkno
 closes_when = "Matched retail tooltips pass per family."
 
 [[gap]]
+id = "gameplay-recipe-row-background-number"
+kind = "unverified"
+gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
+paths = ["crates/ui-screens/src/recipe_book.rs"]
+summary = "Whether native still numbers recipe rows by `#container_item_background`, which older packs read, is unconfirmed."
+closes_when = "A pack printing it on the matched client shows Cinnabar's values."
+
+[[gap]]
+id = "gameplay-pack-hover-text"
+kind = "unverified"
+gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
+paths = ["crates/ui-engine/src/engine/tooltip.rs", "docs/reference/inventory-hover-tooltip.md"]
+summary = "A pack's computed hover text over a hovered item has no retail comparison."
+closes_when = "Matched retail and Cinnabar captures of a pack that slices item names agree."
+
+[[gap]]
 id = "gameplay-potion-tooltips"
 kind = "defect"
 gate = "P5.5-INTERACTION-COMBAT-INVENTORY"

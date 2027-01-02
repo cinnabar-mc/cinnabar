@@ -66,7 +66,8 @@ fn near_fixed_limit_with_art(art: UiTexturePage, selected_pages: usize) -> UiTex
 /// Fills the native slots alongside the catalog's existing reservations.
 fn grown_native_pages(base: &UiTextureCatalog) -> Vec<UiTexturePage> {
     let mut pages = base.pages()[base.dynamic_start()..].to_vec();
-    pages[UI_PLAYER_SKIN_PAGE_OFFSET] = rgba([render_api::MAX_STANDARD_SKIN_SIDE; 2]);
+    pages[UI_PLAYER_SKIN_PAGE_OFFSET..UI_MODEL_ATLAS_PAGE_OFFSET]
+        .fill(rgba([render_api::MAX_STANDARD_SKIN_SIDE; 2]));
     let model = rgba([UI_MODEL_ATLAS_SIDE; 2]).with_terrain_mips().unwrap();
     for page in &mut pages
         [UI_MODEL_ATLAS_PAGE_OFFSET..UI_MODEL_ATLAS_PAGE_OFFSET + MAX_UI_MODEL_ATLAS_PAGES]

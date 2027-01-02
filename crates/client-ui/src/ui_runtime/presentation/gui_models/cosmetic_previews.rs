@@ -86,6 +86,10 @@ impl UiPresentationRuntime {
                 if (*texture_page, *uv) == (icon.page, icon.uv))
             })
         });
+        if !player_shown {
+            self.preview.screen_turn.stop();
+            self.preview.hud_turn.stop();
+        }
         self.sync_cosmetic_previews(
             player_shown
                 && self.preview.player_preview_view

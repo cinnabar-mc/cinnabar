@@ -110,4 +110,17 @@ fn a_stonecutter_result_the_player_does_not_hold_hovers_with_its_item_name() {
         hit.is_item_cell(),
         "the engine screen must draw this tooltip"
     );
+    let Some(mut presentation) =
+        engine_presentation_with(crate::ui_runtime::presentation::forms::pack_harness::font())
+    else {
+        eprintln!(
+            "skipping a_stonecutter_result_the_player_does_not_hold_hovers_with_its_item_name: missing local UI carrier; make assets"
+        );
+        return;
+    };
+    presentation
+        .hud_frame_mut()
+        .item_names
+        .insert((id("minecraft:stick"), 0), "Stick".into());
+    super::item_tooltip_tests::assert_host_tooltips(&mut presentation, &mut runtime, &player);
 }

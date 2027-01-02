@@ -8,7 +8,14 @@ use {
     ui::FONT_DESIGN_PIXEL_TEXELS,
 };
 
-const DRAG_DEGREES_PER_GUI_PIXEL: f32 = 1.0;
+pub(crate) const DRAG_DEGREES_PER_GUI_PIXEL: f32 = 1.0;
+
+/// How a player renderer's `rotation` says its model turns.
+pub(crate) fn rotation(
+    data: &std::collections::BTreeMap<String, serde_json::Value>,
+) -> Option<&str> {
+    data.get("rotation")?.as_str()
+}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MenuPreviewConfig {
@@ -17,6 +24,8 @@ pub struct MenuPreviewConfig {
     pub gesture_rotation: bool,
     pub fit_to_control: bool,
     pub idle_animation: bool,
+    /// Draw the current player entity instead of the selected skin.
+    pub live_player: bool,
 }
 
 impl MenuPreviewConfig {
@@ -26,6 +35,7 @@ impl MenuPreviewConfig {
         gesture_rotation: true,
         fit_to_control: false,
         idle_animation: false,
+        live_player: false,
     };
 
     pub const DRESSING_ROOM: Self = Self {
@@ -39,10 +49,13 @@ impl MenuPreviewConfig {
         Self {
             starting_rotation: number("starting_rotation").unwrap_or(0.0) as f32,
             camera_tilt_degrees: number("camera_tilt_degrees").unwrap_or(0.0) as f32,
-            gesture_rotation: data.get("rotation").and_then(serde_json::Value::as_str)
-                == Some("gesture_x"),
+            gesture_rotation: rotation(data) == Some("gesture_x"),
             fit_to_control: false,
             idle_animation: false,
+            live_player: data
+                .get("use_live_player")
+                .and_then(serde_json::Value::as_bool)
+                == Some(true),
         }
     }
 
@@ -52,6 +65,12 @@ impl MenuPreviewConfig {
                 yaw: self.starting_rotation,
                 tilt: self.camera_tilt_degrees,
                 offset,
+            }
+        } else if self.live_player {
+            PreviewView::LiveDoll {
+                yaw: self.starting_rotation,
+                tilt: self.camera_tilt_degrees,
+                offset: self.gesture_rotation.then_some(offset),
             }
         } else if self.gesture_rotation {
             PreviewView::DollLook {
@@ -163,18 +182,14 @@ impl MenuPreview {
 }
 
 impl PreviewView {
+    /// Adds the turn of a gesture, which only the views that take one show.
     pub(crate) fn with_menu_rotation(self, rotation: f32) -> Self {
         match self {
-            Self::DollLook { yaw, tilt, offset } => Self::DollLook {
-                yaw: yaw + rotation,
-                tilt,
-                offset,
-            },
-            Self::SkinSelector { yaw, tilt, offset } => Self::SkinSelector {
-                yaw: yaw + rotation,
-                tilt,
-                offset,
-            },
+            Self::DollLook { .. }
+            | Self::SkinSelector { .. }
+            | Self::LiveDoll {
+                offset: Some(_), ..
+            } => self.turned(rotation),
             _ => self,
         }
     }

@@ -263,15 +263,19 @@ pub(super) fn widget_defaults(control: &ResolvedControl, own: &mut Bag) {
         own.insert("#is_scroll_bar_box".to_owned(), Scalar::Bool(true));
     }
     if control.control_type.as_deref() == Some("toggle") {
-        // An authored `#toggle_state` is the toggle's starting state.
-        let checked = control
-            .properties
-            .get("#toggle_state")
-            .or_else(|| control.properties.get("toggle_default_state"))
-            .and_then(Value::as_bool)
-            .unwrap_or(false);
-        own.entry("#toggle_state".to_owned())
-            .or_insert(Scalar::Bool(checked));
+        // The authored default outranks a `#toggle_state` in the bag, where vanilla's template
+        // keeps a checked placeholder for its controllers to answer.
+        let authored = |name: &str| control.properties.get(name).and_then(Value::as_bool);
+        match authored("toggle_default_state") {
+            Some(checked) => {
+                own.insert("#toggle_state".to_owned(), Scalar::Bool(checked));
+            }
+            None => {
+                let checked = authored("#toggle_state").unwrap_or(false);
+                own.entry("#toggle_state".to_owned())
+                    .or_insert(Scalar::Bool(checked));
+            }
+        }
     }
 }
 

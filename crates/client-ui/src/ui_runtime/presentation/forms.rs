@@ -132,12 +132,16 @@ pub(super) struct ScreenStates {
     paint_failures: PaintFailures,
     /// Whether the last form paint drew an item icon, which may since resolve differently.
     form_drew_item: bool,
+    /// Whether the last form paint drew the player model, whose pose changes between paints.
+    form_drew_player: bool,
     form_model: model::ModelCache,
     form_pointer: Option<(UiPoint, bool)>,
     /// The engine HUD's cached screens.
     hud: ui_screens::hud::HudScreens,
     /// Whether the HUD of this catalog can show a player model of its own.
     hud_player_model: Option<(Arc<json_ui::Catalog>, bool)>,
+    /// The same for the server form screen.
+    form_player_model: Option<(Arc<json_ui::Catalog>, bool)>,
     player_list: Option<ui_screens::player_list::PlayerList>,
     /// Every mod- and experience-owned surface.
     pub(super) mod_ui: mod_ui::ModUi,
@@ -187,6 +191,8 @@ pub(super) struct FrameProjections {
     container: Option<(EngineFrame, ui_screens::containers::ScreenLayout)>,
     /// Last build's container frame, for this build's pointer hover.
     previous_container: Option<(EngineFrame, ui_screens::containers::ScreenLayout)>,
+    /// Where the open container drew a doll its player may turn, in GUI px.
+    container_doll: Option<[f64; 4]>,
     /// The container's pressable cells, found once per drawn frame and keyed by that frame's
     /// hit regions, so repeated queries in one build reuse them.
     container_cells: ContainerCells,
@@ -771,6 +777,13 @@ impl UiPresentationRuntime {
             )
         };
         let mut items = ui_engine::engine::item_renderer::ItemIdAuxRenderer { icon: &item_icon };
+        let preview_view = std::cell::Cell::new(None);
+        let mut preview = preview_renderer::PreviewRenderer {
+            pair: self.live_pair_bounds(),
+            preview: self.hud.hud_frame.player_preview,
+            view: Some(&preview_view),
+            ..Default::default()
+        };
         let reason = match self.engine.as_deref_mut() {
             None => "JSON-UI carrier not loaded".to_owned(),
             Some(renderer) => {
@@ -797,10 +810,10 @@ impl UiPresentationRuntime {
                             now: time.seconds(),
                             nodes: &mut *nodes,
                             next: &mut *next,
-                            renderers: &mut [&mut items],
+                            renderers: &mut [&mut items, &mut preview],
                         };
                         let catalog = renderer.catalog_label();
-                        let reuse = !self.screens.form_drew_item;
+                        let reuse = !self.screens.form_drew_item && !self.screens.form_drew_player;
                         let scale = metrics.scale.get() * ui::FONT_DESIGN_PIXEL_TEXELS as f32;
                         let point = self
                             .screens
@@ -837,6 +850,7 @@ impl UiPresentationRuntime {
                             needs_focus.then_some(&initialize),
                         );
                         self.screens.form_drew_item = drew_item.get();
+                        self.screens.form_drew_player = preview_view.get().is_some();
                         match drawn {
                             Ok(Some(frame)) => {
                                 // Only a build sees a download finish, and an edited box's caret
@@ -844,6 +858,10 @@ impl UiPresentationRuntime {
                                 let live =
                                     loading || state.view.components.edit_activation().is_some();
                                 time.holds_until(renderer.form_holds_until().filter(|_| !live));
+                                if let Some(request) = preview_view.get() {
+                                    self.preview.player_preview_view =
+                                        self.preview.screen_turn.view(request, &self.time.clock);
+                                }
                                 self.projections.form.frame = Some((entry.identity, frame));
                                 log_path(
                                     &mut self.screens.logged,

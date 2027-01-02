@@ -74,12 +74,35 @@ fn tab_label_key(tab: InventoryTab, creative: bool, filtering: bool) -> &'static
 const FILTER_TOGGLE: &str = "toggle.enableFiltering";
 /// Cell backgrounds: a plain entry, a folded and an unfolded group head, and
 /// an entry under an unfolded head.
-const ITEM_BACKGROUND: &str = "textures/ui/recipe_book_item_bg";
+pub(crate) const ITEM_BACKGROUND: &str = "textures/ui/recipe_book_item_bg";
 const GROUP_FOLDED: &str = "textures/ui/recipe_book_light_button";
 const GROUP_UNFOLDED: &str = "textures/ui/recipe_book_dark_button_pressed";
 const GROUP_ITEM: &str = "textures/ui/recipe_book_dark_button";
 /// A recipe output whose ingredients the inventory cannot supply.
-const RECIPE_DISABLED: &str = "textures/ui/recipe_book_red_button";
+pub(crate) const RECIPE_DISABLED: &str = "textures/ui/recipe_book_red_button";
+/// The cell backgrounds in the order `#container_item_background` numbers them, which the vanilla
+/// `crafting.cell_image_recipe_*` controls state. Older packs pick a row's art by this number.
+const NUMBERED_BACKGROUNDS: [&str; 6] = [
+    ITEM_BACKGROUND,
+    GROUP_FOLDED,
+    GROUP_UNFOLDED,
+    GROUP_ITEM,
+    "textures/ui/recipe_book_touch_cell_selected",
+    RECIPE_DISABLED,
+];
+
+/// `item` with its cell background, both by texture and by number.
+pub(crate) fn with_background(item: CollectionItem, texture: &str) -> CollectionItem {
+    let index = NUMBERED_BACKGROUNDS
+        .iter()
+        .position(|numbered| *numbered == texture)
+        .unwrap_or_default();
+    item.with(
+        "#container_item_background_texture",
+        Scalar::Text(texture.to_owned()),
+    )
+    .with("#container_item_background", Scalar::Int(index as i64))
+}
 
 /// One entry of the recipe book: in creative a catalog item or a named group's
 /// head, else a grouped recipe output and its current material availability.
@@ -207,7 +230,8 @@ pub fn book_data(
                 icons.push(icon);
                 item = item.with("#item_renderer_data", Scalar::Num((icons.len() - 1) as f64));
             }
-            item.with("#item_id_aux", Scalar::Int(i64::from(row.id_aux)))
+            with_background(item, row.background)
+                .with("#item_id_aux", Scalar::Int(i64::from(row.id_aux)))
                 .with(
                     "#recipe_craftable_count",
                     Scalar::Text(if row.count > 1 && !creative {
@@ -218,10 +242,6 @@ pub fn book_data(
                 )
                 .with("#recipe_hover_text", Scalar::Text(String::new()))
                 .with("#is_creative_selected_slot", Scalar::Bool(false))
-                .with(
-                    "#container_item_background_texture",
-                    Scalar::Text(row.background.to_owned()),
-                )
                 .with("#recipe_book_total_items", Scalar::Num(total))
                 .with("#container_item_modifier", Scalar::Int(row.modifier))
         })

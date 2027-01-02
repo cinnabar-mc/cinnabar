@@ -611,6 +611,38 @@ summary = "The live player renderer replaces head orientation without re-evaluat
 closes_when = "Molang sees the screen's look."
 
 [[gap]]
+id = "ui-live-paper-doll"
+kind = "unverified"
+gate = "P5.2-HUD"
+paths = ["crates/client-ui/src/ui_runtime/presentation/player_preview/controller.rs"]
+summary = "A paper doll with `use_live_player` lacks matched retail captures of its head look, equipment and placement."
+closes_when = "Matched captures pass for both rotations."
+
+[[gap]]
+id = "ui-auto-paper-doll"
+kind = "provisional"
+gate = "P5.2-HUD"
+paths = ["crates/client-ui/src/ui_runtime/presentation/player_preview/turn.rs"]
+summary = "A `rotation: auto` doll turns at our own rate and direction, starts over whenever it reappears, and holds still while its `#skin_rotation` is false."
+closes_when = "Each is measured on native."
+
+[[gap]]
+id = "ui-server-form-doll-drag"
+kind = "defect"
+gate = "P5.2-HUD"
+paths = ["crates/client-ui/src/ui_runtime/presentation/forms.rs"]
+summary = "Dragging a `gesture_x` doll in a server form does not turn it."
+closes_when = "The form's gesture deltas turn the doll as a container screen's drag does."
+
+[[gap]]
+id = "ui-container-pack-text-box"
+kind = "defect"
+gate = "P5.2-HUD"
+paths = ["crates/ui-screens/src/containers.rs"]
+summary = "A text box a pack adds to a container screen, such as a search field, takes no typing."
+closes_when = "It edits, and the controls bound to its text follow."
+
+[[gap]]
 id = "ui-server-hud-doll-pet"
 kind = "unverified"
 gate = "P5.2-HUD"

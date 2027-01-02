@@ -27,6 +27,10 @@ GUI coordinates. Its body yaw is `atan(dx / 40) * 20` degrees, head yaw
 The paper doll uses `min(width / 20, height / 39)` per model pixel, with the renderer's
 `starting_rotation` and `camera_tilt_degrees` properties.
 
+By the MCBE Dev Wiki's rules ANI-35 and ALT-17, measured on 1.26.70.3, a paper doll draws only
+the skin its bindings give, unless it sets `use_live_player: true`; then it draws the current
+player entity with `query.is_in_ui` at 1. Vanilla screens leave the property out.
+
 The live path builds a screen-context alpha override, creates an actor render context, sets
 UI-rendering state, and dispatches the actual actor geometry. The ordinary paper-doll path
 similarly uses its screen context; offscreen capture is a distinct optional request, not a
@@ -77,6 +81,18 @@ server-pack catalog's separate binding index space. Its cache includes the catal
 source digest so another session's rig at the same index cannot reuse old vertices.
 This follows the native HUD's lookup of the actor's renderer and ordinary actor draw. The offline regression uses original
 one-cube server rigs with different dimensions and needs no installed carrier.
+
+A paper doll with `use_live_player` draws the same captured actor as the live renderer, with its
+UI controllers and equipment, under the doll's authored turn and tilt. A server may give the
+player a skin with its own geometry and canvas, which the menu model, built from the launcher's
+skin, does not fit. While no frame has captured the actor, the doll keeps the menu model.
+Any other doll draws the menu model with the launcher skin's own texture, even while the session's
+skin differs.
+
+`rotation: auto` turns a doll from its `starting_rotation` while it shows. `rotation: gesture_x`
+turns it with a drag that starts on the control tracking the gesture
+(`gesture_tracking_button`), or on the doll where none does; a container screen keeps that turn
+until it closes. Server forms draw both renderers as container screens do.
 
 `player_preview/geometry.rs` emits normalized JSON-UI triangle geometry from the shared biped
 base/overlay vertices and current native view transforms. The old virtual preview dimensions

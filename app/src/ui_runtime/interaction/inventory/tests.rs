@@ -16,6 +16,7 @@ const SIZE: [u32; 2] = [800, 600];
 mod bundle;
 mod controller;
 mod controller_pointer;
+mod doll;
 mod ordered;
 mod scrollbar;
 mod sign_over;

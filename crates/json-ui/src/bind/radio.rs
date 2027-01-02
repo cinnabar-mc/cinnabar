@@ -1,4 +1,4 @@
-//! A radio toggle's place in its group and the state the screen's selection gives it.
+//! A radio toggle's place in its group, and the state the screen's selection gives a toggle.
 
 use serde_json::Value;
 
@@ -38,13 +38,59 @@ pub(super) fn apply(
     native::apply("#toggle_state", &Value::Bool(checked), control, own, native);
 }
 
+/// Whether `control` takes part in a radio group.
+pub(super) fn in_group(control: &ResolvedControl) -> bool {
+    control.properties.get("radio_toggle_group") == Some(&Value::Bool(true))
+}
+
+/// Whether `control` is a named toggle that stands alone.
+pub(super) fn is_plain(control: &ResolvedControl) -> bool {
+    control.control_type.as_deref() == Some("toggle")
+        && !in_group(control)
+        && held_name(control).is_some()
+}
+
+/// The global a screen holds the plain toggle named `name` by.
+pub(super) fn held_key(name: &str) -> String {
+    format!("#toggle:{name}")
+}
+
+/// [`held_key`] for `control`'s own name.
+pub(super) fn held_name(control: &ResolvedControl) -> Option<String> {
+    let name = control.properties.get("toggle_name")?.as_str()?;
+    (!name.is_empty()).then(|| held_key(name))
+}
+
+/// A plain toggle the screen holds reads that state, whichever bindings answered it.
+pub(super) fn hold(
+    data: &DataSource,
+    control: &ResolvedControl,
+    own: &mut Bag,
+    native: &mut Native,
+) {
+    if let Some(Scalar::Bool(checked)) = held_name(control).and_then(|name| data.globals.get(&name))
+    {
+        own.insert("#toggle_state".to_owned(), Scalar::Bool(*checked));
+        native::apply(
+            "#toggle_state",
+            &Value::Bool(*checked),
+            control,
+            own,
+            native,
+        );
+    }
+}
+
 impl Binder<'_> {
     /// Applies the selection again after a `view` binding wrote to `node`, as views run after the
     /// bindings [`apply`] follows and can supply the index or the state it replaces. A node keeps
     /// the scope it was built under, so this attaches its collection item again as building did.
     pub(super) fn radio_after_view(&self, node: &mut Node) {
         let control = node.src.get();
-        if control.properties.get("radio_toggle_group") != Some(&Value::Bool(true)) {
+        if is_plain(control) {
+            hold(self.data, control, &mut node.own, &mut node.native);
+        }
+        if !in_group(control) {
             return;
         }
         let mut scope = node.scope.clone();

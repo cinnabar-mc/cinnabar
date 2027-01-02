@@ -796,7 +796,11 @@ mod cape_tests;
 #[cfg(test)]
 mod hud_doll_tests;
 #[cfg(test)]
+mod live_doll_tests;
+#[cfg(test)]
 mod redraw_tests;
+#[cfg(test)]
+mod screen_doll_tests;
 #[cfg(test)]
 pub(super) mod tests;
 #[cfg(test)]

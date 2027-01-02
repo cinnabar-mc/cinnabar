@@ -188,6 +188,8 @@ pub(super) fn rebuild(runtime: &mut UiPresentationRuntime) {
     for offset in 1..SESSION_ICON_PAGE {
         let page = if offset == super::gui_models::SKIN_PAGE {
             runtime.gui_models.skin.as_ref()
+        } else if offset == super::gui_models::SELECTED_SKIN_PAGE {
+            runtime.selected_skin()
         } else if offset >= super::gui_models::MODEL_PAGE {
             runtime
                 .gui_models

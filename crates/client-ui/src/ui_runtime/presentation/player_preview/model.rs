@@ -57,6 +57,8 @@ impl ArmPose {
 #[derive(Default)]
 pub(crate) struct MenuPreviewModel {
     source: Option<Arc<render_api::SkinGeometrySource>>,
+    /// The launcher skin's texels, which this model's texture coordinates address.
+    skin: Option<SelectedSkin>,
     arm_pose: ArmPose,
     pub(crate) vertices: Option<Arc<[ActorVertex]>>,
     pub(in crate::ui_runtime::presentation) layers: Arc<[Layer]>,
@@ -68,6 +70,29 @@ pub(crate) struct MenuPreviewModel {
     pending: Option<PendingModel>,
     completed: Option<PreparedModel>,
     rejected: Option<Arc<render_api::SkinGeometrySource>>,
+}
+
+struct SelectedSkin {
+    source: render_api::SkinRgba8,
+    /// `None` for a canvas the preview cannot show.
+    page: Option<render_model::UiTexturePage>,
+}
+
+impl SelectedSkin {
+    fn new(skin: &render_api::StandardSkin) -> Self {
+        let pixels = validated_ui_skin(&render_model::ActorSkinPixels {
+            width: skin.width,
+            height: skin.height,
+            rgba8: skin.rgba8.clone(),
+        });
+        Self {
+            source: skin.rgba8.clone(),
+            page: pixels.and_then(|pixels| {
+                let side = (pixels.len() / 4).isqrt() as u32;
+                render_model::UiTexturePage::owned([side; 2], pixels).ok()
+            }),
+        }
+    }
 }
 
 /// One changed source in flight; stale results are discarded before publication.
@@ -161,9 +186,32 @@ impl MenuPreviewModel {
     fn body_matches(&self, skin: &render_api::StandardSkin) -> bool {
         same_source(self.source.as_ref(), skin.geometry.as_ref())
     }
+
+    /// Whether the retained texels are `skin`'s.
+    fn skin_matches(&self, skin: &render_api::StandardSkin) -> bool {
+        self.skin
+            .as_ref()
+            .is_some_and(|retained| retained.source == skin.rgba8)
+    }
 }
 
 impl super::UiPresentationRuntime {
+    /// The launcher skin's page, while the player's own page holds another skin.
+    pub(in crate::ui_runtime::presentation) fn selected_skin(
+        &self,
+    ) -> Option<&render_model::UiTexturePage> {
+        let selected = self
+            .preview
+            .menu_preview_model
+            .skin
+            .as_ref()?
+            .page
+            .as_ref()?;
+        let worn = self.gui_models.skin.as_ref();
+        worn.is_none_or(|worn| worn.identity() != selected.identity())
+            .then_some(selected)
+    }
+
     /// Updates headwear without reloading skin geometry or regenerating skin textures.
     /// Whether the cosmetics changed.
     pub fn set_preview_cosmetics(&mut self, items: &[cosmetics::Item]) -> bool {
@@ -191,6 +239,7 @@ impl super::UiPresentationRuntime {
                     || pending.cancelled.load(std::sync::atomic::Ordering::Relaxed)
             })
             && self.preview.menu_preview_model.body_matches(skin)
+            && self.preview.menu_preview_model.skin_matches(skin)
             && super::cape::same(self.preview.menu_preview_model.cape.as_ref(), cape)
     }
 
@@ -206,7 +255,8 @@ impl super::UiPresentationRuntime {
         let cape = skin.cape.as_ref().filter(|cape| cape.is_valid());
         let body_matches = self.preview.menu_preview_model.body_matches(skin);
         let cape_matches = super::cape::same(self.preview.menu_preview_model.cape.as_ref(), cape);
-        if body_matches && cape_matches {
+        let skin_matches = self.preview.menu_preview_model.skin_matches(skin);
+        if body_matches && cape_matches && skin_matches {
             return true;
         }
         let (vertices, body_bounds, layers, arm_pose) = if body_matches {
@@ -234,6 +284,11 @@ impl super::UiPresentationRuntime {
             arm_pose,
             cosmetics: self.preview.menu_preview_model.cosmetics.clone(),
             source: skin.geometry.clone(),
+            skin: if skin_matches {
+                self.preview.menu_preview_model.skin.take()
+            } else {
+                Some(SelectedSkin::new(skin))
+            },
             cape_key: if cape_matches {
                 self.preview.menu_preview_model.cape_key.clone()
             } else {
@@ -253,6 +308,9 @@ impl super::UiPresentationRuntime {
         }
         self.preview.player_preview_source_hash = None;
         self.publication.last_frame = None;
+        if !skin_matches && self.gui_models.enabled {
+            self.rebuild_dynamic_textures();
+        }
         true
     }
 }

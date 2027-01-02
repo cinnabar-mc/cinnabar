@@ -224,3 +224,37 @@ fn storage_tabs_using_their_cell_keep_it_through_a_view_binding() {
         );
     assert_eq!(switches_tabs(&screen), 46);
 }
+
+/// A plain toggle with no controller flips on each press, and what binds to it follows.
+#[test]
+fn a_storage_toggle_flips_on_each_press() {
+    let screen = indexed("", "", "").replace(
+        r#""radio_toggle_group": true, "toggle_name": "navigation_tab","#,
+        r#""toggle_name": "$tab_name","#,
+    );
+    let screen = screen
+        .replace(
+            r#"{"grid_position": [0, 5],"#,
+            r#"{"grid_position": [0, 5], "$tab_name": "spin","#,
+        )
+        .replace(
+            r#"{"grid_position": [1, 5]"#,
+            r#"{"grid_position": [1, 5], "$tab_name": "drag""#,
+        );
+    let layout = ScreenLayout::Station(storage_kind(549, None));
+    let mut selected = BTreeMap::new();
+    let mut drawn = frame(&screen, &selected, None);
+    let [first, before] = drawn.checked;
+    for press in 1..=3 {
+        let Some(InventoryCellHit::Widget(Widget::StorageRadio { group, index })) =
+            layout.hit(&drawn.frame, [30.0, 110.0])
+        else {
+            panic!("a press on the toggle flips it rather than taking cell 46");
+        };
+        selected.insert(group, index);
+        drawn = frame(&screen, &selected, Some(&drawn.frame.hits));
+        let second = before ^ (press % 2 == 1);
+        assert_eq!(drawn.checked, [first, second], "press {press}");
+        assert_eq!(drawn.pages, [first, second], "press {press}");
+    }
+}
