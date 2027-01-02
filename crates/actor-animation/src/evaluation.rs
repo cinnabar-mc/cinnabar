@@ -383,6 +383,14 @@ pub(super) struct EffectsCapture {
 }
 
 impl MolangEffects {
+    /// Releases authored values and the previous draw span while retaining journal storage.
+    pub(crate) fn reset(&mut self) {
+        self.writes.clear();
+        self.random_draws = 0;
+        self.random_start = 0;
+        self.random_end = 0;
+    }
+
     pub(super) fn is_empty(&self) -> bool {
         self.writes.is_empty() && self.random_draws == 0
     }
@@ -553,8 +561,16 @@ impl Evaluator<'_> {
     ) -> Result<MolangValue, EvalError> {
         #[cfg(test)]
         record_expression_work(expression_index);
+        budget.stack.0.clear();
+        if reads.is_none()
+            && self.program.is_none()
+            && budget.static_draw.is_none()
+            && let Some(Some(program)) = self.layout.numeric.get(expression_index)
+            && let Some(value) = program.direct(self, variables, this, budget, validated)
+        {
+            return Ok(value);
+        }
         let mut stack = std::mem::take(&mut budget.stack.0);
-        stack.clear();
         let result = self.run_on(
             &mut stack,
             expression_index,

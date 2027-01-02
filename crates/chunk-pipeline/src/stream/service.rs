@@ -47,7 +47,7 @@ impl WorldStream {
     /// far-summary maintenance. Without any of these a slice finds nothing to do and no worker
     /// result can arrive to change that. Request deadlines, recoveries and retries are left
     /// out: their second-scale timers lose nothing waiting for the next frame's poll.
-    pub(super) fn has_service_work(&self) -> bool {
+    pub fn has_service_work(&self) -> bool {
         self.order.admitted_count() != 0
             || self.order.deferred_count() != 0
             || !self.decode.deferred_ingress.is_empty()

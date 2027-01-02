@@ -346,6 +346,10 @@ impl ActorStore {
     pub(crate) fn actors(&self) -> impl Iterator<Item = &ActorSnapshot> {
         self.actors.values()
     }
+    /// Whether a remote pose batch is ready for presentation.
+    pub(crate) fn has_ready_actor_visuals(&self) -> bool {
+        self.animation.has_ready_visuals()
+    }
     pub(crate) fn actor_rig(&self, runtime_id: u64) -> Option<ActorRigSnapshot<'_>> {
         self.appearance_ready(self.actors.get(&runtime_id)?)
             .then(|| self.animation.get(runtime_id))
@@ -362,6 +366,10 @@ impl ActorStore {
             rig: self.animation.presentation_revision(runtime_id),
             appearance_ready: self.appearance_ready(self.actors.get(&runtime_id)?),
         })
+    }
+    /// Advances whenever any actor is inserted, removed, cleared, or mutated in this store.
+    pub(crate) fn store_revision(&self) -> u64 {
+        self.actors.store_revision()
     }
     /// Advances whenever the camera rotation or position that frame samples read changes.
     pub(crate) fn view_revision(&self) -> u64 {

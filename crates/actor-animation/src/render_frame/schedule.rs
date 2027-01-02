@@ -5,7 +5,7 @@ pub(super) mod lod;
 mod workers;
 
 /// Minimum costly samples before dispatching to the shared pool.
-const MIN_PARALLEL_SAMPLES: usize = 8;
+const MIN_PARALLEL_SAMPLES: usize = 4;
 
 struct Sample<'a> {
     id: u64,
@@ -21,15 +21,21 @@ pub struct PacedSample {
     request: layers::Request,
 }
 
+impl PacedSample {
+    /// The scheduler kept the previous native sample in the same display slot.
+    pub fn held(self) -> bool {
+        self.request == layers::Request::Held
+    }
+}
+
 impl<'a> ActorRenderFrame<'a> {
     /// Paces an actor whose sample waits for [`Self::sample_paced`]. Pace actors nearest first,
     /// queued or not, so a farther one never takes a nearer one's place in a tier. Only players
     /// may reuse recent remote player poses.
     pub fn pace_remote(&mut self, id: u64) -> PacedSample {
         let actors = self.actors;
-        let request = if actors
-            .animated_actor(id)
-            .is_some_and(|actor| matches!(actor.kind(), ActorKind::Player { .. }))
+        let actor = actors.animated_actor(id);
+        let request = if actor.is_some_and(|actor| matches!(actor.kind(), ActorKind::Player { .. }))
         {
             actors
                 .snapshot_revision(id)
@@ -39,13 +45,20 @@ impl<'a> ActorRenderFrame<'a> {
         };
         PacedSample {
             id,
-            request: self.pace(id, request),
+            request: self.pacing.as_mut().map_or(request, |pacing| {
+                pacing.request(self.store, actors, id, actor, request)
+            }),
         }
     }
 
     /// Samples actors already paced this frame, in order.
     pub fn sample_paced(&mut self, samples: &[PacedSample]) {
-        self.sample_batch(samples, |sample| sample.id, |_, sample| sample.request);
+        self.sample_batch(
+            samples,
+            |sample| sample.id,
+            |sample| Some(sample.request),
+            |_, sample| sample.request,
+        );
     }
 
     /// Paces and samples remote bodies in one step.
@@ -62,6 +75,7 @@ impl<'a> ActorRenderFrame<'a> {
         self.sample_batch(
             runtime_ids,
             |&id| id,
+            |_| None,
             |frame, &id| frame.pace(id, layers::Request::Layers),
         );
     }
@@ -84,6 +98,7 @@ impl<'a> ActorRenderFrame<'a> {
         &mut self,
         items: &[T],
         id: impl Fn(&T) -> u64,
+        planned: impl Fn(&T) -> Option<layers::Request>,
         paced: impl Fn(&mut Self, &T) -> layers::Request,
     ) {
         if items.len() < MIN_PARALLEL_SAMPLES
@@ -91,8 +106,14 @@ impl<'a> ActorRenderFrame<'a> {
             || rayon::current_num_threads() == 1
             || items
                 .iter()
-                .map(&id)
-                .filter(|id| !self.sampled_layers.contains_key(id) && self.needs_worker(*id))
+                .filter(|item| {
+                    let request = planned(item);
+                    !matches!(
+                        request,
+                        Some(layers::Request::Held | layers::Request::Idle(_))
+                    ) && !self.sampled_layers.contains_key(&id(item))
+                        && self.needs_worker(id(item))
+                })
                 .take(MIN_PARALLEL_SAMPLES)
                 .count()
                 < MIN_PARALLEL_SAMPLES
@@ -134,7 +155,9 @@ impl<'a> ActorRenderFrame<'a> {
             || (samples.len() >= MIN_PARALLEL_SAMPLES
                 && samples
                     .iter()
-                    .filter(|s| self.needs_worker(s.id))
+                    .filter(|s| {
+                        !matches!(s.request, layers::Request::Idle(_)) && self.needs_worker(s.id)
+                    })
                     .take(MIN_PARALLEL_SAMPLES)
                     .count()
                     == MIN_PARALLEL_SAMPLES)
@@ -171,7 +194,8 @@ impl<'a> ActorRenderFrame<'a> {
         FRAME_PASSES_PER_ACTOR * allowance.unwrap_or(MAX_MOLANG_OPS_PER_ACTOR_TICK)
     }
 
-    /// Keeps rigs that only return completed tick layers on the caller's inline path.
+    /// Keep completed ticks and likely cache hits inline. A missed prediction only changes
+    /// who runs the normal sampler, so it cannot skip a changing pose or reorder budget use.
     fn needs_worker(&self, id: u64) -> bool {
         self.actors.animated_actor(id).is_some_and(|actor| {
             self.store

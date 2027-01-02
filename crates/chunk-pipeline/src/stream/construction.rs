@@ -150,6 +150,7 @@ impl WorldStream {
                 urgent_pass_budget: URGENT_PASS_BUDGET,
                 frame_deadline: None,
                 poll_budget: commit_budget::WORLD_POLL_BUDGET,
+                presentation_budget: commit_budget::FAST_PRESENTATION_BUDGET,
                 polling: false,
                 poll_heavy_guarantee: false,
                 worker_service_due: false,

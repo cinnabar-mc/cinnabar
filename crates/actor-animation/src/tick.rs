@@ -3,6 +3,8 @@ use assets::EntityControllerAnimationTarget;
 use protocol_ids::ActorFlag;
 use std::collections::BTreeSet;
 
+pub(super) mod buffers;
+pub(super) use buffers::Scratch;
 pub(super) mod controller;
 pub(super) mod equip;
 pub(super) mod scale;
@@ -431,6 +433,8 @@ pub(super) fn evaluate_state(
     budget: &mut EvalBudget<'_>,
     pass: EvaluationPass,
     inheritance: Option<EvaluationInheritance<'_>>,
+    output: hud::Output<'_>,
+    buffers: &mut buffers::Buffers,
 ) -> Result<EvaluatedState, EvalError> {
     let start_ops = budget.used;
     let advance_clocks = pass != EvaluationPass::Replay;
@@ -481,7 +485,7 @@ pub(super) fn evaluate_state(
         .ok_or(EvalError::Invalid)?;
     let mut variables = replay
         .map_or(&state.variables, |replay| &replay.variables)
-        .clone();
+        .snapshot(&mut buffers.variables);
     let engine = &layout.engine;
     if !replay.map_or(state.initialized, |replay| replay.initialized) {
         for &(slot, value) in &engine.seeded {
@@ -514,60 +518,23 @@ pub(super) fn evaluate_state(
     attachable::apply_context_variables(engine, &mut variables, actor, context, &observed);
     variables.clear_temporaries();
     variables.clear(engine.first_person_item_rotation_factor);
-    let samples_motion = state.motion_sampling.as_ref().is_some_and(|sampling| {
-        actor.is_creeper()
-            || sampling.uses_rotation()
-            || sampling.uses_walk()
-            || state.may_sample_camera
-            || state.samples_swing_poses
-    });
-    let mut render_frame = (pass != EvaluationPass::Effects
+    variables.clear_captured_writes();
+    let full = matches!(output, hud::Output::Full);
+    let samples_motion = full
+        && state.motion_sampling.as_ref().is_some_and(|sampling| {
+            actor.is_creeper()
+                || sampling.uses_rotation()
+                || sampling.uses_walk()
+                || state.may_sample_camera
+                || state.samples_swing_poses
+        });
+    let mut render_frame = (full
+        && pass != EvaluationPass::Effects
         && (state.samples_layers(actor, context)
             || samples_motion
             || (state.samples_swing_poses
                 && (state.local_swing.is_some() || state.remote_swing().is_some()))))
-    .then(|| super::render_frame::FrameState {
-        cache: Default::default(),
-        previous_rotation: if context.is_local_first_person {
-            input
-        } else {
-            state.history.iter().rev().nth(1).copied().unwrap_or(input)
-        },
-        previous_walk: state.history.iter().rev().nth(1).copied().unwrap_or(input),
-        samples_swing_poses: false,
-        selection_effects: evaluation::MolangEffects::default(),
-        retained_pose_effects: evaluation::MolangEffects::default(),
-        motion: super::render_frame::motion_endpoint::MotionEndpointState {
-            samples_camera_poses: false,
-            variables: variables.clone(),
-            sampling: state.motion_sampling.clone(),
-            queries: if samples_motion {
-                state
-                    .motion_sampling
-                    .as_ref()
-                    .unwrap()
-                    .freeze_queries(&evaluator)
-            } else {
-                Vec::new()
-            },
-            actor: (samples_motion && state.motion_sampling.as_ref().unwrap().samples_properties())
-                .then(|| actor.to_shared()),
-            context: context.clone(),
-            input,
-            anim_tick,
-            life_tick,
-            clips: Vec::new(),
-            clocks: Default::default(),
-            controllers: Vec::new(),
-            journal: controller::ControllerJournal::default(),
-            server_effects: evaluation::MolangEffects::default(),
-            clip_event_effects: evaluation::MolangEffects::default(),
-        },
-        previous_motion: None,
-        motion_poses: None,
-        motion_layers: BTreeMap::new(),
-        swelling: [actor.creeper_swell_amount(context.frame_alpha); 2],
-    });
+    .then(|| buffers.frame(state, &evaluator, &variables, samples_motion));
     // The UI evaluations copy what the local world's scripts write.
     if context.is_local
         && !context.is_in_ui
@@ -594,9 +561,8 @@ pub(super) fn evaluate_state(
     }
     let scale = scale::evaluate_model(&evaluator, rig, &mut variables, budget)?;
     set_item_rotation_factor(engine, &mut variables);
-    let mut controllers = topology
-        .map_or(&state.controllers, |replay| &replay.controllers)
-        .clone();
+    let mut controllers = std::mem::take(&mut buffers.controllers);
+    controllers.clone_from(topology.map_or(&state.controllers, |replay| &replay.controllers));
     for controller in &mut controllers {
         controller.active = false;
     }
@@ -627,7 +593,7 @@ pub(super) fn evaluate_state(
         previous_clocks = &reset_clocks;
     }
     let retain_selection = render_frame.is_some();
-    let mut journal = controller::ControllerJournal::new(retain_selection);
+    let mut journal = std::mem::take(&mut buffers.journal).restart(retain_selection);
     let selection_capture = render_frame.as_ref().map(|_| variables.begin_effects());
     let mut weighted_clips = selection::select(
         &evaluator,
@@ -643,12 +609,16 @@ pub(super) fn evaluate_state(
             record: retain_selection,
             expected: 0,
         },
+        std::mem::take(&mut buffers.clips),
         budget,
     )?;
-    let mut server_animations = replay
-        .map_or(&state.server_animations, |replay| &replay.server_animations)
-        .clone();
-    let server_capture = retain_selection.then(|| variables.begin_effects());
+    let mut server_animations = std::mem::take(&mut buffers.server);
+    server_animation::copy_into(
+        replay.map_or(&state.server_animations, |replay| &replay.server_animations),
+        &mut server_animations,
+    );
+    let server_capture =
+        (retain_selection && !server_animations.is_empty()).then(|| variables.begin_effects());
     super::server_animation::select(
         &evaluator,
         &mut variables,
@@ -661,30 +631,33 @@ pub(super) fn evaluate_state(
         &mut weighted_clips,
         budget,
     )?;
-    let server_effects = server_capture
-        .map(|capture| variables.finish_effects(capture))
-        .unwrap_or_default();
+    if let (Some(capture), Some(frame)) = (server_capture, &mut render_frame) {
+        variables.finish_into(capture, &mut frame.motion.server_effects);
+    }
     let mut clip_clocks = if advance_clocks || replay.is_some() {
         super::clock::prepare(
             &evaluator,
             &mut variables,
             Some(previous_clocks),
+            std::mem::take(&mut buffers.clocks),
             &controllers,
             &mut weighted_clips,
             budget,
         )?
     } else {
         super::clock::sample(&evaluator, previous_clocks, &mut weighted_clips, budget)?;
-        previous_clocks.clone()
+        buffers.clocks.copy_from(previous_clocks);
+        std::mem::take(&mut buffers.clocks)
     };
     // A held rig catches up silently, and a replayed culled tick already queued its effects.
     let silent = state.clips.held || (state.culled && replay.is_some());
     if pass == EvaluationPass::Effects {
+        buffers.clips = weighted_clips;
         let clip_effects = super::clip_events::play(
             &evaluator,
             &mut variables,
             &mut clip_clocks,
-            &weighted_clips,
+            &buffers.clips,
             silent,
             budget,
         )?;
@@ -704,8 +677,8 @@ pub(super) fn evaluate_state(
             render_frame: None,
         });
     }
-    if let Some(capture) = selection_capture {
-        render_frame.as_mut().unwrap().selection_effects = variables.finish_effects(capture);
+    if let (Some(capture), Some(frame)) = (selection_capture, &mut render_frame) {
+        variables.finish_into(capture, &mut frame.selection_effects);
     }
     if let Some(frame) = render_frame.as_mut() {
         let inputs = super::render_frame::camera::active_pose_inputs(
@@ -716,9 +689,7 @@ pub(super) fn evaluate_state(
         );
         frame.motion.samples_camera_poses = inputs.camera;
         frame.samples_swing_poses = state.samples_swing_poses && inputs.swing;
-        frame.motion.clips.clone_from(&weighted_clips);
         frame.motion.journal = journal;
-        frame.motion.server_effects = server_effects;
         // Camera frames resample endpoint weights, so camera rigs keep controller history.
         if samples_motion
             && (state.may_sample_camera
@@ -727,7 +698,8 @@ pub(super) fn evaluate_state(
                     .as_ref()
                     .is_some_and(|s| s.samples_clips()))
         {
-            frame.motion.clocks.clone_from(&clip_clocks);
+            buffers.motion_clocks.copy_from(&clip_clocks);
+            frame.motion.clocks = std::mem::take(&mut buffers.motion_clocks);
             frame.motion.controllers.clone_from(&controllers);
         }
     }
@@ -735,7 +707,7 @@ pub(super) fn evaluate_state(
         .as_ref()
         .filter(|frame| !frame.motion.samples_camera_poses)
         .map(|_| variables.begin_effects());
-    let local = pose::sample_clips_reused(
+    let local = pose::sample_clips_into(
         &evaluator,
         &mut variables,
         state.animated_skeleton().0,
@@ -745,10 +717,10 @@ pub(super) fn evaluate_state(
         },
         &weighted_clips,
         budget,
-    )?
-    .into_vec();
-    if let Some(capture) = pose_capture {
-        render_frame.as_mut().unwrap().retained_pose_effects = variables.finish_effects(capture);
+        std::mem::take(&mut buffers.local),
+    )?;
+    if let (Some(capture), Some(frame)) = (pose_capture, &mut render_frame) {
+        variables.finish_into(capture, &mut frame.retained_pose_effects);
     }
     let mut clip_effects = Vec::new();
     if advance_clocks || replay.is_some() {
@@ -761,15 +733,11 @@ pub(super) fn evaluate_state(
             silent,
             budget,
         )?;
-        if let Some(capture) = capture {
-            render_frame.as_mut().unwrap().motion.clip_event_effects =
-                variables.finish_effects(capture);
+        if let (Some(capture), Some(frame)) = (capture, &mut render_frame) {
+            variables.finish_into(capture, &mut frame.motion.clip_event_effects);
         }
     }
-    let mut pose = vec![BoneTransform::default(); state.posed_bones().len()];
-    state
-        .compose_into(&local, &mut pose)
-        .ok_or(EvalError::Invalid)?;
+    let pose = output.compose(state, &local, &mut buffers.pose)?;
     let head_angles = state
         .head_rotation
         .and_then(|_| super::head_rotation::angles(&state.bones, &state.bone_names, &local));
@@ -792,6 +760,7 @@ pub(super) fn evaluate_state(
         &weighted_clips,
         samples_motion.then_some(&mut motion_layers),
         !state.initialized,
+        buffers,
         budget,
     );
     let render = match render {
@@ -812,17 +781,20 @@ pub(super) fn evaluate_state(
         render.as_deref(),
     );
     if samples_motion && let Some(frame) = render_frame.as_mut() {
+        let (_, names, channels) = state.animated_skeleton();
+        state.motion_sampling.as_ref().unwrap().mask_into(
+            assets,
+            names,
+            Some(channels),
+            weighted_clips.iter().copied(),
+            None,
+            &mut buffers.mask,
+        );
         frame.motion_poses = Some(super::render_frame::MotionPoses {
             previous: Vec::new(),
             previous_mask: Vec::new(),
-            current: local,
-            mask: state.motion_sampling.as_ref().unwrap().mask(
-                assets,
-                state.animated_skeleton().1,
-                Some(state.animated_skeleton().2),
-                weighted_clips.iter().copied(),
-                None,
-            ),
+            current: local.into_vec(),
+            mask: std::mem::take(&mut buffers.mask),
         });
         frame.motion_layers = motion_layers
             .into_iter()
@@ -845,6 +817,13 @@ pub(super) fn evaluate_state(
                 )
             })
             .collect();
+    } else if let hud::Output::Menu(menu) = output {
+        *menu = Some(local);
+    }
+    if let Some(frame) = &mut render_frame {
+        frame.motion.clips = weighted_clips;
+    } else {
+        buffers.clips = weighted_clips;
     }
     Ok(EvaluatedState {
         pose,

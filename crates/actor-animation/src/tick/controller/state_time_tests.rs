@@ -155,6 +155,7 @@ fn playback(blending: bool) -> (Vec<WeightedClip>, f32) {
         &evaluator,
         &mut variables,
         None,
+        Default::default(),
         &controllers,
         &mut clips,
         &mut budget,

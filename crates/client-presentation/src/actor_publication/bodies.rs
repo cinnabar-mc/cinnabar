@@ -256,7 +256,7 @@ pub(super) fn sample<'a>(
                         && !java_mode
                         && matches!(actor.kind, protocol::ActorKind::Player { .. })
                         && remote_emote.is_none()
-                        && render_frame.as_ref().is_some_and(|frame| {
+                        && render_frame.as_mut().is_some_and(|frame| {
                             !frame.samples_during_admission(rig.actor.runtime_id)
                         });
                     let mut sample_scale = |rig| {

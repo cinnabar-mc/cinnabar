@@ -239,8 +239,8 @@ impl WorldStream {
         let mut ranked = self.mesh.air_removals.first_columns(view, scan_limit);
         let mut scanned = 0;
         let mut removed = 0;
-        for _ in 0..MAX_PENDING_MESH_QUEUE_WORK_PER_POLL {
-            if removed != 0 && self.poll_budget_exhausted() {
+        for attempt in 0..MAX_PENDING_MESH_QUEUE_WORK_PER_POLL {
+            if attempt != 0 && self.poll_budget_exhausted() {
                 break;
             }
             if self.mesh.mesh_jobs.lanes[MESH_REMOVAL_LANE]

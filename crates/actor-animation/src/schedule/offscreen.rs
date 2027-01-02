@@ -67,8 +67,12 @@ pub(super) fn out_of_view(
         }
     }
     let bounds = crate::actor_culling_bounds(bounds, actor, scale);
-    !view.admits(actor.position(), scale, player, bounds)
-        && !view.admits(actor.previous_position(), scale, player, bounds)
+    let position = actor.position();
+    if view.admits(position, scale, player, bounds) {
+        return false;
+    }
+    let previous = actor.previous_position();
+    previous == position || !view.admits(previous, scale, player, bounds)
 }
 
 /// What a rig outside the view still evaluates; `None` holds all of it, as it does for every rig
@@ -116,4 +120,179 @@ impl Ledger<'_> {
             state.animation_epoch = self.tick;
         }
     }
+}
+
+/// Holds the pose of a rig outside the view. View facts its draws may still read stay live;
+/// the actor's own item facts hold with the pose until the rig animates again.
+pub(super) fn hold_culled(
+    state: &mut ActorRigState,
+    context: &ActorTickContext,
+    advance_history: bool,
+    tick: u64,
+) {
+    state.query_context.combat_visuals = context.combat_visuals;
+    state.query_context.camera_rotation = context.camera_rotation;
+    state.query_context.camera_position = context.camera_position;
+    state.culled = true;
+    if advance_history {
+        hold_pose_history(state);
+    }
+    state.completed_tick = tick;
+}
+
+/// Collapses both interpolation endpoints onto the last committed pose.
+pub(super) fn hold_pose_history(state: &mut ActorRigState) {
+    state.previous.clone_from(&state.current);
+    if let Some(head) = state.head_rotation.as_mut() {
+        head.previous = head.current;
+    }
+    if let Some(frame) = state.render_frame.as_mut() {
+        frame.hold_motion();
+    }
+}
+
+/// Only direct clips with ordinary elapsed clocks can miss a pose without skipping
+/// a controller transition, an authored clock update or a scheduled effect.
+fn pose_only(state: &ActorRigState, assets: &RuntimeEntityAssets) -> bool {
+    let rig = &assets.rig_bindings()[state.rig_binding];
+    let geometry = &assets.rig_geometries()[state.geometry_binding];
+    if !state.controllers.is_empty()
+        || geometry.controller_count != 0
+        || !state.server_animations.is_empty()
+        || rig.pre_animation.is_some()
+        || state.may_sample_camera
+        || state.clips.held
+    {
+        return false;
+    }
+    let first = geometry.first_animation as usize;
+    assets.rig_animations()[first..first + geometry.animation_count as usize]
+        .iter()
+        .all(|binding| {
+            let index = state
+                .skin
+                .clips
+                .clip(Some(binding.name))
+                .unwrap_or(binding.clip);
+            let clip = &assets.animation_clips()[index as usize];
+            binding.weight.is_none()
+                && clip.anim_time_update.is_none()
+                && assets.clip_schedule(clip.symbol).is_none()
+        })
+}
+
+/// Motion has already advanced. Require two consecutive comparable visible observations,
+/// including the completed equipment context, before holding a single interpolation endpoint.
+pub(super) fn pace(
+    state: &mut ActorRigState,
+    actor: &dyn AnimatedActor,
+    context: &ActorTickContext,
+    view: &ActorAnimationView,
+    tick: u64,
+    assets: &RuntimeEntityAssets,
+) -> bool {
+    const DISTANCE: f32 = 24.0;
+    let position = actor.position();
+    let squared = position
+        .into_iter()
+        .zip(view.camera)
+        .map(|(p, c)| (p - c) * (p - c))
+        .sum::<f32>();
+    if !state.initialized
+        || state.culled
+        || state.reset_pending
+        || !squared.is_finite()
+        || squared <= DISTANCE * DISTANCE
+        || context.is_local
+        || context.is_local_player
+        || context.is_local_first_person
+        || context.is_riding
+        || context.ridden.is_some()
+        || context.has_player_rider
+        || context.has_rider
+        || context.is_flying
+        || actor.previous_position() != position
+        || actor.velocity() != [0.0; 3]
+        || actor.native_velocity() != [0.0; 3]
+        || !pose_only(state, assets)
+        || actor.hurt_time() != 0
+        || actor.shows_damage()
+        || actor.shake_time() != 0
+        || actor.is_using_item()
+        || actor.is_dead()
+        || actor.is_on_fire()
+        || actor.shows_fire()
+        || actor.creeper_swell_changes()
+        || actor.dragon_flap_phase().is_some()
+        || state.local_swing.is_some()
+        || state.motion.swing_start().is_some()
+        || state.remote_swing().is_some()
+    {
+        return false;
+    }
+    let mut history = state.history.iter().rev();
+    let (Some(now), Some(last)) = (history.next(), history.next()) else {
+        return false;
+    };
+    if now.position_delta != [0.0; 3]
+        || now.move_speed != 0.0
+        || now.item_use_ticks != 0
+        || now.body_yaw != last.body_yaw
+        || now.yaw != last.yaw
+        || now.head_yaw != last.head_yaw
+        || now.pitch != last.pitch
+        || now.on_ground != last.on_ground
+        || now.swim_amount != last.swim_amount
+        || now.arm_height != 1.0
+        || now.off_hand_arm_height != 1.0
+    {
+        return false;
+    }
+    let idle = &mut state.scratch.get().idle;
+    let same = idle.as_ref().is_some_and(|(_, old, _)| {
+        old.metadata() == actor.metadata()
+            && old.int_properties() == actor.int_properties()
+            && old.float_properties() == actor.float_properties()
+            && old.health() == actor.health()
+            && old.fluid() == actor.fluid()
+            && old.player_game_mode() == actor.player_game_mode()
+            && old.render_scale() == actor.render_scale()
+    });
+    if !same {
+        *idle = Some((tick, actor.to_shared(), view.camera));
+        return false;
+    }
+    let (previous, _, camera) = idle.as_mut().unwrap();
+    let consecutive = previous.checked_add(1) == Some(tick) && *previous == state.completed_tick;
+    let moved = *camera != view.camera;
+    *previous = tick;
+    *camera = view.camera;
+    let old = &state.query_context;
+    if !consecutive
+        || moved
+        || actor.runtime_id() & 1 == tick & 1
+        || old.main_hand != context.main_hand
+        || old.off_hand != context.off_hand
+        || old.held_variants != context.held_variants
+        || old.held_item_facts != context.held_item_facts
+        || old.held_custom_tags != context.held_custom_tags
+        || old.main_hand_slot != context.main_hand_slot
+        || old.main_hand_stack_id != context.main_hand_stack_id
+        || old.main_hand_metadata != context.main_hand_metadata
+        || old.armor != context.armor
+        || old.equipment_count != context.equipment_count
+        || old.main_hand_max_use_ticks != context.main_hand_max_use_ticks
+        || old.off_hand_max_use_ticks != context.off_hand_max_use_ticks
+        || old.main_hand_swing_seconds != context.main_hand_swing_seconds
+        || old.main_hand_is_spear != context.main_hand_is_spear
+        || old.hand_charged != context.hand_charged
+        || old.combat_visuals != context.combat_visuals
+        || old.has_cape != context.has_cape
+        || old.world_game_mode != context.world_game_mode
+    {
+        return false;
+    }
+    hold_pose_history(state);
+    state.completed_tick = tick;
+    true
 }

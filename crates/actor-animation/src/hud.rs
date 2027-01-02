@@ -2,8 +2,39 @@
 
 use super::*;
 
+/// Only the world keeps frame replay. A matching menu sample validates paper-doll composition.
+pub(super) enum Output<'a> {
+    Full,
+    Menu(&'a mut Option<pose::PoseBuffer>),
+    PaperDoll(Option<&'a [pose::LocalDelta]>),
+}
+
+impl Output<'_> {
+    /// A different pose still needs composition to reject invalid transforms.
+    pub(super) fn compose(
+        &self,
+        state: &ActorRigState,
+        local: &[pose::LocalDelta],
+        spare: &mut Vec<BoneTransform>,
+    ) -> Result<Vec<BoneTransform>, EvalError> {
+        if let Self::PaperDoll(Some(menu)) = self
+            && menu.len() == local.len()
+            && menu.iter().zip(local).all(|(a, b)| a.same_bits(*b))
+        {
+            return Ok(Vec::new());
+        }
+        let mut pose = std::mem::take(spare);
+        pose.resize(state.posed_bones().len(), BoneTransform::default());
+        state
+            .compose_into(local, &mut pose)
+            .ok_or(EvalError::Invalid)?;
+        Ok(pose)
+    }
+}
+
 #[derive(Debug)]
 pub(super) struct UiAnimationState {
+    scratch: tick::Scratch,
     controllers: Vec<ControllerState>,
     pub(super) server_animations: Vec<server_animation::Controller>,
     clip_clocks: clock::ClipClocks,
@@ -19,6 +50,7 @@ pub(super) struct UiAnimationState {
 impl UiAnimationState {
     /// Lends the HUD's script state to the shared evaluator, preserving the world state.
     fn swap_with(&mut self, state: &mut ActorRigState) {
+        std::mem::swap(&mut self.scratch, &mut state.scratch);
         std::mem::swap(&mut self.controllers, &mut state.controllers);
         std::mem::swap(&mut self.server_animations, &mut state.server_animations);
         std::mem::swap(&mut self.clip_clocks, &mut state.clips.clocks);
@@ -44,6 +76,7 @@ pub(super) fn evaluate(
     tick: u64,
     budget: &mut EvalBudget<'_>,
     advance_clocks: bool,
+    output: Output<'_>,
 ) {
     let existing = if context.is_paperdoll {
         state.paper_doll_animation.take()
@@ -59,6 +92,7 @@ pub(super) fn evaluate(
     });
     let initialize_replay = replay_context.is_some();
     let mut ui = existing.unwrap_or_else(|| UiAnimationState {
+        scratch: Default::default(),
         controllers: state.controllers.clone(),
         server_animations: state.server_animations.clone(),
         clip_clocks: original
@@ -82,6 +116,7 @@ pub(super) fn evaluate(
         ui.variables.import_script_writes(world);
     }
     ui.swap_with(state);
+    let mut scratch = std::mem::take(&mut state.scratch);
     let result = evaluate_state(
         assets,
         layout,
@@ -96,7 +131,10 @@ pub(super) fn evaluate(
             EvaluationPass::Replay
         },
         None,
+        output,
+        scratch.get(),
     );
+    state.scratch = scratch;
     let pose = match result {
         Ok(mut evaluated) => {
             replay::Replay::commit(
@@ -109,7 +147,7 @@ pub(super) fn evaluate(
             );
             state.initialized = true;
             if let Some(render) = evaluated.render {
-                ui.render = render;
+                state.scratch.get().render = std::mem::replace(&mut ui.render, render);
             }
             state.visibility = evaluated.visibility;
             ui.skin_layers = evaluated.skin_layers;
@@ -120,9 +158,14 @@ pub(super) fn evaluate(
     };
     ui.swap_with(state);
     if context.is_paperdoll {
+        if !pose.is_empty() {
+            ui.scratch.get().pose = pose;
+        }
         state.paper_doll_animation = Some(ui);
     } else {
-        state.ui_pose = Some(pose);
+        if let Some(previous) = state.ui_pose.replace(pose) {
+            ui.scratch.get().pose = previous;
+        }
         state.ui_animation = Some(ui);
     }
 }

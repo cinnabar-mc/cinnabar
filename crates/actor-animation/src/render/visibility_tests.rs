@@ -417,6 +417,7 @@ fn visibility_ui_budget_fallback_never_inherits_world_policy() {
             store.completed_tick,
             &mut budget,
             false,
+            hud::Output::Menu(&mut None),
         );
         assert_eq!(state.visibility, world, "world at budget {limit}");
         assert_eq!(
@@ -917,6 +918,17 @@ fn check_armor(
         .unwrap();
     assert_eq!(frame.render[0].color[0], 0.625);
     assert_eq!(&*frame.render[0].hidden_bones, hidden, "frame {items:?}");
+    let actors = HashMap::from([(actor.runtime_id, actor.clone())]);
+    pose::work::take();
+    let visible = ActorRenderFrame::new(store, &actors, [0.0; 2], [0.0; 3], 0.625)
+        .into_layers_reusing(actor.runtime_id, false, true, &mut Vec::new())
+        .unwrap();
+    assert_eq!(visible.visibility, frame.visibility);
+    assert_eq!(
+        pose::work::take(),
+        (0, 0),
+        "unconditional gates for {items:?}"
+    );
 }
 
 #[test]
