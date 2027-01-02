@@ -142,6 +142,7 @@ fn paint_at(
         pointer: None,
         controller: false,
         tooltip: None,
+        bundle: None,
         clocks: &clocks,
         dynamic_renderer: |name| name == "broken_renderer",
         id_aux: &[],

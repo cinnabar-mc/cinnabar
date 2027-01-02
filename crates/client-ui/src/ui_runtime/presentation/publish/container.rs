@@ -6,9 +6,10 @@ use crate::ui_runtime::{
     presentation::{self, UiPresentationRuntime},
 };
 use presentation::{
-    hud_layout::{WindowIcons, WindowText},
+    hud_layout::{TooltipLine, WindowIcons, WindowText},
     inventory_pointer::InventoryScreen,
 };
+use ui_screens::containers::bundle_tooltip::{BundleCell, BundleTooltip};
 
 /// Resolves the active screen after any lectern observation, then captures its text and artwork.
 pub(super) fn capture(
@@ -80,7 +81,7 @@ fn capture_titles(
         .map(|(_, block_entity)| block_entity.to_string());
 }
 
-/// Adds the hovered item's tooltip, mod tooltip lines, and bundle contents in display order.
+/// Adds the hovered item's tooltip and mod tooltip lines, or a bundle's own tooltip.
 fn capture_tooltip(
     player_runtime: &player_state::PlayerState,
     items: &ItemResolver<'_>,
@@ -103,6 +104,26 @@ fn capture_tooltip(
             return;
         }
         let identifier = items.identifier(&stack);
+        let mod_lines = identifier.as_deref().into_iter().flat_map(|identifier| {
+            presentation
+                .mod_ui()
+                .mod_presentation()
+                .tooltip_lines(identifier, stack.metadata)
+                .map(|line| TooltipLine {
+                    text: line.text.clone(),
+                    color: line.color.map(|channel| (channel * 255.).round() as u8),
+                })
+        });
+        if runtime.inventory_ledger(player_runtime).is_bundle(&stack) {
+            window_text.bundle = Some(bundle_tooltip(
+                player_runtime,
+                items,
+                &stack,
+                name.as_deref(),
+                mod_lines,
+            ));
+            return;
+        }
         window_text.tooltip = presentation::inventory_tooltip::tooltip_lines(
             runtime,
             runtime.inventory_ledger(player_runtime),
@@ -110,30 +131,65 @@ fn capture_tooltip(
             identifier.as_deref(),
             name.as_deref(),
         );
-        if let Some(identifier) = identifier.as_deref() {
-            window_text.tooltip.extend(
-                presentation
-                    .mod_ui()
-                    .mod_presentation()
-                    .tooltip_lines(identifier, stack.metadata)
-                    .map(|line| presentation::hud_layout::TooltipLine {
-                        text: line.text.clone(),
-                        color: line.color.map(|channel| (channel * 255.).round() as u8),
-                    }),
-            );
-        }
-        window_text
-            .tooltip
-            .extend(presentation::inventory_tooltip::bundle_lines(
-                runtime.inventory_ledger(player_runtime),
-                &stack,
-                runtime.screen_state().bundle_cell,
-                |held| {
-                    items
-                        .identifier(held)
-                        .map_or_else(|| "?".to_owned(), |id| runtime.localized_item_name(&id))
-                },
-            ));
+        window_text.tooltip.extend(mod_lines);
+    }
+}
+
+/// What the tooltip of the hovered `bundle` shows. Vanilla has no room for `mod_lines`, so they
+/// join the selected stack's name above the box.
+fn bundle_tooltip(
+    player_runtime: &player_state::PlayerState,
+    items: &ItemResolver<'_>,
+    bundle: &protocol::NetworkItemStack,
+    stated_name: Option<&str>,
+    mod_lines: impl Iterator<Item = TooltipLine>,
+) -> BundleTooltip {
+    let runtime = items.runtime;
+    let ledger = runtime.inventory_ledger(player_runtime);
+    let name = |stack: &protocol::NetworkItemStack, stated: Option<&str>| {
+        presentation::inventory_tooltip::name_line(
+            runtime,
+            items.identifier(stack).as_deref(),
+            stack.metadata,
+            stated,
+            &runtime.stack_facts(stack).display,
+        )
+    };
+    let cells: Vec<_> = ledger
+        .bundle_tooltip(bundle)
+        .map(|(index, stack)| BundleCell {
+            index,
+            stack: stack.clone(),
+            icon: items.icon(stack, None),
+            durability: items.durability(stack, None),
+        })
+        .collect();
+    let selected = runtime
+        .screen_state()
+        .bundle_cell
+        .and_then(|selected| cells.iter().find(|cell| cell.index == selected));
+    let caption: Vec<_> = selected
+        .and_then(|cell| name(&cell.stack, None))
+        .into_iter()
+        .chain(mod_lines)
+        .collect();
+    let identifier = items.identifier(bundle);
+    let own_description = identifier.as_deref().and_then(|identifier| {
+        let item = identifier.strip_prefix("minecraft:").unwrap_or(identifier);
+        runtime.translation(&format!("item.{item}.empty.description"))
+    });
+    BundleTooltip {
+        // Native falls back to the untranslated word.
+        name: name(bundle, stated_name).map_or_else(|| "Bundle".to_owned(), |line| line.text),
+        grid: ledger.bundle_grid(bundle),
+        selected: selected.map(|cell| cell.index),
+        cells,
+        caption: presentation::forms::containers::tooltip_text(&caption).unwrap_or_default(),
+        fill: ledger.bundle_fill(bundle),
+        empty_description: own_description
+            .or_else(|| runtime.translation("item.bundle.empty.description"))
+            .map(|text| text.to_string())
+            .unwrap_or_default(),
     }
 }
 
@@ -150,16 +206,15 @@ mod tests {
     use super::*;
     use ui_screens::container_actions::InventoryCellHit;
 
-    /// The list ran oldest first and cut off at eight, so a selection could be out of sight.
     #[test]
-    fn a_bundle_lists_its_newest_stack_first_and_marks_the_selected_one() {
+    fn a_bundle_tooltip_shows_its_newest_stack_first_and_marks_the_selected_one() {
         let mut player = player_state::PlayerState::new(1);
         let mut runtime = crate::test_support::bundle_session(&mut player, &[1, 2, 3]);
         runtime
             .screen_state_mut()
             .set_hover(Some(InventoryCellHit::Player(0)));
         let view = crate::test_support::mini_engine_presentation();
-        let listed = |runtime: &UiRuntime| -> Vec<(String, bool)> {
+        let captured = |runtime: &UiRuntime| {
             let items = ItemResolver {
                 runtime,
                 presentation: &view,
@@ -167,22 +222,23 @@ mod tests {
             };
             let mut window_text = WindowText::default();
             capture_tooltip(&player, &items, &mut window_text);
-            // The first line names the bundle.
-            window_text.tooltip[1..]
-                .iter()
-                .map(|line| (line.text.clone(), line.color == [85, 255, 85, 255]))
-                .collect()
+            // The bundle's own tooltip draws in place of the hover text.
+            assert_eq!(window_text.tooltip, []);
+            window_text.bundle.unwrap()
         };
-        let lines = |selected: Option<usize>| {
-            ["3x ?", "2x ?", "1x ?"]
-                .into_iter()
-                .enumerate()
-                .map(|(row, text)| (text.to_owned(), selected == Some(row)))
-                .collect::<Vec<_>>()
-        };
-        assert_eq!(listed(&runtime), lines(None));
+        let tooltip = captured(&runtime);
+        let cells: Vec<_> = tooltip
+            .cells
+            .iter()
+            .map(|cell| (cell.index, cell.stack.count))
+            .collect();
+        // Three stacks leave the first of four cells blank.
+        assert_eq!(cells, [(1, 3), (2, 2), (3, 1)]);
+        assert_eq!((tooltip.grid.columns, tooltip.grid.rows), (4, 1));
+        assert_eq!(tooltip.fill, (6, 64));
+        assert_eq!((tooltip.selected, tooltip.caption.as_str()), (None, ""));
         runtime.scroll_bundle(&player, [-1.0, -1.0]);
-        assert_eq!(listed(&runtime), lines(Some(1)));
+        assert_eq!(captured(&runtime).selected, Some(2));
     }
 
     #[test]

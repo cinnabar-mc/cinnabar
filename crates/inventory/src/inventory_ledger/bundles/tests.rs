@@ -768,6 +768,112 @@ fn the_wheel_skips_stacks_the_tooltip_has_no_room_for() {
     }
 }
 
+/// The tooltip draws this grid and bar around the stacks it shows.
+#[test]
+fn the_tooltip_grid_counts_hidden_stacks_and_the_weight_held() {
+    // `(stacks, rows, hidden)`: past twelve stacks the last of the three rows' cells counts the rest.
+    for (count, rows, hidden) in [(0, 0, 0), (1, 1, 0), (12, 3, 0), (13, 3, 5), (17, 3, 9)] {
+        let ledger = open_bundle(stacks(count), NetworkItemStack::empty());
+        let bundle = ledger.target_stack(TARGET).unwrap();
+        let grid = BundleGrid {
+            columns: 4,
+            rows,
+            hidden,
+        };
+        assert_eq!(ledger.bundle_grid(bundle), grid, "{count}");
+    }
+    let ledger = open_bundle(
+        vec![stack(DIRT, 81, 10), stack(PEARL, 82, 3)],
+        NetworkItemStack::empty(),
+    );
+    let bundle = ledger.target_stack(TARGET).unwrap();
+    assert_eq!(ledger.bundle_fill(bundle), (22, 64));
+}
+
+/// Vanilla's bundles register without component data, and an empty one carries no contents id.
+#[test]
+fn an_empty_vanilla_bundle_without_component_data_is_a_bundle() {
+    let retail = protocol::vanilla_item_registry();
+    let mut ledger = PlayerInventoryLedger::default();
+    ledger.apply_registry(&ItemRegistryEvent {
+        entries: Arc::clone(&retail),
+    });
+    for (identifier, expected) in [
+        ("minecraft:bundle", true),
+        ("minecraft:light_blue_bundle", true),
+        ("minecraft:dirt", false),
+    ] {
+        let entry = retail
+            .iter()
+            .find(|entry| &*entry.identifier == identifier)
+            .unwrap();
+        assert!(entry.components.is_none(), "{identifier}");
+        let item = stack(entry.network_id, 90, 1);
+        assert_eq!(ledger.is_bundle(&item), expected, "{identifier}");
+    }
+}
+
+/// Dropping these contents would show a filled vanilla bundle as empty.
+#[test]
+fn a_filled_vanilla_bundle_without_component_data_lists_and_weighs_its_stacks() {
+    let retail = protocol::vanilla_item_registry();
+    let id = |identifier: &str| {
+        let entry = retail.iter().find(|entry| &*entry.identifier == identifier);
+        entry.unwrap().network_id
+    };
+    let (bundle, dirt) = (id("minecraft:bundle"), id("minecraft:dirt"));
+    let vanilla = |contents| NetworkItemStack {
+        network_id: bundle,
+        ..bundle_item(90, contents)
+    };
+    let mut ledger = PlayerInventoryLedger::default();
+    ledger.apply_registry(&ItemRegistryEvent {
+        entries: Arc::clone(&retail),
+    });
+    let restated = |contents, slots: Vec<_>, storage_item| {
+        InventoryEvent::Content(InventoryContentEvent {
+            container: ContainerIdentity {
+                window_id: Some(protocol::DYNAMIC_STORAGE_WINDOW_ID),
+                ..dynamic(contents)
+            },
+            slots: slots.into(),
+            storage_item,
+        })
+    };
+    ledger.apply(&restated(9, vec![stack(dirt, 80, 1)], stack(dirt, 90, 1)));
+    assert_eq!(ledger.bundle_contents(9), None);
+
+    let slots = vec![stack(dirt, 80, 3), stack(dirt, 81, 5)];
+    ledger.apply(&restated(7, slots, vanilla(7)));
+    let outer = vanilla(7);
+    let counts = |ledger: &PlayerInventoryLedger| -> Vec<u16> {
+        let shown = ledger.bundle_tooltip(&outer);
+        shown.map(|(_, stack)| stack.count).collect()
+    };
+    assert_eq!(counts(&ledger), [5, 3]);
+    assert_eq!(ledger.bundle_fill(&outer), (8, 64));
+
+    // A bundle inside weighs 4 beside its own contents, and one slot can name it first.
+    ledger.apply(&InventoryEvent::Slot(InventorySlotEvent {
+        identity: SlotIdentity {
+            container: ContainerIdentity {
+                window_id: Some(protocol::DYNAMIC_STORAGE_WINDOW_ID),
+                ..dynamic(8)
+            },
+            slot: 0,
+        },
+        stack: stack(dirt, 82, 10),
+        storage_item: Some(vanilla(8)),
+    }));
+    ledger.apply(&restated(
+        7,
+        vec![stack(dirt, 80, 3), vanilla(8)],
+        vanilla(7),
+    ));
+    assert_eq!(counts(&ledger), [1, 3]);
+    assert_eq!(ledger.bundle_fill(&outer), (17, 64));
+}
+
 /// Leaving the gap open would make later requests name slots the server has already emptied.
 #[test]
 fn taking_the_selected_stack_moves_later_stacks_down_in_the_same_request() {

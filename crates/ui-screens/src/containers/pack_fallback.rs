@@ -34,12 +34,17 @@ impl FailedScreens {
     }
 
     /// Whether the base catalog failed `reference` too, leaving nothing to draw it from.
-    fn exhausted(&self, engine: &FormEngine, reference: &str) -> bool {
+    pub(super) fn exhausted(&self, engine: &FormEngine, reference: &str) -> bool {
         self.contains(self.catalog(engine, reference), reference)
     }
 
     /// Records and logs that the catalog `reference` draws from failed it.
-    fn record(&mut self, engine: &FormEngine, reference: &'static str, error: Option<&PaintError>) {
+    pub(super) fn record(
+        &mut self,
+        engine: &FormEngine,
+        reference: &'static str,
+        error: Option<&PaintError>,
+    ) {
         let catalog = Arc::clone(self.catalog(engine, reference));
         let reason = error.map_or_else(
             || "the screen did not resolve".to_owned(),

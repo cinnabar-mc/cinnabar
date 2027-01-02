@@ -145,6 +145,12 @@ pub enum Fixture {
     CursorDurability {
         controller: bool,
     },
+    /// The survival inventory with the pointer over a bundle of `stacks` stacks.
+    #[cfg(feature = "test-support")]
+    BundleTooltip {
+        stacks: u16,
+        selected: bool,
+    },
     /// Survival recipe-book inputs admitted by the inventory session and wire decoder.
     #[cfg(feature = "test-support")]
     CraftOverlap {

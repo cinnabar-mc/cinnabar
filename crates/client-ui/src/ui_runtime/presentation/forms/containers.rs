@@ -492,11 +492,13 @@ impl UiPresentationRuntime {
         let id_aux = id_aux_icons(&source, &items, |id| self.item_icon(id, 0));
         // The hovered item's full tooltip (name, enchantments, lore) replaces its
         // bound name, so hovering changes no data.
-        let tooltip = runtime
+        let item_hovered = runtime
             .screen_state()
             .hover
-            .filter(|hit| hit.is_item_cell())
-            .and_then(|_| tooltip_text(&window_text.tooltip));
+            .is_some_and(|hit| hit.is_item_cell());
+        let tooltip = item_hovered
+            .then(|| tooltip_text(&window_text.tooltip))
+            .flatten();
         let preview_view = std::cell::Cell::new(None);
         let mut preview = PreviewRenderer {
             pair: self.live_pair_bounds(),
@@ -528,6 +530,7 @@ impl UiPresentationRuntime {
             pointer: runtime.inventory_pointer_gui(),
             controller: runtime.screen_state().controller.position().is_some(),
             tooltip: tooltip.as_deref(),
+            bundle: window_text.bundle.as_ref().filter(|_| item_hovered),
             clocks: &self.time.scene_clock,
             dynamic_renderer: PreviewRenderer::handles,
             id_aux: &id_aux,
@@ -686,7 +689,7 @@ impl UiPresentationRuntime {
 }
 
 /// Tooltip lines as one `#hover_text`, each coloured by its format code.
-pub(super) fn tooltip_text(
+pub(in crate::ui_runtime::presentation) fn tooltip_text(
     lines: &[crate::ui_runtime::presentation::hud_layout::TooltipLine],
 ) -> Option<String> {
     (!lines.is_empty()).then(|| {

@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use ui::IconRef;
 use ui_screens::container_actions::STONECUTTER_CELLS;
+use ui_screens::containers::bundle_tooltip::BundleTooltip;
 
 static EMPTY_FURNACE_ICONS: std::sync::LazyLock<Arc<[Option<IconRef>]>> =
     std::sync::LazyLock::new(|| Arc::from([]));
@@ -68,4 +69,6 @@ pub struct WindowText {
     /// The open block entity's NBT `id` (`Chest`, `Barrel`, …).
     pub block_entity: Option<String>,
     pub tooltip: Vec<TooltipLine>,
+    /// The hovered bundle's tooltip, which shows in place of `tooltip`.
+    pub bundle: Option<BundleTooltip>,
 }

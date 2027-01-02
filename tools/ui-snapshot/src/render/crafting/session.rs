@@ -6,14 +6,18 @@ use inventory::inventory_ledger::{PERSONAL_INVENTORY_WINDOW_TYPE, PLAYER_INVENTO
 use player_state::PlayerState;
 use protocol::{
     ContainerIdentity, ContainerOpenEvent, InventoryAuthority, InventoryContentEvent,
-    InventoryEvent, ItemRegistryEntry, ItemRegistryEvent, ItemRegistryVersion, NetworkItemStack,
-    PlayerGameMode,
+    InventoryEvent, InventorySlotEvent, ItemComponents, ItemRegistryEntry, ItemRegistryEvent,
+    ItemRegistryVersion, NetworkItemStack, PlayerGameMode, SlotIdentity,
     test_support::recipes::{CraftingDataFixture, IngredientFixture, OutputFixture, RecipeFixture},
 };
 
 pub const LOG: i32 = 6;
 pub const PLANKS: i32 = 7;
 pub const FURNACE: i32 = 9;
+pub const BUNDLE: i32 = 10;
+/// The inventory slot [`bundle_player`] keeps its bundle in, and the id of its contents.
+pub const BUNDLE_SLOT: u8 = 12;
+const BUNDLE_ID: u32 = 7;
 const LOG_NAME: &str = "minecraft:oak_log";
 const TAG: &str = "test:wood";
 const OTHER_TAG: &str = "test:other";
@@ -27,7 +31,7 @@ pub struct Item {
 }
 
 /// One source for registry facts, item names and the original palette's item order.
-pub const ITEMS: [Item; 4] = [
+pub const ITEMS: [Item; 5] = [
     Item {
         id: LOG,
         identifier: LOG_NAME,
@@ -56,6 +60,13 @@ pub const ITEMS: [Item; 4] = [
         color: [118, 135, 148],
         tags: &[],
     },
+    Item {
+        id: BUNDLE,
+        identifier: "minecraft:bundle",
+        label: "Fixture bundle",
+        color: [166, 94, 46],
+        tags: &[],
+    },
 ];
 
 /// Admits fixture facts through the owning session, then acknowledges its personal-open request.
@@ -72,10 +83,15 @@ pub fn player(block_identity: i32) -> Result<PlayerState, String> {
                 network_id: item.id,
                 component_based: false,
                 version: ItemRegistryVersion::None,
-                components: None,
+                components: (item.id == BUNDLE).then(|| {
+                    Arc::new(ItemComponents {
+                        storage_container: true,
+                        ..ItemComponents::default()
+                    })
+                }),
                 component_digest: [0; 32],
                 negotiated_max_stack_size: Some(64),
-                canonical_empty_component_data: true,
+                canonical_empty_component_data: item.id != BUNDLE,
                 item_tags: item.tags.iter().map(|tag| Arc::from(*tag)).collect(),
             })
             .collect(),
@@ -156,5 +172,48 @@ pub fn player(block_identity: i32) -> Result<PlayerState, String> {
         .inventory
         .synchronize_crafting_frontier(1, Some((1, 0, Some(3))));
     player.inventory.drain_pending_inventory();
+    Ok(player)
+}
+
+/// [`player`] with a bundle in [`BUNDLE_SLOT`] that holds `stacks` stacks of one to eight items; 15 fill it.
+pub fn bundle_player(stacks: u16) -> Result<PlayerState, String> {
+    let mut player = player(0)?;
+    let mut extra_data = vec![255, 255, 1, 10, 0, 0, 3, 9, 0];
+    extra_data.extend(b"bundle_id");
+    extra_data.extend(BUNDLE_ID.to_le_bytes());
+    extra_data.push(0);
+    let bundle = NetworkItemStack {
+        network_id: BUNDLE,
+        stack_network_id: 201,
+        count: 1,
+        extra_data: extra_data.into(),
+        ..NetworkItemStack::empty()
+    };
+    let contents = (0..stacks)
+        .map(|index| NetworkItemStack {
+            network_id: ITEMS[usize::from(index) % 4].id,
+            stack_network_id: 300 + i32::from(index),
+            count: index % 8 + 1,
+            ..NetworkItemStack::empty()
+        })
+        .collect();
+    let ledger = player.inventory.ledger_mut();
+    ledger.apply(&InventoryEvent::Slot(InventorySlotEvent {
+        identity: SlotIdentity {
+            container: ContainerIdentity::window(0),
+            slot: BUNDLE_SLOT.into(),
+        },
+        stack: bundle.clone(),
+        storage_item: None,
+    }));
+    ledger.apply(&InventoryEvent::Content(InventoryContentEvent {
+        container: ContainerIdentity {
+            window_id: Some(protocol::DYNAMIC_STORAGE_WINDOW_ID),
+            slot_type: Some(protocol::CONTAINER_NAME_DYNAMIC),
+            dynamic_id: Some(BUNDLE_ID),
+        },
+        slots: contents,
+        storage_item: bundle,
+    }));
     Ok(player)
 }

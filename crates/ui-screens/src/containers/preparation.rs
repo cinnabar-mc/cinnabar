@@ -88,7 +88,8 @@ impl ContainerScreen {
         if let Some(pending) = &mut self.preparing {
             pending.invalidate_measurements = true;
         }
-        for cache in [&mut self.cache, &mut self.inventory].into_iter().flatten() {
+        let caches = [&mut self.cache, &mut self.inventory, &mut self.bundle];
+        for cache in caches.into_iter().flatten() {
             cache.invalidate_textures();
         }
     }

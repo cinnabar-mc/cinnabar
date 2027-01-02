@@ -22,6 +22,8 @@ const MAX_BUNDLES: usize = 64;
 const MAX_BUNDLE_SLOTS: usize = 64;
 /// What a full stack weighs, and what a bundle that declares no limit holds.
 const FULL_STACK_WEIGHT: u32 = 64;
+/// What vanilla's own bundles weigh in another bundle, leaving out their contents.
+const NATIVE_BUNDLE_WEIGHT: u32 = 4;
 /// Stacks a tooltip lists for a bundle that declares no number.
 const DEFAULT_VIEWABLE_SLOTS: u32 = 12;
 /// The fewest columns a bundle's tooltip has.
@@ -64,6 +66,20 @@ fn add_items(into: &mut NetworkItemStack, item: &NetworkItemStack, amount: u16, 
     };
     into.count = held + amount;
     into.stack_network_id = request_id;
+}
+
+/// Whether `entry` is one of vanilla's bundles, registered without component data.
+fn is_native_bundle(entry: &protocol::ItemRegistryEntry) -> bool {
+    entry.is_unmodified_native() && assets::facts::is_bundle_item(&entry.identifier)
+}
+
+/// How the tooltip of a bundle lays out its stacks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BundleGrid {
+    pub columns: usize,
+    pub rows: usize,
+    /// Stacks the grid has no room for; its last cell counts them.
+    pub hidden: usize,
 }
 
 /// The columns in the tooltip of a bundle holding `stacks`, and how many of them it shows. Once
@@ -230,14 +246,56 @@ impl PlayerInventoryLedger {
             .rev()
             .filter(|slot| !slots[*slot].is_empty())
             .collect();
-        let viewable = self
-            .negotiated_item_entry(bundle.network_id)
-            .and_then(|entry| entry.components.as_ref()?.storage_viewable_slots)
-            .unwrap_or(DEFAULT_VIEWABLE_SLOTS)
-            .max(1);
-        let (columns, shown) = tooltip_grid(filled.len(), viewable as usize);
+        let (columns, shown) = tooltip_grid(filled.len(), self.viewable_slots(bundle));
         let blanks = (columns - filled.len() % columns) % columns;
         (blanks..).zip(filled).take(shown).collect()
+    }
+
+    /// Whether `stack` is a bundle, even one never filled. Vanilla's own need no component data.
+    #[must_use]
+    pub fn is_bundle(&self, stack: &NetworkItemStack) -> bool {
+        self.negotiated_item_entry(stack.network_id)
+            .is_some_and(|entry| {
+                let components = entry.components.as_ref();
+                components.is_some_and(|components| components.storage_container)
+                    || is_native_bundle(entry)
+            })
+    }
+
+    /// How many stacks the tooltip of `bundle` lists before it counts the rest.
+    fn viewable_slots(&self, bundle: &NetworkItemStack) -> usize {
+        self.negotiated_item_entry(bundle.network_id)
+            .and_then(|entry| entry.components.as_ref()?.storage_viewable_slots)
+            .unwrap_or(DEFAULT_VIEWABLE_SLOTS)
+            .max(1) as usize
+    }
+
+    /// The grid of `bundle`'s tooltip, whose cells [`Self::bundle_tooltip`] fills.
+    #[must_use]
+    pub fn bundle_grid(&self, bundle: &NetworkItemStack) -> BundleGrid {
+        let slots = self.slots_in(bundle);
+        let stacks = slots.iter().filter(|stack| !stack.is_empty()).count();
+        let (columns, shown) = tooltip_grid(stacks, self.viewable_slots(bundle));
+        let hidden = stacks - shown;
+        BundleGrid {
+            columns,
+            rows: (shown + usize::from(hidden > 0)).div_ceil(columns),
+            hidden,
+        }
+    }
+
+    /// The weight `bundle` holds and the most it can hold.
+    #[must_use]
+    pub fn bundle_fill(&self, bundle: &NetworkItemStack) -> (u32, u32) {
+        let held = item_bundle_id(&bundle.extra_data).map_or(0, |id| self.bundle_weight(id));
+        (held, self.weight_limit(bundle))
+    }
+
+    /// The most `bundle` can hold.
+    fn weight_limit(&self, bundle: &NetworkItemStack) -> u32 {
+        self.negotiated_item_entry(bundle.network_id)
+            .and_then(|entry| entry.components.as_ref()?.storage_weight_limit)
+            .unwrap_or(FULL_STACK_WEIGHT)
     }
 
     /// The stacks the tooltip of `bundle` shows, newest first, each with the cell that
@@ -316,6 +374,11 @@ impl PlayerInventoryLedger {
             .and_then(|entry| entry.components.as_ref())
             .filter(|components| components.storage_container)
             .and_then(|components| components.storage_weight_modifier)
+            .or_else(|| {
+                entry
+                    .is_some_and(is_native_bundle)
+                    .then_some(NATIVE_BUNDLE_WEIGHT)
+            })
             .unwrap_or_else(|| {
                 let capacity = entry
                     .and_then(entry_capacity)
@@ -357,9 +420,7 @@ impl PlayerInventoryLedger {
     /// The weight the bundle in `target`, whose contents are `id`, can still take.
     fn bundle_room(&self, target: InventoryTarget, id: u32) -> u32 {
         self.target_stack(target)
-            .and_then(|stack| self.negotiated_item_entry(stack.network_id))
-            .and_then(|entry| entry.components.as_ref()?.storage_weight_limit)
-            .unwrap_or(FULL_STACK_WEIGHT)
+            .map_or(FULL_STACK_WEIGHT, |stack| self.weight_limit(stack))
             .saturating_sub(self.bundle_weight(id))
     }
 

@@ -7,6 +7,11 @@ use ui_engine::{engine::screen::ScreenRegistry, sources::ImageWork, text_metrics
 
 /// Small pack screens that expose the controller's slot bindings.
 fn engine() -> FormEngine {
+    engine_with(|_| ())
+}
+
+/// [`engine`] with what `overlay` adds to its screens.
+fn engine_with(overlay: impl FnOnce(&mut json_ui::Catalog)) -> FormEngine {
     let mut catalog = json_ui::Catalog::default();
     catalog.overlay_text("ui/chest.json", r##"{
         "namespace":"chest","large_chest_screen":{"type":"screen","controls":[
@@ -37,6 +42,23 @@ fn engine() -> FormEngine {
             ]}}
         ]}
     }"##);
+    catalog.overlay_text("ui/gameplay_common.json", r##"{
+        "namespace":"gameplay","bundle_tooltip":{"type":"panel","size":[80,40],"controls":[
+            {"grid":{"type":"grid","size":[80,20],"anchor_from":"top_left","anchor_to":"top_left",
+                "collection_name":"bundle_items","grid_item_template":"gameplay.bundle_slot",
+                "grid_dimension_binding":"#bundle_tooltip_grid_dimensions"}},
+            {"footer":{"type":"label","size":[80,10],"anchor_from":"bottom_left","anchor_to":"bottom_left",
+                "text":"#more_hidden_items_text","bindings":[{"binding_name":"#more_hidden_items_text"}]}}
+        ]},
+        "bundle_slot":{"type":"panel","size":[20,20],"controls":[
+            {"icon":{"type":"custom","renderer":"inventory_item_renderer","size":[20,20],
+                "bindings":[
+                    {"binding_type":"collection","binding_collection_name":"bundle_items",
+                        "binding_name":"#show_bundle_item_slot","binding_name_override":"#visible"},
+                    {"binding_type":"collection","binding_collection_name":"bundle_items",
+                        "binding_name":"#item_renderer_data"}]}}
+        ]}
+    }"##);
     catalog.overlay_text(
         "ui/horse.json",
         r##"{
@@ -49,6 +71,7 @@ fn engine() -> FormEngine {
         ]}
     }"##,
     );
+    overlay(&mut catalog);
     let bytes = assets::encode_ui_catalog([1; 32], &[], &[], &[], &[]).unwrap();
     FormEngine::new(
         Arc::new(assets::RuntimeUiAssets::decode(&bytes).unwrap()),
@@ -90,6 +113,7 @@ impl Inputs {
             pointer: None,
             controller: false,
             tooltip: None,
+            bundle: None,
             clocks: &self.clocks,
             id_aux: &[],
             dynamic_renderer: |_| false,
@@ -129,14 +153,28 @@ fn painter() -> impl FnMut(
     &ContainerFrame<'_>,
     ContainerInput<'_>,
 ) -> (Vec<ui::UiNode>, EngineFrame) {
-    let engine = engine();
+    let mut paint = painter_of(engine());
+    move |screen, source, items, input| paint(screen, source, items, input, 0.0)
+}
+
+/// Paints `engine`'s screens at the given time.
+fn painter_of(
+    engine: impl std::borrow::Borrow<FormEngine>,
+) -> impl FnMut(
+    &mut ContainerScreen,
+    &dyn ContainerSource,
+    &ContainerFrame<'_>,
+    ContainerInput<'_>,
+    f64,
+) -> (Vec<ui::UiNode>, EngineFrame) {
     let font = ui_engine::test_support::fixture_font();
     let mut layouts = ui::TextLayoutCache::new(128, 1024 * 1024);
-    move |screen, source, items, input| {
+    move |screen, source, items, input, now| {
+        let engine = engine.borrow();
         let (mut nodes, mut next) = (Vec::new(), 1);
         let frame = screen
             .paint(
-                &engine,
+                engine,
                 source,
                 items,
                 input,
@@ -153,7 +191,7 @@ fn painter() -> impl FnMut(
                     content: [320.0, 240.0],
                     translate: &|_| None,
                     language: [0; 3],
-                    now: 0.0,
+                    now,
                     nodes: &mut nodes,
                     next: &mut next,
                     renderers: &mut [],
@@ -251,6 +289,247 @@ fn hidden_book_refreshes_offhand_counts_and_armor_nbt() {
         shows_icon(&nodes),
         "the renderer received the enchanted #item_id_aux"
     );
+}
+
+/// The tooltip follows the pointer without another layout, stays on the screen and draws icons.
+#[test]
+fn a_bundle_tooltip_draws_its_icons_at_the_pointer() {
+    use crate::containers::bundle_tooltip::{BundleCell, BundleTooltip};
+    let source = source();
+    let mut screen = ContainerScreen::default();
+    let mut paint = painter();
+    let inputs = Inputs::default();
+    let icon = |x| IconRef {
+        page: 1,
+        color_mask: None,
+        glint: false,
+        uv: [x, 0, x + 1, 1],
+    };
+    let cell = |index, x| BundleCell {
+        index,
+        stack: NetworkItemStack {
+            network_id: 1,
+            count: 1,
+            ..NetworkItemStack::empty()
+        },
+        icon: Some(icon(x)),
+        durability: None,
+    };
+    let mut tooltip = BundleTooltip {
+        name: "Bundle".to_owned(),
+        grid: inventory::inventory_ledger::BundleGrid {
+            columns: 4,
+            rows: 1,
+            hidden: 0,
+        },
+        cells: vec![cell(2, 1), cell(3, 2)],
+        selected: None,
+        caption: String::new(),
+        fill: (2, 64),
+        empty_description: String::new(),
+    };
+    let mut corners = |screen: &mut ContainerScreen, tooltip: &BundleTooltip, pointer| {
+        let input = ContainerInput {
+            pointer: Some(pointer),
+            bundle: Some(tooltip),
+            ..inputs.input(ScreenLayout::Personal { book: false })
+        };
+        let (nodes, frame) = paint(screen, &source, &inputs.items(), input);
+        [1, 2].map(|x| {
+            let drawn = nodes
+                .iter()
+                .find(|node| node.visual() == &icon(x).visual([255; 4]))?;
+            let [left, top] = [drawn.bounds().min().x(), drawn.bounds().min().y()];
+            Some([left / frame.scale, top / frame.scale])
+        })
+    };
+    let at = |x: f32, y| [Some([x + 40.0, y]), Some([x + 60.0, y])];
+    assert_eq!(
+        corners(&mut screen, &tooltip, [100.0, 50.0]),
+        at(100.0, 50.0)
+    );
+    assert_eq!(
+        corners(&mut screen, &tooltip, [120.5, 60.5]),
+        at(120.0, 60.0)
+    );
+    // The 80 by 40 box moves back inside the 320 by 240 screen.
+    assert_eq!(
+        corners(&mut screen, &tooltip, [319.0, 239.0]),
+        at(240.0, 200.0)
+    );
+    assert_eq!(screen.bundle.as_ref().unwrap().layouts, 1);
+    tooltip.selected = Some(3);
+    corners(&mut screen, &tooltip, [100.0, 50.0]);
+    assert_eq!(screen.bundle.as_ref().unwrap().layouts, 2);
+
+    screen.hide_item_tooltip = Some(true);
+    assert_eq!(corners(&mut screen, &tooltip, [100.0, 50.0]), [None, None]);
+}
+
+/// A bundle's tooltip whose last cell shows `icon`.
+fn one_icon_tooltip(icon: IconRef) -> bundle_tooltip::BundleTooltip {
+    use crate::containers::bundle_tooltip::{BundleCell, BundleTooltip};
+    BundleTooltip {
+        name: "Bundle".to_owned(),
+        grid: inventory::inventory_ledger::BundleGrid {
+            columns: 4,
+            rows: 1,
+            hidden: 0,
+        },
+        cells: vec![BundleCell {
+            index: 3,
+            stack: NetworkItemStack {
+                network_id: 1,
+                count: 1,
+                ..NetworkItemStack::empty()
+            },
+            icon: Some(icon),
+            durability: None,
+        }],
+        selected: None,
+        caption: String::new(),
+        fill: (1, 64),
+        empty_description: String::new(),
+    }
+}
+
+/// What a panel holds is sized from it, so the tooltip must be laid out again as a pack grows the
+/// panel from nothing, though its data and the pointer stay the same. Frames are painted only when
+/// the host would paint them: when the tooltip changed or the last paint no longer holds.
+#[test]
+fn a_bundle_tooltip_follows_its_size_animations() {
+    use crate::containers::bundle_tooltip::BundleTooltip;
+    let engine = engine_with(|catalog| {
+        catalog.overlay_text(
+            "ui/gameplay_common.json",
+            r##"{"namespace":"gameplay","bundle_slot":{"type":"panel","size":[20,20],"controls":[
+                {"grown":{"type":"panel",
+                    "size":{"anim_type":"size","from":[0,0],"to":[20,20],"duration":1},"controls":[
+                    {"icon":{"type":"custom","renderer":"inventory_item_renderer","size":["100%","100%"],
+                        "bindings":[{"binding_type":"collection","binding_collection_name":"bundle_items",
+                            "binding_name":"#item_renderer_data"}]}}
+                ]}}
+            ]}}"##,
+        );
+    });
+    let icon = IconRef {
+        page: 1,
+        color_mask: None,
+        glint: false,
+        uv: [1, 0, 2, 1],
+    };
+    let mut tooltip = one_icon_tooltip(icon);
+    let (source, inputs) = (source(), Inputs::default());
+    let (mut screen, mut paint) = (ContainerScreen::default(), painter_of(&engine));
+    let mut width = |tooltip: &BundleTooltip, changed: bool, now| {
+        if !changed
+            && screen
+                .retained_paint()
+                .is_some_and(|paint| engine.repeat_retained(paint, now))
+        {
+            engine.animator().end_frame();
+            return None;
+        }
+        let input = ContainerInput {
+            pointer: Some([100.0, 50.0]),
+            bundle: Some(tooltip),
+            ..inputs.input(ScreenLayout::Personal { book: false })
+        };
+        let (nodes, frame) = paint(&mut screen, &source, &inputs.items(), input, now);
+        let drawn = nodes
+            .iter()
+            .find(|node| node.visual() == &icon.visual([255; 4]));
+        Some(drawn.map_or(0.0, |drawn| {
+            (drawn.bounds().max().x() - drawn.bounds().min().x()) / frame.scale
+        }))
+    };
+    let mut grows_from = |tooltip: &BundleTooltip, start: f64| {
+        width(tooltip, true, start);
+        assert_eq!(
+            [0.5, 1.0, 1.5].map(|after| width(tooltip, false, start + after)),
+            [Some(10.0), Some(20.0), None],
+            "from {start}"
+        );
+    };
+    grows_from(&tooltip, 0.0);
+    // A cell that appears over the settled screen grows too.
+    tooltip.grid.rows = 2;
+    tooltip.cells[0].index = 7;
+    grows_from(&tooltip, 2.0);
+}
+
+/// A pack's animation may remove what it animates; the paint after its last one leaves it out.
+#[test]
+fn a_bundle_tooltip_drops_what_its_animations_destroy() {
+    let engine = engine_with(|catalog| {
+        catalog.overlay_text(
+            "ui/gameplay_common.json",
+            r##"{"namespace":"gameplay","bundle_slot":{"type":"panel","size":[20,20],"controls":[
+                {"icon":{"type":"custom","renderer":"inventory_item_renderer","size":[20,20],
+                    "alpha":{"anim_type":"alpha","from":1,"to":1,"duration":1,"destroy_at_end":"icon"},
+                    "bindings":[{"binding_type":"collection","binding_collection_name":"bundle_items",
+                        "binding_name":"#item_renderer_data"}]}}
+            ]}}"##,
+        );
+    });
+    let icon = IconRef {
+        page: 1,
+        color_mask: None,
+        glint: false,
+        uv: [1, 0, 2, 1],
+    };
+    let tooltip = one_icon_tooltip(icon);
+    let (source, inputs) = (source(), Inputs::default());
+    let (mut screen, mut paint) = (ContainerScreen::default(), painter_of(engine));
+    let shown = [0.0, 0.5, 1.0, 1.5].map(|now| {
+        let input = ContainerInput {
+            pointer: Some([100.0, 50.0]),
+            bundle: Some(&tooltip),
+            ..inputs.input(ScreenLayout::Personal { book: false })
+        };
+        let (nodes, _) = paint(&mut screen, &source, &inputs.items(), input, now);
+        nodes
+            .iter()
+            .any(|node| node.visual() == &icon.visual([255; 4]))
+    });
+    assert_eq!(shown, [true, true, true, false]);
+}
+
+#[test]
+fn a_bundle_is_full_only_at_its_limit() {
+    let engine = engine_with(|catalog| {
+        catalog.overlay_text(
+            "ui/gameplay_common.json",
+            r##"{"namespace":"gameplay","bundle_slot":{"type":"panel","size":[20,20],"controls":[
+                {"icon":{"type":"custom","renderer":"inventory_item_renderer","size":[20,20],"bindings":[
+                    {"binding_type":"collection","binding_collection_name":"bundle_items",
+                        "binding_name":"#item_renderer_data"},
+                    {"binding_name":"#is_selected_bundle_full","binding_name_override":"#visible"}]}}
+            ]}}"##,
+        );
+    });
+    let icon = IconRef {
+        page: 1,
+        color_mask: None,
+        glint: false,
+        uv: [1, 0, 2, 1],
+    };
+    let mut tooltip = one_icon_tooltip(icon);
+    let (source, inputs) = (source(), Inputs::default());
+    let (mut screen, mut paint) = (ContainerScreen::default(), painter_of(engine));
+    let full = [63, 64, 105].map(|held| {
+        tooltip.fill = (held, 64);
+        let input = ContainerInput {
+            pointer: Some([100.0, 50.0]),
+            bundle: Some(&tooltip),
+            ..inputs.input(ScreenLayout::Personal { book: false })
+        };
+        let (nodes, _) = paint(&mut screen, &source, &inputs.items(), input, 0.0);
+        nodes
+            .iter()
+            .any(|node| node.visual() == &icon.visual([255; 4]))
+    });
+    assert_eq!(full, [false, true, false]);
 }
 
 /// Stationary and pointer-only frames rebuild no rows. A server correction replaces just one.

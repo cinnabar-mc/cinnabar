@@ -29,6 +29,8 @@ use inventory::inventory_ledger::InventoryTarget;
 const PERSONAL_CRAFT_SLOT: u8 = 28;
 const WORKBENCH_CRAFT_SLOT: u8 = 32;
 mod bindings;
+pub mod bundle_tooltip;
+pub(crate) mod cell_data;
 mod cells;
 mod held_stack;
 #[cfg(test)]
@@ -39,6 +41,7 @@ mod pack_fallback_tests;
 mod preparation;
 pub mod presses;
 mod storage_radio;
+use cell_data::Cells;
 use held_stack::{controller_cursor, held_stack};
 
 /// Which screen the engine drew, for mapping its cells back to ledger targets.
@@ -153,13 +156,17 @@ pub struct ContainerScreen {
     pub hide_item_tooltip: Option<bool>,
     /// The last successful paint's item tooltip before suppression.
     pub item_tooltip: ui::mod_hud::ElementState,
-    /// What `hide_item_tooltip` was when the retained paint, which may hold bound text, ran.
-    painted_hide: Option<bool>,
+    /// What hid the bound hover text when the retained paint, which may hold it, ran.
+    painted_hide: (Option<bool>, bool),
     /// The last container screen's layout, other than the personal inventory.
     cache: Option<ScreenCache>,
     /// The personal inventory's layout, kept apart so other containers never evict it and opening
     /// it stays cheap after [`ContainerScreen::prewarm_inventory`].
     inventory: Option<ScreenCache>,
+    /// The layout of the last hovered bundle's tooltip.
+    bundle: Option<ScreenCache>,
+    /// The animations that layout sampled for the last paint, which holds only while they do.
+    bundle_animation: json_ui::AnimationRecord,
     /// Sources observed by the last closed-inventory preparation.
     prewarmed: Option<preparation::InventoryPreparation>,
     /// At most one closed-screen layout runs in the background.
@@ -193,6 +200,8 @@ pub struct ContainerInput<'a> {
     pub controller: bool,
     /// The hovered item's full tooltip (name, enchantments, lore), which replaces its bound name.
     pub tooltip: Option<&'a str>,
+    /// The hovered bundle's tooltip, which replaces the hover text.
+    pub bundle: Option<&'a bundle_tooltip::BundleTooltip>,
     /// The scene's animation clocks.
     pub clocks: &'a BTreeMap<String, f64>,
     /// Caller renderers whose pixels or side effects cannot be replayed.
@@ -225,6 +234,7 @@ impl ContainerScreen {
             pointer,
             controller,
             tooltip,
+            bundle,
             clocks,
             id_aux,
             dynamic_renderer,
@@ -308,13 +318,30 @@ impl ContainerScreen {
         }
         let icons = &mut self.bindings.icons;
         let base_icons = icons.len();
-        let mut overlay = held_stack(
-            source.player().inventory.ledger().cursor_stack(),
+        let ledger = source.player().inventory.ledger();
+        let (mut overlay, bundle_animation) = bundle
+            .zip(pointer)
+            .map(|(bundle, pointer)| {
+                bundle.nodes(
+                    (&mut self.bundle, &mut self.failed),
+                    engine,
+                    (items, ledger.item_facts()),
+                    icons,
+                    pointer,
+                    (&mut *frame, clocks),
+                )
+            })
+            .unwrap_or_default();
+        let bundle_nodes = overlay.len();
+        // Where the overlay, which the bundle's tooltip starts, follows the screen's own nodes.
+        let overlay_start = std::cell::Cell::new(0);
+        overlay.extend(held_stack(
+            ledger.cursor_stack(),
             items.cursor_icon,
             items.cursor_durability,
             pointer,
             icons,
-        );
+        ));
         overlay.extend(pointer.filter(|_| controller).map(controller_cursor));
         // The search box, anvil name box or book field draws its caret or selection.
         let edit = screen
@@ -324,15 +351,25 @@ impl ContainerScreen {
             .or(screen.book.as_ref().and_then(|book| book.caret))
             .as_ref()
             .map(crate::menu_caret::feedback);
-        let bounds = ui_engine::engine::PaintBounds::default();
-        let hide = self.hide_item_tooltip;
-        let select = |_, node: &json_ui::DrawNode| {
+        // The tooltip's bounds, then those of the hover text a bundle's tooltip replaces.
+        let bounds: [ui_engine::engine::PaintBounds; 2] = Default::default();
+        let hide = (self.hide_item_tooltip, bundle.is_some());
+        let select = |index: usize, node: &json_ui::DrawNode| {
+            let start = overlay_start.get();
+            if (start..start + bundle_nodes).contains(&index) {
+                return Some((0, hide.0?));
+            }
             matches!(&node.draw, json_ui::Draw::Custom { renderer, .. } if renderer == ui_engine::engine::tooltip::RENDERER)
-                .then_some((0, hide?))
+                .then_some(())?;
+            if hide.1 {
+                Some((1, true))
+            } else {
+                Some((0, hide.0?))
+            }
         };
         let art = ScreenArt {
             select_paint: Some(ui_engine::engine::PaintSelection {
-                bounds: std::slice::from_ref(&bounds),
+                bounds: &bounds,
                 select: &select,
             }),
             view: Some(&view),
@@ -373,9 +410,13 @@ impl ContainerScreen {
                     cache, catalog, baseline, reference, &context, &data, &view, root, env, text,
                 )?;
                 let animator = &mut engine.animator();
-                cache.as_mut()?.animate(env, animator, now, Some(clocks))
+                let render = cache.as_mut()?.animate(env, animator, now, Some(clocks));
+                animator.join_layout(&bundle_animation);
+                overlay_start.set(render.as_ref()?.nodes.len());
+                render
             };
             let reusable = self.painted_hide == hide
+                && self.bundle_animation == bundle_animation
                 && self
                     .paint
                     .matches(&icons[..base_icons], id_aux, dynamic_renderer);
@@ -388,12 +429,13 @@ impl ContainerScreen {
             )
         };
         frame.renderers = caller;
+        self.bundle_animation = bundle_animation;
         icons.truncate(base_icons);
         let repainted = self.paint.retained.paints != paints;
         // A replayed paint draws hover text again only under the host's text or an overlay.
         if repainted || tooltip.is_some() || !overlay.is_empty() {
             let px = frame.metrics.scale.get() * ui::FONT_DESIGN_PIXEL_TEXELS as f32;
-            self.item_tooltip = ui::mod_hud::ElementState::from_paint(bounds.get(), px);
+            self.item_tooltip = ui::mod_hud::ElementState::from_paint(bounds[0].get(), px);
             self.painted_hide = hide;
         }
         if repainted {
@@ -701,113 +743,6 @@ impl ScreenCache {
             .map(|(_, _, render)| Arc::clone(render))
     }
 }
-
-/// A stack's hover text as retail 1.26.70 binds it: `§o` for a custom name, a colour code, the
-/// name and `§r`, then each lore line after `\n§5§o`, then `§r§r`. Server packs read lore out of
-/// this text and slice it by byte offset, so the codes count.
-pub(crate) fn hover_text(
-    names: &std::collections::HashMap<(i32, u32), Arc<str>>,
-    stack: &NetworkItemStack,
-) -> String {
-    let custom = protocol::item_custom_name(&stack.extra_data);
-    let italic = if custom.is_some() { "§o" } else { "" };
-    let name = custom.or_else(|| names.get(&(stack.network_id, stack.metadata)).cloned());
-    let display = protocol::item_display(&stack.extra_data);
-    if name.is_none() && display.lore.is_empty() {
-        return String::new();
-    }
-    let color = if protocol::item_has_enchantment_list(&stack.extra_data) {
-        "§b"
-    } else {
-        "§f"
-    };
-    let mut text = format!("{italic}{color}{}§r", name.as_deref().unwrap_or_default());
-    for line in display.lore.iter() {
-        // A label lays out no more than this, so later lines could never show.
-        if text.len() >= ui::UiLimits::MAX_LAYOUT_TEXT_BYTES {
-            break;
-        }
-        text.push_str("\n§5§o");
-        text.push_str(line);
-    }
-    text.push_str("§r§r");
-    text
-}
-
-/// Builds collections with one icon-table entry per cell, keeping later bindings stable.
-struct Cells<'a> {
-    names: &'a std::collections::HashMap<(i32, u32), Arc<str>>,
-    facts: &'a inventory::SessionItemFacts,
-    icons: &'a mut Vec<IconRef>,
-}
-
-impl Cells<'_> {
-    /// Empty cells reserve their index so later slots keep the same bindings.
-    fn reserve_icon(&mut self, icon: Option<IconRef>) {
-        self.icons.push(icon.unwrap_or(IconRef {
-            color_mask: None,
-            page: 0,
-            uv: [0; 4],
-            glint: false,
-        }));
-    }
-
-    fn cell(
-        &mut self,
-        stack: Option<&NetworkItemStack>,
-        icon: Option<IconRef>,
-        durability: Option<f32>,
-    ) -> CollectionItem {
-        let index = self.icons.len();
-        self.reserve_icon(icon);
-        let mut item =
-            CollectionItem::default().with("#item_renderer_data", Scalar::Json(Value::Null));
-        if stack.is_some() && icon.is_some() {
-            item = item.with("#item_renderer_data", Scalar::Num(index as f64));
-        }
-        let count = stack.map_or(0, |stack| stack.count);
-        let hover = stack.map_or_else(String::new, |stack| hover_text(self.names, stack));
-        item.with(
-            "#inventory_stack_count",
-            Scalar::Text(if count > 1 {
-                count.to_string()
-            } else {
-                String::new()
-            }),
-        )
-        .with("#hover_text", Scalar::Text(hover))
-        .with(
-            "#item_id_aux",
-            Scalar::Int(i64::from(
-                stack.map_or(-1, |stack| self.facts.id_aux(stack)),
-            )),
-        )
-        .with("#is_selected_slot", Scalar::Bool(false))
-        // The classic cell art; the controller always answers the background.
-        .with("#container_item_background", Scalar::Int(0))
-        .with("#container_item_modifier", Scalar::Int(0))
-        .with(
-            "#item_durability_visible",
-            Scalar::Bool(durability.is_some()),
-        )
-        .with("#item_durability_total_amount", Scalar::Num(1000.0))
-        .with(
-            "#item_durability_current_amount",
-            Scalar::Num(f64::from(durability.unwrap_or(1.0)) * 1000.0),
-        )
-    }
-}
-
-/// A recipe-book ghost: the missing item on the red cell art.
-fn ghost_cell(item: CollectionItem) -> CollectionItem {
-    item.with(
-        "#container_item_background",
-        Scalar::Int(GHOST_CELL_BACKGROUND),
-    )
-}
-
-/// `#container_item_background` for a cell the selected recipe still needs.
-const GHOST_CELL_BACKGROUND: i64 = 3;
 
 /// The player's main inventory (slots 9 to 35) and hotbar as vanilla's `inventory_items` and
 /// `hotbar_items` rows, reserving an icon entry even for empty cells.

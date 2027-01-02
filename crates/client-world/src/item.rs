@@ -814,7 +814,7 @@ fn registry_record(
     assets: Option<&RuntimeEntityAssets>,
 ) -> CanonicalItemRegistryRecord {
     CanonicalItemRegistryRecord {
-        unmodified_native: use_profile::unmodified_native(entry),
+        unmodified_native: entry.is_unmodified_native(),
         grip: grip::resolve(entry, assets),
         glint: glint::resolve(entry, assets),
         identifier: Arc::clone(&entry.identifier),

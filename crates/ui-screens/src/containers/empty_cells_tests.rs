@@ -101,7 +101,7 @@ fn server_packs_slice_custom_names_after_their_six_byte_prefix() {
         extra_data,
         ..NetworkItemStack::empty()
     };
-    let text = super::hover_text(&Default::default(), &stack);
+    let text = super::cell_data::hover_text(&Default::default(), &stack);
     assert_eq!(text.find("§r§f"), Some(6));
     assert_eq!(text[12..32].trim(), "1500");
     assert_eq!(text[32..38].trim(), "x16");
@@ -130,7 +130,10 @@ fn an_enchantment_list_colours_the_hover_name_even_when_empty() {
             protocol::item_display(&stack.extra_data).enchantments.len(),
             entries.len().min(1)
         );
-        assert_eq!(super::hover_text(&names, &stack), "§bStone§r§r§r");
+        assert_eq!(
+            super::cell_data::hover_text(&names, &stack),
+            "§bStone§r§r§r"
+        );
     }
 }
 
@@ -283,7 +286,7 @@ fn hover_text_stops_once_one_label_is_full() {
         extra_data: extra_data.into(),
         ..NetworkItemStack::empty()
     };
-    let text = super::hover_text(&Default::default(), &stack);
+    let text = super::cell_data::hover_text(&Default::default(), &stack);
     let limit = ui::UiLimits::MAX_LAYOUT_TEXT_BYTES;
     assert!(
         (limit..limit + 5_000).contains(&text.len()),

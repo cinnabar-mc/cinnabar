@@ -17,7 +17,10 @@ use ui_engine::{
 use ui_screens::{
     container_actions::InventoryCellHit,
     container_source::{ContainerFrame, ContainerSource},
-    containers::{ContainerInput, ContainerScreen, ScreenLayout},
+    containers::{
+        ContainerInput, ContainerScreen, ScreenLayout,
+        bundle_tooltip::{BundleCell, BundleTooltip},
+    },
     inventory_capture::{capture_contents, capture_decorations},
 };
 
@@ -95,6 +98,7 @@ pub fn paint(
         None,
         None,
         false,
+        None,
         frame,
     )?;
     let pointer = first
@@ -129,6 +133,7 @@ pub fn paint(
         Some(pointer),
         None,
         false,
+        None,
         frame,
     )?;
     if selected {
@@ -162,6 +167,7 @@ pub fn paint(
             Some(pointer),
             None,
             false,
+            None,
             frame,
         )?;
     }
@@ -192,6 +198,88 @@ pub fn paint_cursor(
         Some([260.0, 150.0]),
         Some(0.5),
         controller,
+        None,
+        frame,
+    )?;
+    Ok(())
+}
+
+/// Hovers a bundle of `stacks` stacks through its drawn cell, optionally with a stack selected.
+pub fn paint_bundle(
+    engine: &FormEngine,
+    lang: &RuntimeLangCatalog,
+    icons: &[IconRef; session::ITEMS.len()],
+    (stacks, selected): (u16, bool),
+    frame: &mut PaintFrame<'_>,
+) -> Result<(), Error> {
+    let player = session::bundle_player(stacks)?;
+    let ledger = player.inventory.ledger();
+    let bundle = ledger
+        .displayed_stack(session::BUNDLE_SLOT)
+        .ok_or_else(|| Error::Invalid("bundle fixture lost its bundle".into()))?;
+    let item = |stack: &protocol::NetworkItemStack| {
+        session::ITEMS
+            .iter()
+            .position(|item| item.id == stack.network_id)
+    };
+    let cells: Vec<_> = ledger
+        .bundle_tooltip(bundle)
+        .map(|(index, stack)| BundleCell {
+            index,
+            stack: stack.clone(),
+            icon: item(stack).map(|index| icons[index]),
+            durability: None,
+        })
+        .collect();
+    let chosen = cells.get(1).filter(|_| selected);
+    let tooltip = BundleTooltip {
+        name: "Bundle".to_owned(),
+        grid: ledger.bundle_grid(bundle),
+        selected: chosen.map(|cell| cell.index),
+        caption: chosen
+            .and_then(|cell| item(&cell.stack))
+            .map(|index| session::ITEMS[index].label.to_owned())
+            .unwrap_or_default(),
+        fill: ledger.bundle_fill(bundle),
+        empty_description: lang
+            .lookup("item.bundle.empty.description")
+            .map(|text| text.to_string())
+            .unwrap_or_default(),
+        cells,
+    };
+    let mut screen = ContainerScreen::default();
+    let first = draw(
+        engine,
+        lang,
+        icons,
+        &player,
+        &mut screen,
+        None,
+        None,
+        None,
+        false,
+        None,
+        frame,
+    )?;
+    let pointer = LAYOUT
+        .cells(&first)
+        .into_iter()
+        .find(|(hit, _)| *hit == InventoryCellHit::Player(session::BUNDLE_SLOT))
+        .map(|(_, point)| point)
+        .ok_or_else(|| Error::Invalid("bundle fixture cell was not drawn".into()))?;
+    frame.nodes.clear();
+    *frame.next = 1;
+    draw(
+        engine,
+        lang,
+        icons,
+        &player,
+        &mut screen,
+        Some(&first),
+        Some(pointer),
+        None,
+        false,
+        Some(&tooltip),
         frame,
     )?;
     Ok(())
@@ -212,6 +300,7 @@ fn draw(
     pointer: Option<[f32; 2]>,
     cursor_durability: Option<f32>,
     controller: bool,
+    bundle: Option<&BundleTooltip>,
     frame: &mut PaintFrame<'_>,
 ) -> Result<EngineFrame, Error> {
     let icon = |stack: &protocol::NetworkItemStack| {
@@ -275,6 +364,8 @@ fn draw(
                 layout: LAYOUT,
                 title: if cursor_durability.is_some() {
                     "Cursor durability"
+                } else if bundle.is_some() {
+                    "Crafting"
                 } else {
                     "Overlapping ingredients"
                 },
@@ -282,6 +373,7 @@ fn draw(
                 pointer,
                 controller,
                 tooltip: None,
+                bundle,
                 clocks: &scrolls,
                 dynamic_renderer: |_| false,
                 id_aux: &[],

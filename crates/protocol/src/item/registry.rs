@@ -31,6 +31,16 @@ pub struct ItemRegistryEntry {
     pub item_tags: Arc<[Arc<str>]>,
 }
 
+impl ItemRegistryEntry {
+    /// Admits a retail identity only when the negotiated payload is canonically empty.
+    #[must_use]
+    pub fn is_unmodified_native(&self) -> bool {
+        !matches!(self.version, ItemRegistryVersion::Unknown(_))
+            && self.canonical_empty_component_data
+            && crate::vanilla_item_capacity(&self.identifier, 0).is_some()
+    }
+}
+
 /// Returns the retail-positive item registry for the pinned Bedrock protocol.
 ///
 /// The compact table contains only entries referenced by the default creative

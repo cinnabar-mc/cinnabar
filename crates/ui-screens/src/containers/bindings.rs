@@ -1,5 +1,6 @@
 //! Container data and icon slots retained separately from the pointer and held stack.
 
+use super::cell_data::ghost_cell;
 use super::*;
 use protocol::WindowKind;
 

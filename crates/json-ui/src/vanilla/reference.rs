@@ -25,6 +25,7 @@ names! {
         DisconnectDisconnectScreen = "disconnect.disconnect_screen",
         EnchantingEnchantingScreen = "enchanting.enchanting_screen",
         FurnaceFurnaceScreen = "furnace.furnace_screen",
+        GameplayBundleTooltip = "gameplay.bundle_tooltip",
         GrindstoneGrindstoneScreen = "grindstone.grindstone_screen",
         HorseHorseScreen = "horse.horse_screen",
         HudChatGridItem = "hud.chat_grid_item",

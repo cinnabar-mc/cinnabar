@@ -62,6 +62,34 @@ from the Mojang bitmap font, but geometry and pitch are applied to the selected
 font's measured widths. Touch/gamepad cursor acquisition and touch-only bottom
 reservation are not claimed complete by this mouse-path fix.
 
+## Bundles
+
+A bundle shows the pack's `gameplay.bundle_tooltip` in place of the hover text. Its layout,
+background and slot art are the pack's; the container controller answers the bindings. The rules
+below were read from the native 1.26.70 controller.
+
+| Binding | Native value |
+| --- | --- |
+| `#show_bundle_tooltip_hover` | A bundle is hovered and the UI profile is not pocket |
+| `#bundle_name`, `#selected_bundle_item_text` | The stack's hover name; `Bundle` when there is none |
+| `#bundle_tooltip_grid_dimensions` | Columns, then rows |
+| `#show_bundle_item_slot` | The cell holds a stack |
+| `#is_selected_bundle_item_slot` | The cell is the selected one |
+| `#is_hidden_items_label` | Stacks are hidden and the cell is the last (columns × rows − 1) |
+| `#more_hidden_items_text` | `+` and the hidden count, empty when none is hidden |
+| `#bundle_weight_bar_ratio` | The free share, (limit − held) / limit, which the bar clips away |
+| `#is_selected_bundle_full` | The held weight equals the limit; an overfull bundle is not full |
+| `#is_selected_bundle_empty` | Nothing is held, or the bundle has no contents |
+| `#bundle_empty_description` | `item.<name>.empty.description`, else `item.bundle.empty.description` |
+
+The selected cell belongs to the hovered slot, not to the bundle in it. Native forgets it when the
+pointer leaves the slot or the slot stops holding a bundle, so a hotbar key that swaps in another
+bundle keeps the cell.
+
+`bundle_tooltip_renderer` places the control at the pointer in GUI pixels, with none of the hover
+text's offset. Cinnabar draws it there and moves it back inside the screen where it would leave it;
+native handling of the edges is unread. Tooltip lines that mods add join the box above the tooltip.
+
 ## Equipment attributes
 
 Equipment tooltips use the pinned language pack's `attribute.modifier.plus.0` and

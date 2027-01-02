@@ -74,6 +74,8 @@ static REGISTRY: LazyLock<ScreenRegistry> = LazyLock::new(|| {
             .screen()
             .0,
     );
+    #[cfg(feature = "test-support")]
+    registry.screen(ui_screens::containers::bundle_tooltip::TOOLTIP);
     ui_screens::hud::register(&mut registry);
     ui_screens::chat_screen::register(&mut registry);
     registry
@@ -232,6 +234,7 @@ fn png_fixture(
         | Fixture::BedrockHotbar { .. }
         | Fixture::CraftOverlap { .. }
         | Fixture::CursorDurability { .. }
+        | Fixture::BundleTooltip { .. }
         | Fixture::FormOverlap
         | Fixture::FormHandoff { .. }
         | Fixture::NpcDialogue
@@ -254,7 +257,9 @@ fn png_fixture(
     #[cfg(feature = "test-support")]
     let craft_icons = matches!(
         &fixture,
-        Fixture::CraftOverlap { .. } | Fixture::CursorDurability { .. }
+        Fixture::CraftOverlap { .. }
+            | Fixture::CursorDurability { .. }
+            | Fixture::BundleTooltip { .. }
     )
     .then(|| crafting::icons(&mut carriers.pages))
     .transpose()?;
@@ -320,6 +325,18 @@ fn png_fixture(
                 &carriers.lang,
                 &craft_icons.unwrap(),
                 controller,
+                &mut frame,
+            )?;
+            add_server_pages(&mut engine, &mut carriers.pages);
+        }
+        #[cfg(feature = "test-support")]
+        Fixture::BundleTooltip { stacks, selected } => {
+            let mut engine = json_engine(&carriers)?;
+            crafting::paint_bundle(
+                &engine,
+                &carriers.lang,
+                &craft_icons.unwrap(),
+                (stacks, selected),
                 &mut frame,
             )?;
             add_server_pages(&mut engine, &mut carriers.pages);
