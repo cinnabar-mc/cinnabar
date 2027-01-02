@@ -449,8 +449,8 @@ fn ground_companion_preserves_native_hud_player() {
     }
 }
 
-/// Where a server pack's HUD `control` draws the player, in GUI pixels at GUI scale 3.
-fn hud_control_frame(ui: &mut UiPresentationRuntime) -> [f32; 4] {
+/// Lays out the gameplay HUD on a 2560x1440 screen at GUI scale 3.
+pub(super) fn hud_nodes(ui: &mut UiPresentationRuntime) -> Vec<UiNode> {
     let mut player = player_state::PlayerState::new(1);
     player
         .facts
@@ -472,6 +472,12 @@ fn hud_control_frame(ui: &mut UiPresentationRuntime) -> [f32; 4] {
         false,
     )
     .unwrap();
+    nodes
+}
+
+/// Where a server pack's HUD control draws the player, in GUI pixels.
+fn hud_control_frame(ui: &mut UiPresentationRuntime) -> [f32; 4] {
+    let nodes = hud_nodes(ui);
     let preview = ui.hud.hud_frame.player_preview.unwrap();
     let drawn = nodes
         .iter()
@@ -487,8 +493,18 @@ fn hud_control_frame(ui: &mut UiPresentationRuntime) -> [f32; 4] {
     [min.x(), min.y(), max.x(), max.y()].map(|edge| edge / 3.)
 }
 
-/// A server draws a HUD compass as a player model layer 1033 model pixels beside a 39-pixel paper
-/// doll left of the screen, so the doll's own scale and origin decide where the compass lands.
+/// A HUD screen whose `renderer` sits in a server compass's control: a 39-pixel doll left of the
+/// screen.
+pub(super) fn compass_screen(renderer: &str) -> String {
+    format!(
+        r#"{{"namespace":"hud","hud_screen":{{"type":"screen","controls":[
+        {{"compass":{{"type":"panel","size":[200,20],"offset":[0,-20],
+            "anchor_from":"top_middle","anchor_to":"top_middle","controls":[
+            {{"doll":{{"type":"custom",{renderer},"size":[39,39],"offset":[-990.5,-5],
+                "anchor_from":"top_middle","anchor_to":"top_middle"}}}}]}}}}]}}}}"#
+    )
+}
+
 #[test]
 fn ground_companion_keeps_a_server_hud_doll_at_its_native_size() {
     use super::super::super::player_preview::{PREVIEW_PIXELS_PER_BLOCK, PREVIEW_WIDTH};
@@ -500,16 +516,7 @@ fn ground_companion_keeps_a_server_hud_doll_at_its_native_size() {
         r#""renderer":"hud_player_renderer""#,
     ] {
         let mut ui = with_companion();
-        super::ui_context_tests::enable_hud_screen(
-            &mut ui,
-            &format!(
-                r#"{{"namespace":"hud","hud_screen":{{"type":"screen","controls":[
-                {{"compass":{{"type":"panel","size":[200,20],"offset":[0,-20],
-                    "anchor_from":"top_middle","anchor_to":"top_middle","controls":[
-                    {{"doll":{{"type":"custom",{renderer},"size":[39,39],"offset":[-990.5,-5],
-                        "anchor_from":"top_middle","anchor_to":"top_middle"}}}}]}}}}]}}}}"#
-            ),
-        );
+        super::ui_context_tests::enable_hud_screen(&mut ui, &compass_screen(renderer));
         let pet = render_model::hats::fixture::ground_companion();
         let mut frames = Vec::new();
         // The same session takes the pet off and puts it back on, over a retained HUD.
@@ -527,19 +534,6 @@ fn ground_companion_keeps_a_server_hud_doll_at_its_native_size() {
         // One model pixel of a 39-pixel doll is one GUI pixel, before the player's own scale.
         let scale = (right - left) / (PREVIEW_WIDTH as f32 / PREVIEW_PIXELS_PER_BLOCK * 16.0);
         assert!((scale - 1.0).abs() < 1e-3, "{renderer}: scale {scale}");
-        // The compass spans model pixels 980.0167..1131.4834 from the doll's centre line.
-        let edge = |x: f32| (left + right) * 0.5 + x * 0.9375 * scale;
-        let (start, end) = (edge(980.0167), edge(1131.4834));
-        let middle = 2560.0 / 3.0 * 0.5;
-        assert!(
-            (end - start - 142.0).abs() < 0.1,
-            "{renderer}: compass size"
-        );
-        assert!(
-            ((start + end) * 0.5 - middle).abs() < 1.0,
-            "{renderer}: compass centre {} on a screen centred at {middle}",
-            (start + end) * 0.5
-        );
     }
 }
 

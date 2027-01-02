@@ -611,6 +611,14 @@ summary = "The live player renderer replaces head orientation without re-evaluat
 closes_when = "Molang sees the screen's look."
 
 [[gap]]
+id = "ui-server-hud-doll-pet"
+kind = "unverified"
+gate = "P5.2-HUD"
+paths = ["crates/client-ui/src/ui_runtime/presentation/forms/hud.rs"]
+summary = "A server pack's HUD doll beside a ground pet matches a Bedrock screenshot offline only, not in a live session."
+closes_when = "A live capture matches Bedrock."
+
+[[gap]]
 id = "ui-mob-effect-screen"
 kind = "unverified"
 gate = "P5.2-HUD"

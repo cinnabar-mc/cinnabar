@@ -118,6 +118,11 @@ fn pack_with_overlay(
         files.push(("textures/entity/overlay.png".into(), png.into_inner()));
     }
     files.extend(extra);
+    compile_pack(files)
+}
+
+/// Compiles a server pack's actor files.
+fn compile_pack(files: Vec<(Box<str>, Vec<u8>)>) -> Arc<assets::SessionEntityPack> {
     let compiled = pack_entity_compiler::compile_actor_pack(files)
         .unwrap()
         .unwrap();
@@ -615,6 +620,117 @@ fn json_hud_live_player_control_publishes_the_captured_item_palette() {
         frame.batches.iter().any(|batch| batch.index_count == 36),
         "the held cube is part of the HUD draw"
     );
+}
+
+/// A server draws its compass as a player layer a thousand model pixels beside an off-screen doll,
+/// so a ground pet must neither move nor resize that doll.
+#[test]
+fn a_server_hud_compass_stays_centred_at_its_size_beside_a_ground_pet() {
+    let layer = |geometry: &str| {
+        serde_json::json!({"geometry":geometry,
+        "materials":[{"*":"Material.default"}],"textures":["Texture.default"]})
+    };
+    let mut png = std::io::Cursor::new(Vec::new());
+    image::RgbaImage::from_pixel(16, 16, image::Rgba([0, 0, 0, 255]))
+        .write_to(&mut png, image::ImageFormat::Png)
+        .unwrap();
+    let json = |value: serde_json::Value| serde_json::to_vec(&value).unwrap();
+    let pack = compile_pack(vec![
+        (
+            "entity/player.json".into(),
+            json(
+                serde_json::json!({"format_version":"1.10.0","minecraft:client_entity":{"description":{
+                    "identifier":"minecraft:player","materials":{"default":"entity_alphatest"},
+                    "textures":{"default":"textures/entity/fixture"},
+                    "geometry":{"default":"geometry.fixture","compass":"geometry.compass"},
+                    "scripts":{"scale":"0.9375"},
+                    "render_controllers":["controller.render.body",
+                        {"controller.render.compass":"variable.is_paperdoll && !query.is_in_ui"}]
+                }}}),
+            ),
+        ),
+        (
+            "models/entity/fixture.geo.json".into(),
+            json(
+                serde_json::json!({"format_version":"1.12.0","minecraft:geometry":[
+                    {"description":{"identifier":"geometry.fixture","texture_width":16,"texture_height":16},"bones":[
+                        {"name":"body","pivot":[0,16,0],"cubes":[{"origin":[-4,8,-2],"size":[8,8,4],"uv":[0,0]}]}]},
+                    {"description":{"identifier":"geometry.compass","texture_width":16,"texture_height":16},"bones":[
+                        {"name":"compass","pivot":[0,0,0],"cubes":[{"origin":[980,0,1],"size":[152,10,0],"uv":[0,0]}]}]}
+                ]}),
+            ),
+        ),
+        (
+            "render_controllers/fixture.json".into(),
+            json(
+                serde_json::json!({"format_version":"1.8.0","render_controllers":{
+            "controller.render.body":layer("Geometry.default"),
+            "controller.render.compass":layer("Geometry.compass")}}),
+            ),
+        ),
+        ("textures/entity/fixture.png".into(), png.into_inner()),
+    ]);
+    let mut stream = tests::player_stream(Arc::clone(&pack.assets), Arc::clone(&pack.assets));
+    stream.advance_actor_interpolation_ticks(1);
+    let mut ui = presentation(pack);
+    ui.set_player_preview_gear([None; 4], None);
+    enable_hud_screen(
+        &mut ui,
+        &super::hud_doll_tests::compass_screen(r#""renderer":"paper_doll_renderer""#),
+    );
+    let pet = render_model::hats::fixture::ground_companion();
+    for cosmetics in [&[][..], &[pet], &[]] {
+        ui.set_preview_cosmetics(cosmetics);
+        ui.capture_hud_player(Some(stream.authority().local_player_ui()), false);
+        let mut nodes = super::hud_doll_tests::hud_nodes(&mut ui);
+        let drawn = 0..nodes.len();
+        ui.apply_gui_models_in(
+            &mut nodes,
+            crate::ui_runtime::presentation::rect(0., 0., 2560., 1440.).unwrap(),
+            ui::SafeArea::ZERO,
+            ui::TextEffects::default(),
+            drawn,
+        );
+        let (mesh, bounds) = nodes
+            .iter()
+            .find_map(|node| match node.visual() {
+                UiVisual::TintedMesh { mesh, .. } => Some((mesh, node.bounds())),
+                _ => None,
+            })
+            .expect("the doll is drawn as a model");
+        let vertices = ui
+            .gui_models
+            .hud_model
+            .lock()
+            .unwrap()
+            .reference_vertices(mesh);
+        // On-screen GUI pixels; the doll's own body lies left of the screen.
+        let along = |axis: usize, min: f32, max: f32| {
+            let on_screen = vertices.iter().filter(|vertex| vertex.position[0] > 1.);
+            let edges = on_screen.map(|vertex| (min + vertex.position[axis] * (max - min)) / 3.);
+            edges.fold([f32::INFINITY, f32::NEG_INFINITY], |[low, high], edge| {
+                [low.min(edge), high.max(edge)]
+            })
+        };
+        let (min, max) = (bounds.min(), bounds.max());
+        let [left, right] = along(0, min.x(), max.x());
+        let [top, bottom] = along(1, min.y(), max.y());
+        let pet = !cosmetics.is_empty();
+        // 152 by 10 model pixels at the player's 0.9375 scale.
+        assert!(
+            (right - left - 142.5).abs() < 0.01,
+            "pet {pet}: width {left}..{right}"
+        );
+        assert!(
+            (bottom - top - 9.375).abs() < 0.01,
+            "pet {pet}: height {top}..{bottom}"
+        );
+        let centre = (left + right) * 0.5 - 2560. / 3. * 0.5;
+        assert!(
+            centre.abs() < 1.,
+            "pet {pet}: {centre} from the screen's centre"
+        );
+    }
 }
 
 #[test]
