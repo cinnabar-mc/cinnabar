@@ -14,7 +14,7 @@ execution. Developer helpers are separate processes, without an OS sandbox; the
 
 The server advertises `cinnabar/extension-offer.json` in an optional resource pack.
 The marker carries an Ed25519 server key and signed offer. The offer binds the
-join destination, deployment revision, expiry, publisher keys, immutable bundle
+join destination, deployment revision, publisher keys, immutable bundle
 digests, HTTPS origins, permission/budget scope and ordinary-client fallback.
 Servers must retain ordinary gameplay when client parts are declined or fail.
 The client currently cannot independently check the pack's optional provenance.
@@ -29,7 +29,7 @@ cannot be replaced by resource packs.
 An accepted resource pack grants no code authority. The client sends Hello only
 after consent, verifies the signed live Accept, then checks/downloads bundles and
 initializes helpers before Ready. Servers must wait for Ready before sending
-application records. Timeout, denial, expiry, revocation or fatal helper failure
+application records. Timeout, denial, revocation or fatal helper failure
 ends extension execution while ordinary gameplay continues.
 
 Trust settings are in `server-experiences.json` under user data. Invalid settings
@@ -235,7 +235,7 @@ preloads a verified bundle. Cache reads rehash bytes; cache entries carry no gra
 For a low-level local-server deployment, supply `-extension-key <seed>`,
 `-extension-audience <host:port>` and `-extension-cxb <dir>` together. The audience
 must exactly match the address players join. The local server advertises a cache-only
-bundle origin; seed each client's cache. Offers expire, so restart at least daily.
+bundle origin; seed each client's cache.
 Paired `mod run` prepares keys, installation and cache automatically.
 
 ## Versions and wire

@@ -75,7 +75,7 @@ fn system_node<M>(graph: &ScheduleGraph, system: impl IntoSystemSet<M>) -> NodeI
         .unwrap()
 }
 
-/// A verified offer whose signed expiry never passes.
+/// A verified offer.
 fn offer() -> VerifiedOffer {
     VerifiedOffer {
         offer: Offer {

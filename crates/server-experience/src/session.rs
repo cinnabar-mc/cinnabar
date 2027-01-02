@@ -189,7 +189,7 @@ impl Session {
         Ok(())
     }
 
-    /// Expires permission without changing the ordinary game connection.
+    /// Ends a handshake that outlasts the timeout, without changing the ordinary game connection.
     pub fn tick(&mut self, now_ms: u64) {
         let expired = match &self.state {
             State::Awaiting(_) => now_ms.saturating_sub(self.started_ms) > NEGOTIATION_TIMEOUT_MS,

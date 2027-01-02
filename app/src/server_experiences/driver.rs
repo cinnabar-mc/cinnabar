@@ -292,7 +292,7 @@ fn drive(
         return;
     }
     // Network writers already mark incoming negotiation and notice changes. Polling the
-    // helper and advancing the expiry clock alone must not invalidate a captured HUD.
+    // helper and advancing the handshake clock alone must not invalidate a captured HUD.
     let received = runtime.is_changed();
     let extension = &mut runtime.bypass_change_detection().session.experiences;
     let before = experience_state(extension);
