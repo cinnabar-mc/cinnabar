@@ -99,6 +99,9 @@ impl TemplateArt {
     }
 }
 
+/// The id vanilla's `text_edit_box` maps its own selection to, which no package declares.
+const EDIT_BOX_SELECTED: &str = "button.text_edit_box_selected";
+
 /// One drawn template: its template, bound data, view state and the vanilla input components
 /// that drive its edit boxes.
 #[derive(Default)]
@@ -349,7 +352,8 @@ impl TemplateScreen {
     }
 
     /// Tracks a left press and returns the control id and collection row of a press released
-    /// over the control it began on, as vanilla buttons fire.
+    /// over the control it began on, as vanilla buttons fire. Selecting an edit box fires nothing
+    /// unless its template maps the select to an action of its own; [`Self::edit`] selects it.
     pub(super) fn press(
         &mut self,
         point: Option<[f32; 2]>,
@@ -372,7 +376,11 @@ impl TemplateScreen {
         }
         let held = self.view.pressed.take()?;
         let region = region.filter(|region| region.key == held)?;
-        Some((region.pressed.clone()?, region.collection_index))
+        let action = region.pressed.clone()?;
+        if region.kind == HitKind::EditBox && action == EDIT_BOX_SELECTED {
+            return None;
+        }
+        Some((action, region.collection_index))
     }
 
     /// Tracks a secondary (right) press and returns the action and collection row of one
