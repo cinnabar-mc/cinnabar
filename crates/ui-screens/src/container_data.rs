@@ -675,7 +675,7 @@ pub(crate) mod banner_tests {
     /// Answers only what the loom bindings read.
     pub(crate) struct LoomSource {
         pub(crate) player: player_state::PlayerState,
-        pub(super) screen: ScreenView<'static>,
+        pub(crate) screen: ScreenView<'static>,
     }
 
     impl ContainerSource for LoomSource {

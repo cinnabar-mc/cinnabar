@@ -443,10 +443,8 @@ fn mount_partial_grid_column_has_no_padded_click_targets() {
         let (_, frame) = paint(&mut screen, &source, &inputs.items(), inputs.input(layout));
         let mut cells: Vec<_> = layout
             .cell_boxes(&frame)
-            .filter_map(|(collection, index, _, [x, y])| {
-                (collection == "container_items")
-                    .then(|| (index, layout.hit(&frame, [x as f32, y as f32])))
-            })
+            .filter(|(collection, ..)| *collection == "container_items")
+            .map(|(_, index, _, [x, y])| (index, layout.hit(&frame, [x as f32, y as f32])))
             .collect();
         cells.sort_unstable_by_key(|(index, _)| *index);
         let expected: Vec<_> = (0..usize::from(shown))
