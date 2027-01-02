@@ -24,6 +24,49 @@ fn system(count: usize) -> ParticleSystem {
 }
 
 #[test]
+fn guarded_cone_matches_the_full_test_and_culling_preserves_live_particles() {
+    let mut view = tests::view();
+    for angle in [0.0, 1.0, std::f32::consts::FRAC_PI_2] {
+        view.half_diagonal = angle;
+        let limit = view.cos_limit();
+        for z in [-128.0, -2.0, 0.0, 2.0, 2.0001, 128.0, 128.01] {
+            for x in [-15.0, 0.0, 15.0] {
+                let relative = [x, 0.0, z];
+                let squared = dot(relative, relative);
+                let expected = !(squared > MAX_DRAW_DISTANCE * MAX_DRAW_DISTANCE
+                    || (squared > 4.0 && dot(relative, view.forward) < limit * squared.sqrt()));
+                assert_eq!(particle_may_draw(&view, limit, relative), expected);
+            }
+        }
+    }
+    let mut culled = system(4);
+    let mut reference = system(4);
+    for position in [[0.0, 0.0, -10.0], [0.0, 0.0, 150.0]] {
+        let hidden = ParticleView {
+            position,
+            ..tests::view()
+        };
+        let draw = culled.build_draw(&hidden, &EmptyWorld);
+        assert!(draw.opaque.is_empty() && draw.blend.is_empty() && draw.add.is_empty());
+        culled.tick(0.02, &EmptyWorld);
+        reference.tick(0.02, &EmptyWorld);
+    }
+    assert_eq!(culled.live_particles(), reference.live_particles());
+    let actual = culled.build_draw(&tests::view(), &EmptyWorld);
+    let expected = reference.build_draw(&tests::view(), &EmptyWorld);
+    for (a, b) in [
+        (actual.opaque, expected.opaque),
+        (actual.add, expected.add),
+        (actual.blend, expected.blend),
+    ] {
+        assert_eq!(
+            bytemuck::cast_slice::<_, u8>(&a),
+            bytemuck::cast_slice::<_, u8>(&b)
+        );
+    }
+}
+
+#[test]
 fn reused_output_matches_fresh_lists_through_count_and_visibility_changes() {
     let mut fresh = system(32);
     let mut reused = system(32);

@@ -384,15 +384,25 @@ impl Emitter {
         boxes: &mut Vec<[f32; 6]>,
         output: &mut Outputs,
     ) {
-        let mut boxes = CollisionBoxes::new(boxes);
-        let def = Arc::clone(&self.def);
-        let local = def.emitter.local_position;
         // Actor-bound emitters keep the actor's water fact rather than their locator's cell.
-        if def.reads_in_water && self.actor_attachment.is_none() {
+        if self.def.reads_in_water && self.actor_attachment.is_none() {
             let fluid = world.fluid(cell(self.pos, self.remainder));
             self.queries.is_in_water = f32::from(fluid == Fluid::Water);
         }
-        let (origin, basis, queries) = (self.pos, self.basis, self.queries.clone());
+        if self.particles.is_empty() {
+            return;
+        }
+        let mut boxes = CollisionBoxes::new(boxes);
+        let def = Arc::clone(&self.def);
+        let local = def.emitter.local_position;
+        let checks_blocks =
+            !def.particle.expire_if_not_in.is_empty() || !def.particle.expire_if_in.is_empty();
+        let has_events = !def.particle.timeline.is_empty()
+            || !def.particle.travel_events.is_empty()
+            || !def.particle.looping_travel_events.is_empty()
+            || !def.particle.expiration_events.is_empty();
+        let mut last_block = None;
+        let (origin, basis, queries) = (self.pos, self.basis, &self.queries);
         let origin_remainder = self.remainder;
         let mut particles = std::mem::take(&mut self.particles);
         // Event names borrow the definition; firing them must not allocate per particle.
@@ -403,9 +413,9 @@ impl Emitter {
             let previously_scanned = std::mem::take(&mut p.loop_scanned);
             p.age += dt;
             p.vars.set(V_PARTICLE_AGE, p.age);
-            eval_curves(&def.curves, &mut p.vars, rng, &queries);
+            eval_curves(&def.curves, &mut p.vars, rng, queries);
             if let Some(update) = &def.particle.per_update {
-                update.eval(&mut p.vars, rng, &queries);
+                update.eval(&mut p.vars, rng, queries);
             }
             let start = exact(p.pos, p.remainder);
             if let Some(DynamicMotion {
@@ -415,8 +425,8 @@ impl Emitter {
                 rotation_drag,
             }) = def.particle.dynamic.as_deref()
             {
-                let acc = eval3(acceleration, &mut p.vars, rng, &queries);
-                let drag = drag.eval(&mut p.vars, rng, &queries);
+                let acc = eval3(acceleration, &mut p.vars, rng, queries);
+                let drag = drag.eval(&mut p.vars, rng, queries);
                 let mut shifts = [0.0f32; 3];
                 for (axis, acceleration) in acc.into_iter().enumerate() {
                     let (velocity, shift) = integrate(p.vel[axis], acceleration, drag, dt);
@@ -427,8 +437,8 @@ impl Emitter {
                     shifts = transform(&basis, shifts);
                 }
                 (p.pos, p.remainder) = offset_exact(p.pos, p.remainder, shifts);
-                let spin_acc = rotation_acceleration.eval(&mut p.vars, rng, &queries);
-                let spin_drag = rotation_drag.eval(&mut p.vars, rng, &queries);
+                let spin_acc = rotation_acceleration.eval(&mut p.vars, rng, queries);
+                let spin_drag = rotation_drag.eval(&mut p.vars, rng, queries);
                 let rate = p.rotation_rate + (spin_acc - spin_drag * p.rotation_rate) * dt;
                 p.rotation_rate = rate;
                 p.rotation += rate * dt;
@@ -440,7 +450,7 @@ impl Emitter {
             }) = def.particle.parametric.as_deref()
             {
                 if let Some(position) = position {
-                    let relative = eval3(position, &mut p.vars, rng, &queries);
+                    let relative = eval3(position, &mut p.vars, rng, queries);
                     (p.pos, p.remainder) = if local {
                         (relative, [0.0; 3])
                     } else {
@@ -448,7 +458,7 @@ impl Emitter {
                     };
                 }
                 if let Some(direction) = direction {
-                    let authored = eval3(direction, &mut p.vars, rng, &queries);
+                    let authored = eval3(direction, &mut p.vars, rng, queries);
                     let authored = if def.emitter.uses_local_velocity() {
                         authored
                     } else {
@@ -465,7 +475,7 @@ impl Emitter {
                     };
                 }
                 if let Some(rotation) = rotation {
-                    p.rotation = rotation.eval(&mut p.vars, rng, &queries);
+                    p.rotation = rotation.eval(&mut p.vars, rng, queries);
                 }
             }
 
@@ -473,21 +483,21 @@ impl Emitter {
                 .particle
                 .expiration
                 .as_ref()
-                .is_some_and(|expression| expression.eval(&mut p.vars, rng, &queries) != 0.0);
+                .is_some_and(|expression| expression.eval(&mut p.vars, rng, queries) != 0.0);
             let mut alive = p.age < p.lifetime && !expired;
             if let Some(collision) = def.particle.collision.as_ref().filter(|_| !local)
-                && collision.enabled.eval(&mut p.vars, rng, &queries) != 0.0
+                && collision.enabled.eval(&mut p.vars, rng, queries) != 0.0
                 && (def.particle.dynamic.is_some() || def.particle.parametric.is_none())
             {
-                let radius = collision.radius.eval(&mut p.vars, rng, &queries).max(0.0);
+                let radius = collision.radius.eval(&mut p.vars, rng, queries).max(0.0);
                 let restitution = collision
                     .restitution
-                    .eval(&mut p.vars, rng, &queries)
+                    .eval(&mut p.vars, rng, queries)
                     .clamp(0.0, 1.0);
                 if let Some(speed) =
                     resolve_collision(p, start, radius, restitution, world, &mut boxes)
                 {
-                    let drag = collision.drag.eval(&mut p.vars, rng, &queries).max(0.0);
+                    let drag = collision.drag.eval(&mut p.vars, rng, queries).max(0.0);
                     let damp = (1.0 - drag * dt).max(0.0);
                     p.vel = p.vel.map(|c| c * damp);
                     for (index, event) in collision.events.iter().enumerate() {
@@ -514,20 +524,6 @@ impl Emitter {
                     }
                 }
             }
-            let (position, remainder) = if local {
-                offset_exact(
-                    origin,
-                    origin_remainder,
-                    def.emitter.world_offset(&basis, p.pos),
-                )
-            } else {
-                (p.pos, p.remainder)
-            };
-            let source = EventSource {
-                position,
-                remainder,
-                velocity: def.emitter.world_velocity(&basis, p.vel),
-            };
             if let Some(plane) = def.particle.kill_plane {
                 let rel = if local {
                     p.pos
@@ -539,26 +535,55 @@ impl Emitter {
                     alive = false;
                 }
             }
-            if alive
-                && (!def.particle.expire_if_not_in.is_empty()
-                    || !def.particle.expire_if_in.is_empty())
-            {
-                let identity = world.block_identity(cell(position, remainder));
-                if !def.particle.expire_if_not_in.is_empty()
-                    && !identity.is_some_and(|id| def.particle.expire_if_not_in.contains(id))
-                {
-                    alive = false;
-                }
-                if identity.is_some_and(|id| def.particle.expire_if_in.contains(id)) {
-                    alive = false;
-                }
+            // Collision events are already queued. Plain particles need no world-space
+            // transform or event source until drawing.
+            if !has_events && !checks_blocks {
+                return alive;
             }
+            let (position, remainder) = if local {
+                offset_exact(
+                    origin,
+                    origin_remainder,
+                    def.emitter.world_offset(&basis, p.pos),
+                )
+            } else {
+                (p.pos, p.remainder)
+            };
+            if alive && checks_blocks {
+                // Siblings share one definition and an immutable world for just this step.
+                let block = cell(position, remainder);
+                alive = match last_block {
+                    Some((previous, survives)) if previous == block => survives,
+                    _ => {
+                        let identity = world.block_identity(block);
+                        let survives = (def.particle.expire_if_not_in.is_empty()
+                            || identity
+                                .is_some_and(|id| def.particle.expire_if_not_in.contains(id)))
+                            && !identity.is_some_and(|id| def.particle.expire_if_in.contains(id));
+                        last_block = Some((block, survives));
+                        survives
+                    }
+                };
+            }
+            if !has_events {
+                return alive;
+            }
+            let source = EventSource {
+                position,
+                remainder,
+                velocity: def.emitter.world_velocity(&basis, p.vel),
+            };
 
-            let end = exact(p.pos, p.remainder);
-            p.travelled += (0..3)
-                .map(|i| (end[i] - start[i]).powi(2))
-                .sum::<f64>()
-                .sqrt() as f32;
+            // Only distance-triggered events consume the accumulated path length.
+            if p.travel_next < def.particle.travel_events.len()
+                || !def.particle.looping_travel_events.is_empty()
+            {
+                let end = exact(p.pos, p.remainder);
+                p.travelled += (0..3)
+                    .map(|i| (end[i] - start[i]).powi(2))
+                    .sum::<f64>()
+                    .sqrt() as f32;
+            }
             while let Some((distance, event)) = def.particle.travel_events.get(p.travel_next) {
                 if *distance > p.travelled {
                     break;

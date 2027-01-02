@@ -10,7 +10,8 @@ pub(super) const MAX_SAMPLES: u32 = NEAR_SAMPLES * 2;
 const NEAR_RADIUS: u32 = 16;
 const FAR_RADIUS: u32 = 32;
 const MAX_MOVING_RADIUS: u32 = 24;
-const SAMPLE_BUDGET_MILLISECONDS: f32 = 0.25;
+/// Client-side target for the next tick. The current plan always runs to completion.
+const SAMPLE_BUDGET: Duration = Duration::from_micros(100);
 const FULL_RATE_THRESHOLD: f32 = 0.95;
 const TELEPORT_DISTANCE: f32 = 88.0;
 const MOVEMENT_SCALE: f32 = 4.640_371_3;
@@ -81,13 +82,13 @@ impl Sampler {
     }
 
     pub fn finish(&mut self, position: [f32; 3], elapsed: Duration) {
-        let elapsed_ms = elapsed.as_secs_f32() * 1000.0;
-        self.sample_count = if elapsed_ms > 0.0 {
-            (SAMPLE_BUDGET_MILLISECONDS / (elapsed_ms / self.sample_count as f32)).ceil() as u32
-        } else {
+        self.sample_count = if elapsed.is_zero() {
             MIN_SAMPLES
-        }
-        .clamp(MIN_SAMPLES, MAX_SAMPLES);
+        } else {
+            (SAMPLE_BUDGET.as_nanos() * u128::from(self.sample_count))
+                .div_ceil(elapsed.as_nanos())
+                .clamp(u128::from(MIN_SAMPLES), u128::from(MAX_SAMPLES)) as u32
+        };
         self.previous_position = position;
     }
 }
