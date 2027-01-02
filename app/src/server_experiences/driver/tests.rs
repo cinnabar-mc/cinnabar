@@ -852,3 +852,29 @@ fn a_session_end_takes_down_the_ended_offers_prompt() {
     assert_eq!(app.world().resource::<ExperienceService>().generation, 2);
     assert!(!surfaces(&app) && !consent_owned(&app));
 }
+
+/// A client without a way to run the mod must not hold the join behind a question about it.
+#[test]
+fn an_offer_this_client_cannot_run_is_never_asked_about() {
+    let client = std::env::current_exe().unwrap();
+    assert!(
+        mod_host::helper::server_runtime_missing(&client).is_some(),
+        "no helper is installed beside the test"
+    );
+    let mut app = join_app(State::Inert);
+    let mut runtime = app.world_mut().resource_mut::<UiRuntimeResource>();
+    let extension = &mut runtime.session.experiences;
+    extension.select_destination("127.0.0.1:19132");
+    extension.marker = Some(std::sync::Arc::from(&b"{}"[..]));
+    app.update();
+
+    let extension = &app
+        .world()
+        .resource::<UiRuntimeResource>()
+        .session
+        .experiences;
+    assert!(extension.handled_marker);
+    assert!(matches!(extension.session.state, State::Disabled));
+    assert!(extension.session.notice.is_none());
+    assert!(!consent_owned(&app));
+}

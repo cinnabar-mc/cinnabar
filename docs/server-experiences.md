@@ -5,10 +5,14 @@ A client part is optional code offered by a server. Build a paired mod with
 [Experience runtime](experience-runtime.md). Personal client mods have
 [separate user grants](modding/src/appendix/personal-mods.md).
 
-Execution currently requires `CINNABAR_DEV_SERVER_EXPERIENCES=1`. Production
-restricted launch is unavailable: consent alone does not enable production
-execution. Developer helpers are separate processes, without an OS sandbox; the
-[restricted helper](#restricted-helper-linux) is not yet used by the client.
+The client runs each part in the [restricted helper](#restricted-helper-linux), a
+separate process in an OS sandbox. Only Linux has that sandbox today. Elsewhere, and
+on a Linux system without the kernel features it needs, the client doesn't ask the
+player and the server shows its ordinary version.
+
+`CINNABAR_DEV_SERVER_EXPERIENCES=1` is for developing parts. It runs the helper on
+every platform **without the OS sandbox** and adds the scene, media and item
+permissions, which are still in development.
 
 ## Delivery and consent
 
@@ -208,9 +212,9 @@ Known gap: the helper can still learn metadata the lockdown does not hide. Path-
 `get_robust_list` reads the robust futex list address of another process of the user, which can
 reveal its memory layout. None of these reads file contents or changes anything.
 
-Production stays unavailable: macOS and Windows have no restricted launch, the Linux launch has
-not had the independent security review the gate requires, and the client does not call it.
-Wasmtime and native decoders remain attack surfaces.
+macOS and Windows have no restricted launch, so server mods don't run there. The Linux launch has
+not had the independent security review the gate requires. Wasmtime and native decoders remain
+attack surfaces.
 
 ## Bundles and low-level tooling
 

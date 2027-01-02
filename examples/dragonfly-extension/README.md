@@ -19,8 +19,8 @@ GOWORK=off CINNABAR_CXB_BIN="$PWD/target/debug/cinnabar-cxb" go -C examples/drag
 
 Keep the server seed and generated output outside the checkout. The sample signs
 with one development key for convenience; deployments can separate server and
-publisher keys. Use the existing developer execution switch for client parts;
-production execution remains subject to the client's existing policy.
+publisher keys. On Linux the client runs the part as it is; elsewhere it needs the
+developer switch (see `docs/server-experiences.md`).
 
 Join `127.0.0.1:19132`, accept the optional offer, and use `/travel`. Each command
 moves the player into the other world and calls `WorldChanged` after `AddEntity`

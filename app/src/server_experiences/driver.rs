@@ -314,7 +314,15 @@ fn drive(
         && let Some(marker) = extension.marker.take()
     {
         extension.handled_marker = true;
-        if let Some(audience) = &extension.audience {
+        let missing = std::env::current_exe().map_or_else(
+            |error| Some(error.to_string()),
+            |client| mod_host::helper::server_runtime_missing(&client),
+        );
+        if let Some(missing) = missing {
+            // The player can't use the mod, so don't ask; the server shows its ordinary version.
+            extension.session.disable();
+            bevy::log::info!(%missing, "this client can't run the server's mod");
+        } else if let Some(audience) = &extension.audience {
             if service.settings.is_none() {
                 service.settings = Some(Settings::load(&service.settings_path));
             }
@@ -323,20 +331,7 @@ fn drive(
                     .session
                     .discover(&marker, audience, settings, now_ms)
                 {
-                    Ok(true) => {
-                        if std::env::var(server_experience::policy::DEVELOPER_ENV).as_deref()
-                            != Ok("1")
-                            || !std::env::current_exe().is_ok_and(|client| {
-                                mod_host::helper::developer_runtime_available(&client)
-                            })
-                        {
-                            extension.session.disable();
-                            extension.session.notice = Some("Cinnabar: experience helper unavailable; using server fallback. F9: dismiss".into());
-                            network.set_experience_enabled(false);
-                        } else {
-                            persist_trust(&mut service, &mut extension.session);
-                        }
-                    }
+                    Ok(true) => persist_trust(&mut service, &mut extension.session),
                     Ok(false) => {}
                     Err(error) => {
                         extension.session.disable();
@@ -712,14 +707,6 @@ fn advance_runtime(
     let deployment_changed = service.select_deployment(grant);
     if !service.attempted && context.is_some() {
         service.attempted = true;
-        if std::env::var(server_experience::policy::DEVELOPER_ENV).as_deref() != Ok("1") {
-            extension.session.notice = Some(
-                "Cinnabar: restricted runtime unavailable; using server fallback. F9: dismiss"
-                    .into(),
-            );
-            network.set_experience_enabled(false);
-            return Ok(());
-        }
         network.set_experience_enabled(true);
         service.download = Some(server_experience::download::Download::start(
             grant.clone(),
@@ -741,7 +728,7 @@ fn advance_runtime(
             result?,
             context,
             now_ms,
-            &mod_host::helper::developer_executable(&client),
+            &mod_host::helper::helper_executable(&client),
             &mod_host::helper::media_executable(&client),
         )?);
         extension.active = true;

@@ -27,7 +27,7 @@ pub(super) trait Worker: Sized {
 }
 
 impl Worker for Helper {
-    /// Starts the developer helper with the host-selected capabilities.
+    /// Starts the helper with the host-selected capabilities.
     fn spawn(
         executable: &Path,
         bytes: Vec<u8>,
@@ -36,7 +36,7 @@ impl Worker for Helper {
         drawing: mod_host::presentation::Context,
         assets: std::collections::BTreeMap<String, Vec<u8>>,
     ) -> Result<Self> {
-        Self::spawn_developer_with_assets(executable, bytes, owner, capabilities, drawing, assets)
+        Self::spawn_server(executable, bytes, owner, capabilities, drawing, assets)
     }
 
     /// Polls the supervised process without blocking the frame.

@@ -1,11 +1,11 @@
-//! Developer helper supervision; only implemented adapters receive grants.
+//! Helper supervision; only implemented adapters receive grants.
 
 use super::worker::Worker;
 use anyhow::{Result, ensure};
 use mod_host::helper::{CallFailure, Dispatch, Event, FailureKind, Helper, Reply};
 use server_experience::{
     bundle::VerifiedBundle,
-    manifest::{Manifest, Permission, developer_permissions},
+    manifest::{Manifest, Permission, developer_permissions, implemented_permissions},
     negotiation::Grant,
     policy::*,
     rate_limit::{RateClass, RateExceeded, RateLimit},
@@ -681,9 +681,14 @@ fn failed<H>(
 fn capabilities(grant: &Grant, manifest: &Manifest, assets: BTreeSet<String>) -> Capabilities {
     let mut scope = grant.offer.offer.scope.clone();
     scope.permissions = manifest.permissions.clone();
+    let implemented = if mod_host::helper::developer_mode() {
+        developer_permissions()
+    } else {
+        implemented_permissions()
+    };
     scope
         .permissions
-        .retain(|permission| developer_permissions().contains(permission));
+        .retain(|permission| implemented.contains(permission));
     let count = grant.offer.offer.packages.len() as u64;
     scope.memory_bytes = (scope.memory_bytes / count).min(MAX_GUEST_MEMORY);
     scope.gpu_bytes /= count;

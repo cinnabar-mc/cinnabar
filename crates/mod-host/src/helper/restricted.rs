@@ -197,6 +197,12 @@ pub fn missing_feature() -> Option<String> {
         .map(|error| format!("delegated cgroup v2 memory and pids controllers ({error:#})"))
 }
 
+/// Restricted helpers are Linux-only.
+#[cfg(not(target_os = "linux"))]
+pub fn missing_feature() -> Option<String> {
+    Some("a sandbox for server helpers on this platform".into())
+}
+
 /// Whether the calling process's own cgroup already holds it to a helper's memory and task
 /// limits, as inside a helper's cgroup or a tightly limited environment.
 #[cfg(target_os = "linux")]
