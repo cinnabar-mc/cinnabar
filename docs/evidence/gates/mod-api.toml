@@ -3,7 +3,7 @@
 [[area]]
 title = "Retained mod drawing"
 built = "Validated shared geometry, the generic unlit renderer, actor root attachment, client parts, celestial anchoring and one bundle allocation ledger."
-witness = "Headless planet/star-cube rendering and F9 teardown cover the developer path."
+witness = "Headless planet/star-cube rendering and teardown cover the developer path."
 open = ["bone attachment, native output captures and hardware budgets"]
 
 [[area]]

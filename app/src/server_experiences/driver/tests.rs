@@ -311,8 +311,11 @@ fn steady_experience_chrome_preserves_ui_change_ticks() {
     app.update();
     assert_eq!(ticks(&app), updated);
     app.world_mut()
-        .resource_mut::<ButtonInput<KeyCode>>()
-        .press(KeyCode::F9);
+        .resource_mut::<UiRuntimeResource>()
+        .session
+        .experiences
+        .session
+        .disable();
     app.update();
     let revoked = ticks(&app);
     assert_ne!(revoked.0, updated.0);
@@ -740,46 +743,6 @@ fn a_modal_hotbar_key_over_an_inventory_slot_sends_its_swap() {
     assert!(ledger.displayed_stack(9).is_none());
     assert_eq!(ledger.displayed_stack(2).unwrap().count, 32);
     assert!(ledger.pending_batch().unwrap().is_some());
-}
-
-#[test]
-fn turning_server_mods_off_ends_a_download_and_refuses_offers() {
-    use launcher::menu::settings_options::SettingId;
-    let mut app = join_app(State::Downloading(offer()));
-    app.world_mut()
-        .resource_mut::<ExperienceService>()
-        .cache_root = tempfile::tempdir().unwrap().path().into();
-    app.update();
-    assert!(
-        app.world()
-            .resource::<ExperienceService>()
-            .download
-            .is_some()
-    );
-
-    app.world_mut()
-        .resource_mut::<MenuRuntime>()
-        .set_named_option(SettingId::ServerMods, 0);
-    app.update();
-    assert!(
-        app.world()
-            .resource::<ExperienceService>()
-            .download
-            .is_none()
-    );
-
-    let mut runtime = app.world_mut().resource_mut::<UiRuntimeResource>();
-    let extension = &mut runtime.session.experiences;
-    extension.reset();
-    extension.marker = Some(std::sync::Arc::from(&b"{}"[..]));
-    app.update();
-    let extension = &app
-        .world()
-        .resource::<UiRuntimeResource>()
-        .session
-        .experiences;
-    assert!(extension.handled_marker && !extension.holds_world_entry());
-    assert!(matches!(extension.session.state, State::Disabled));
 }
 
 #[test]

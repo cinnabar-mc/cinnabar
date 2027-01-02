@@ -207,8 +207,6 @@ fn modal_presses_reach_only_declared_actions_of_the_open_screen() {
         (modal.bundle, modal.modal.template.as_deref()),
         ("bundle0", Some(SCREEN))
     );
-    let status = live.text().expect("an open screen names the way out");
-    assert!(status.contains("F9"), "{status}");
     assert!(!live.press("bundle0.other", Some(2)));
     assert!(live.press("bundle0.pick", Some(2)));
     live.poll(1, CALLBACK_INTERVAL_MS, true, |_| true).unwrap();
@@ -755,9 +753,7 @@ fn repeated_failures_stop_the_client_part_and_say_so() {
     assert!(instance.helper.is_none() && !instance.busy);
     assert_eq!(
         live.text().as_deref(),
-        Some(
-            "Cinnabar: bundle0 client part stopped after repeated errors. F9: disable server code"
-        )
+        Some("Cinnabar: bundle0 client part stopped after repeated errors.")
     );
     // Its later messages are dropped, and polling goes on.
     receive(&mut live, "bundle0", MAX_GUEST_STRIKES as u64 + 1);
@@ -802,9 +798,7 @@ fn a_failed_start_stops_the_part() {
     assert!(live.instances["bundle0"].helper.is_none());
     assert_eq!(
         live.text().as_deref(),
-        Some(
-            "Cinnabar: bundle0 client part stopped because it failed to start. F9: disable server code"
-        )
+        Some("Cinnabar: bundle0 client part stopped because it failed to start.")
     );
 }
 

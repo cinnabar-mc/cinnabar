@@ -129,10 +129,6 @@ impl Session {
 
     /// Applies only host UI actions; no remote operation can create consent.
     pub fn choose(&mut self, choice: Choice, settings: &mut Settings, now_ms: u64) -> Result<bool> {
-        if choice == Choice::Disable {
-            self.disable();
-            return Ok(false);
-        }
         let State::Offered(offer) = &self.state else {
             return Ok(false);
         };

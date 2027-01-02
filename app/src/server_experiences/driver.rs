@@ -15,7 +15,7 @@ use bevy::{
 use server_experience::{policy::Choice, session::State, trust::Settings};
 use session_scope::{SessionScopeExt, SessionScoped};
 
-use client_extensions::server_experiences::consent::{can_disable, chrome};
+use client_extensions::server_experiences::consent::chrome;
 use client_shell::ui_resources::{UiPresentationResource, UiRuntimeResource};
 #[cfg(test)]
 use client_ui::ui_runtime::{UiRuntime, presentation::UiPresentationRuntime};
@@ -114,7 +114,6 @@ pub(crate) fn configure(app: &mut App) {
             Update,
             (
                 share_items,
-                follow_setting,
                 drive.before(client_state::ExperienceInputSet),
                 modal_hotbar.before(client_state::ExperienceInputSet),
                 present_media.after(client_state::ExperienceInputSet),
@@ -245,20 +244,6 @@ fn modal_hotbar(
                 bevy::log::debug!(?error, ?hit, slot, "modal hotbar swap refused");
             }
         }
-    }
-}
-
-/// Refuses offers and stops a running mod while the player has server mods turned off.
-fn follow_setting(menu: Res<MenuRuntime>, mut runtime: ResMut<UiRuntimeResource>) {
-    use launcher::menu::settings_options::SettingId;
-    let extension = &runtime.session.experiences;
-    let offered = extension.marker.is_some() && !extension.handled_marker;
-    let running = !matches!(extension.session.state, State::Inert | State::Disabled);
-    if (offered || running) && menu.settings_snapshot().0.value(SettingId::ServerMods) == 0 {
-        let extension = &mut runtime.session.experiences;
-        extension.marker = None;
-        extension.handled_marker = true;
-        extension.session.disable();
     }
 }
 
@@ -498,26 +483,23 @@ fn drive(
         buttons.clear();
         keyboard.clear();
     }
-    let choice =
-        if focused && can_disable(&extension.session.state) && keys.just_pressed(KeyCode::F9) {
-            Some(Choice::Disable)
-        } else if focused && prompt {
-            if approval_ready && keys.just_pressed(KeyCode::F6) {
-                Some(Choice::Once)
-            } else if approval_ready && keys.just_pressed(KeyCode::F7) {
-                Some(Choice::Always)
-            } else if keys.just_pressed(KeyCode::F8) {
-                Some(Choice::Never)
-            } else if keys.just_pressed(KeyCode::Escape) {
-                Some(Choice::Cancel)
-            } else if mouse.just_pressed(MouseButton::Left) {
-                cursor.and_then(|point| presentation.mod_ui().experience_choice(point))
-            } else {
-                None
-            }
+    let choice = if focused && prompt {
+        if approval_ready && keys.just_pressed(KeyCode::F6) {
+            Some(Choice::Once)
+        } else if approval_ready && keys.just_pressed(KeyCode::F7) {
+            Some(Choice::Always)
+        } else if keys.just_pressed(KeyCode::F8) {
+            Some(Choice::Never)
+        } else if keys.just_pressed(KeyCode::Escape) {
+            Some(Choice::Cancel)
+        } else if mouse.just_pressed(MouseButton::Left) {
+            cursor.and_then(|point| presentation.mod_ui().experience_choice(point))
         } else {
             None
-        };
+        }
+    } else {
+        None
+    };
     ownership.0 = wants_prompt || choice.is_some() || modal_focus;
     if let Some(choice) = choice {
         let result = service

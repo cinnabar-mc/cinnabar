@@ -21,7 +21,7 @@ needs the developer switch (see `docs/server-experiences.md`).
 
 The build script generates `declared::assets` from the manifest and rejects missing
 files. `Asset::read_range` lets other guests stream larger assets across callbacks.
-The example rebuilds in `epoch()` after a world change; F9 revokes the entire scene.
+The example rebuilds in `epoch()` after a world change; leaving the server removes the entire scene.
 
 The model, colour map and shader were authored for this example. They contain no
 Minecraft pack data or third-party artwork.
