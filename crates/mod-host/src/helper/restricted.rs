@@ -185,12 +185,39 @@ pub fn inherited_descriptors() -> Result<Vec<i32>> {
         .collect())
 }
 
-/// The kernel feature or delegation restricted helpers need and this system lacks, with the
-/// reason, or none.
+/// The [`LIMITS`] entry this process may not grant a helper, as its own hard limit is lower and
+/// raising one needs a privilege.
+#[cfg(target_os = "linux")]
+fn low_limit() -> Option<&'static str> {
+    let low = |resource, needed| {
+        let mut limit = libc::rlimit {
+            rlim_cur: 0,
+            rlim_max: 0,
+        };
+        // SAFETY: getrlimit fills the struct.
+        let read = unsafe { libc::getrlimit(resource, &mut limit) } == 0;
+        read && limit.rlim_max < needed
+    };
+    LIMITS
+        .iter()
+        .find(|(resource, needed)| low(*resource, *needed))
+        .map(|(resource, _)| match *resource {
+            libc::RLIMIT_DATA => "data size",
+            libc::RLIMIT_NOFILE => "open file",
+            libc::RLIMIT_FSIZE => "file size",
+            _ => "process",
+        })
+}
+
+/// The kernel feature, delegation or resource limit restricted helpers need and this system
+/// lacks, with the reason, or none.
 #[cfg(target_os = "linux")]
 pub fn missing_feature() -> Option<String> {
     if let Err(error) = landlock::abi() {
         return Some(format!("kernel feature Landlock ({error})"));
+    }
+    if let Some(name) = low_limit() {
+        return Some(format!("a higher hard {name} resource limit"));
     }
     cgroup::Cgroup::create()
         .err()
@@ -294,6 +321,7 @@ mod tests {
         if std::env::var_os(LAUNCHER).is_none() {
             return;
         }
+        assert_eq!(low_limit(), None);
         let lowered = (DATA_LIMIT_BYTES - 1) as libc::rlim_t;
         let limit = libc::rlimit {
             rlim_cur: lowered,
@@ -301,6 +329,11 @@ mod tests {
         };
         // SAFETY: setrlimit reads the initialized struct.
         assert_eq!(unsafe { libc::setrlimit(libc::RLIMIT_FSIZE, &limit) }, 0);
+        assert_eq!(
+            low_limit(),
+            Some("file size"),
+            "the client learns this before it offers the mod"
+        );
         let mut command = Command::new(std::env::current_exe().unwrap());
         command.args(["--exact", "no-such-test"]);
         contain_expecting(&mut command, std::process::id() as libc::pid_t, None);
