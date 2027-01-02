@@ -13,6 +13,10 @@ pub fn loading_words(stage: ui::LoadingStage, tr: &impl Fn(&str, &str) -> String
             ),
             tr("progressScreen.message.locating", "Locating server"),
         ],
+        ui::LoadingStage::DownloadingMod { received, total } => [
+            "Downloading mod".into(),
+            download_sizes(received, total, tr),
+        ],
         ui::LoadingStage::BuildingTerrain | ui::LoadingStage::ChangingDimension => [
             tr("progressScreen.generating", "Generating World"),
             tr("progressScreen.message.building", "Building terrain"),
@@ -61,7 +65,7 @@ pub fn shown(join: &JoinProgress, tr: &impl Fn(&str, &str) -> String) -> Shown {
             let title = tr("progressScreen.title.downloading", "Downloading packs %1")
                 .replace("%1", &format!("[{done} / {total}]"));
             let size = |bytes| file_size(bytes, tr);
-            let base = format!("[{} / {}]", size(received_bytes), size(total_bytes));
+            let base = download_sizes(received_bytes, total_bytes, tr);
             let message = match (join.bytes_per_sec(), join.eta_secs()) {
                 (Some(rate), Some(eta)) if total_bytes > received_bytes => {
                     let stats = tr("progressScreen.message.downloadStats", "%1/s, %2 left")
@@ -96,6 +100,11 @@ pub fn shown(join: &JoinProgress, tr: &impl Fn(&str, &str) -> String) -> Shown {
     }
 }
 
+/// How much of a download has arrived, as `[received / total]`.
+fn download_sizes(received: u64, total: u64, tr: &impl Fn(&str, &str) -> String) -> String {
+    format!("[{} / {}]", file_size(received, tr), file_size(total, tr))
+}
+
 fn connect_title(kind: JoinKind, tr: &impl Fn(&str, &str) -> String) -> String {
     match kind {
         JoinKind::External => tr(
@@ -127,6 +136,20 @@ mod tests {
     fn words(join: &JoinProgress) -> (String, String) {
         let shown = shown(join, &tr);
         (shown.title, shown.message)
+    }
+
+    #[test]
+    fn a_mod_download_shows_its_sizes_and_share() {
+        let stage = ui::LoadingStage::DownloadingMod {
+            received: MIB,
+            total: 4 * MIB,
+        };
+        assert_eq!(
+            loading_words(stage, &tr),
+            ["Downloading mod", "[1.0MB / 4.0MB]"]
+        );
+        assert_eq!(stage.fraction(), Some(0.25));
+        assert_eq!(ui::LoadingStage::BuildingTerrain.fraction(), None);
     }
 
     const APPLYING: JoinStage = JoinStage::Packs {

@@ -15,13 +15,13 @@ cargo build --locked --release -p experience-space-client --target wasm32-unknow
 
 Use `cinnabar-cxb build` with this directory's `experience.toml` and the resulting
 `experience_space_client.wasm`, then offer the `.cxb` through the existing local
-server extension helper. Seed the client's cache with `cinnabar-cxb seed-cache`. The
-client asks for consent to `world_draw` and `render_material`; outside Linux it also
-needs the developer switch (see `docs/server-experiences.md`).
+server extension helper. Seed the client's cache with `cinnabar-cxb seed-cache`. On
+Linux the example starts by itself, in the OS sandbox. Elsewhere the client needs the
+developer switch, and asks before it runs the example (see `docs/server-experiences.md`).
 
 The build script generates `declared::assets` from the manifest and rejects missing
 files. `Asset::read_range` lets other guests stream larger assets across callbacks.
-The example rebuilds in `epoch()` after a world change; F9 revokes the entire scene.
+The example rebuilds in `epoch()` after a world change; leaving the server removes the entire scene.
 
 The model, colour map and shader were authored for this example. They contain no
 Minecraft pack data or third-party artwork.

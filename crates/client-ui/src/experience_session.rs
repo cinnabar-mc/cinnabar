@@ -13,6 +13,8 @@ pub struct ExperienceSession {
     pub epoch: u64,
     pub incoming: std::collections::VecDeque<(u64, protocol::ExperienceMessage)>,
     incoming_bytes: usize,
+    /// Bytes of the current mod download that have arrived.
+    pub downloaded: u64,
 }
 
 impl ExperienceSession {
@@ -69,10 +71,29 @@ impl ExperienceSession {
         Some(entry)
     }
 
-    /// Holds the join on its loading screen while consent can still be asked; never once
-    /// approved, since the server reads the hello only after the client enters the world.
+    /// The received and total bytes of an allowed mod that is downloading, which the loading
+    /// screen shows.
+    pub fn downloading(&self) -> Option<(u64, u64)> {
+        match &self.session.state {
+            server_experience::session::State::Downloading(offer) => {
+                let total = offer
+                    .offer
+                    .packages
+                    .iter()
+                    .map(|package| package.bytes)
+                    .sum();
+                Some((self.downloaded, total))
+            }
+            _ => None,
+        }
+    }
+
+    /// Holds the join on its loading screen while consent can still be asked or the mod
+    /// downloads; never during the handshake, since the server reads the hello only after the
+    /// client enters the world.
     pub fn holds_world_entry(&self) -> bool {
         (self.marker.is_some() && !self.handled_marker)
+            || self.downloading().is_some()
             || matches!(
                 self.session.state,
                 server_experience::session::State::Offered(_)

@@ -59,7 +59,8 @@ cinnabar-cxb mod run --project cosmic
 Build writes `cosmic/dist/cosmic.cmod`. Run rebuilds it, prepares the client through
 `make play-build`, starts an offline loopback server and joins a creative world.
 The first run also prepares the client's game carriers through the normal build.
-Accept the resource pack and client-code consent prompt. Look for Moon rock and
+Accept the resource pack, and the client-code consent prompt where the client runs
+without its OS sandbox. Look for Moon rock and
 Moon key in creative inventory and `☾ Cosmic reply 1` below the running indicator.
 
 Run keeps the world in `cosmic/.local/world` and client data in

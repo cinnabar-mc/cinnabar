@@ -6,7 +6,9 @@ use server_experience::session::State;
 /// offer prompts, over whatever is on screen: the join holds its loading screen meanwhile.
 pub fn chrome(session: &server_experience::session::Session) -> (Option<String>, bool) {
     let text = match &session.state {
-        State::Inert | State::Disabled => return (None, false),
+        State::Inert | State::Disabled | State::Downloading(_) | State::Awaiting(_) => {
+            return (None, false);
+        }
         State::Offered(offer) => {
             let packages = offer
                 .offer
@@ -30,7 +32,7 @@ pub fn chrome(session: &server_experience::session::Session) -> (Option<String>,
                     "Server: {}\nKey: {}\n{}\n{}\n",
                     "Permissions: {:?}\nMemory limit: {} bytes; GPU limit: {} bytes\n",
                     "Media/download hosts: {}\nThese hosts see your IP address.\n",
-                    "Fallback: {}\nServer code is untrusted. F9 disables it immediately.",
+                    "Fallback: {}\nServer code is untrusted.",
                 ),
                 offer.offer.audience,
                 offer.offer.server_key,
@@ -50,20 +52,9 @@ pub fn chrome(session: &server_experience::session::Session) -> (Option<String>,
                 offer.offer.fallback,
             )
         }
-        State::Awaiting(_) => "Cinnabar: verifying server experience. F9: disable".into(),
-        State::Granted(_) => session.notice.clone().unwrap_or_else(|| {
-            "Cinnabar: experience approved; runtime unavailable. F9: disable".into()
-        }),
+        State::Granted(_) => return (session.notice.clone(), false),
     };
     (Some(text), matches!(session.state, State::Offered(_)))
-}
-
-/// Leaves all ordinary input untouched when there is no offered experience.
-pub fn can_disable(state: &State) -> bool {
-    matches!(
-        state,
-        State::Offered(_) | State::Awaiting(_) | State::Granted(_)
-    )
 }
 
 #[cfg(test)]
@@ -71,10 +62,8 @@ mod status_tests {
     use super::*;
 
     #[test]
-    fn vanilla_session_does_not_claim_disable_key_or_draw_chrome() {
+    fn vanilla_session_draws_no_chrome() {
         let session = server_experience::session::Session::default();
-        assert!(!can_disable(&session.state));
         assert_eq!(chrome(&session), (None, false));
-        assert!(!can_disable(&State::Disabled));
     }
 }

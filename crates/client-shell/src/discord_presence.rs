@@ -68,7 +68,11 @@ fn session_state(connecting: bool, has_world: bool, launcher: bool, failed: bool
 fn joining_screen(stage: Option<LoadingStage>) -> bool {
     matches!(
         stage,
-        Some(LoadingStage::Connecting | LoadingStage::BuildingTerrain)
+        Some(
+            LoadingStage::Connecting
+                | LoadingStage::DownloadingMod { .. }
+                | LoadingStage::BuildingTerrain
+        )
     )
 }
 

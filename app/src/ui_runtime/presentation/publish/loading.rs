@@ -157,8 +157,14 @@ pub(super) fn prepare_loading(
         bridge::join_profile::JoinProfile::current().ready_for_presentation();
     }
     diagnostics.set_startup_probe_enabled(presentation.startup_mut().probe_enabled(connected));
+    #[cfg(not(target_arch = "wasm32"))]
+    let downloading_mod = runtime.session.experiences.downloading();
+    #[cfg(target_arch = "wasm32")]
+    let downloading_mod = None;
     presentation.set_loading_stage(if covered {
         None
+    } else if let Some((received, total)) = downloading_mod {
+        Some(LoadingStage::DownloadingMod { received, total })
     } else if !connected {
         Some(LoadingStage::Connecting)
     } else if released && !client_world.dimension_transfer_active() {

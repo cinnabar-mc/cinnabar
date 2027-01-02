@@ -17,6 +17,11 @@ pub const TOAST_SLIDE_OUT_MILLIS: u64 = 400;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LoadingStage {
     Connecting,
+    /// A server's mod downloads before the world entry; both sizes are in bytes.
+    DownloadingMod {
+        received: u64,
+        total: u64,
+    },
     BuildingTerrain,
     ChangingDimension,
 }
@@ -25,8 +30,18 @@ impl LoadingStage {
     /// World entry keeps the title background until the world is ready to show.
     pub const fn is_world_entry(self) -> bool {
         match self {
-            Self::Connecting | Self::BuildingTerrain => true,
+            Self::Connecting | Self::DownloadingMod { .. } | Self::BuildingTerrain => true,
             Self::ChangingDimension => false,
+        }
+    }
+
+    /// The share of a download that has arrived; `None` for work of unknown length.
+    pub fn fraction(self) -> Option<f32> {
+        match self {
+            Self::DownloadingMod { received, total } if total > 0 => {
+                Some(received.min(total) as f32 / total as f32)
+            }
+            _ => None,
         }
     }
 }

@@ -108,5 +108,4 @@ pub enum Choice {
     Always,
     Never,
     Cancel,
-    Disable,
 }

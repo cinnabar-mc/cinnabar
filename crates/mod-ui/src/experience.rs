@@ -206,7 +206,7 @@ impl ModUi {
             "#experience_hint",
             Scalar::Text(
                 if chrome.reviewed {
-                    "F9 stops this server's code at any time."
+                    "Allowed code runs until you leave the server."
                 } else {
                     "Scroll to the end to enable Allow."
                 }

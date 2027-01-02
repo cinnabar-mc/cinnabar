@@ -135,6 +135,7 @@ impl ChunkSource for HttpsChunks {
             &self.origins,
             length as usize,
             Some((start, start + length - 1, self.descriptor.bytes)),
+            |_| {},
         );
         let cancelled = Arc::clone(&self.cancelled);
         self.runtime.block_on(async {

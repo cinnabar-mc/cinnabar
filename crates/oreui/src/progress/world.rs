@@ -15,7 +15,7 @@ pub(super) fn backdrop(
     canvas.over_window(size, |canvas, bounds| {
         let colors = match stage {
             LoadingStage::Connecting => return Ok(()),
-            LoadingStage::BuildingTerrain => TERRAIN_TINT,
+            LoadingStage::DownloadingMod { .. } | LoadingStage::BuildingTerrain => TERRAIN_TINT,
             LoadingStage::ChangingDimension => {
                 if let Some(art) = destination.and_then(dimensions::destination)
                     && canvas.cover_sprite(art.background, bounds)?

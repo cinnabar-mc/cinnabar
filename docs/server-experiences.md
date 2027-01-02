@@ -24,16 +24,23 @@ digests, HTTPS origins, permission/budget scope and ordinary-client fallback.
 Servers must retain ordinary gameplay when client parts are declined or fail.
 The client currently cannot independently check the pack's optional provenance.
 
-Consent choices are Allow once, Always, Never and Not now. Always pins the exact
+A part that runs in the OS sandbox starts without a question, as a web page's code
+does. The join shows "Downloading mod" while its bundles download, for at most 60
+seconds; if they don't arrive, the player enters without it. A remembered Never still
+refuses the server. Like a resource pack, a running part has no control that stops it: it
+ends when the player leaves, or after repeated errors. It shows no status of its own unless
+it draws text labels or stops because of an error.
+
+Under the developer switch there is no sandbox, so the client asks first. Consent
+choices are Allow once, Always, Never and Not now. Always pins the exact
 destination, server key, scope and publishers; broader authority prompts again.
 Never suppresses that destination, including changed keys. The prompt holds join
 readiness, and approval requires its disclosure to have been drawn and scrolled
-to the end. F9 revokes the offered/running extension. Trusted status and consent
-cannot be replaced by resource packs.
+to the end. Trusted status and consent cannot be replaced by resource packs.
 
-An accepted resource pack grants no code authority. The client sends Hello only
-after consent, verifies the signed live Accept, then checks/downloads bundles and
-initializes helpers before Ready. Servers must wait for Ready before sending
+An accepted resource pack grants no code authority. Once an offer is allowed, the
+client downloads and checks its bundles, then sends Hello, verifies the signed live
+Accept and initializes helpers before Ready. Servers must wait for Ready before sending
 application records. Timeout, denial, revocation or fatal helper failure
 ends extension execution while ordinary gameplay continues.
 
@@ -137,7 +144,7 @@ trusted consent catalogs. Images resolve from indexed `textures/`, then the
 supported local art sources. URLs and paths outside `textures/` draw nothing.
 
 A modal draws over gameplay only when no other screen is open, below trusted
-status/toasts. While drawn, it owns pointer and keyboard input; F9 still revokes.
+status/toasts. While drawn, it owns pointer and keyboard input; Escape closes it.
 Bound values survive closing/switching screens.
 
 | Binding/control | Contract |
