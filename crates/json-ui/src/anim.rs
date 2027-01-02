@@ -6,6 +6,7 @@ use serde_json::{Map, Value};
 
 use crate::tree::ControlRef;
 
+mod cadence;
 mod def;
 mod ease;
 mod fade;
@@ -14,6 +15,7 @@ mod layout;
 mod paint;
 mod runtime;
 
+pub use cadence::HudCadence;
 pub use def::{AnimGraph, AnimKind, AnimNode};
 pub use ease::Easing;
 pub use geometry::GeometryLayout;
