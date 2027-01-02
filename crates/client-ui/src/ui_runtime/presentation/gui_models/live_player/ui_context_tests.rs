@@ -686,9 +686,10 @@ fn a_server_hud_compass_stays_centred_at_its_size_beside_a_ground_pet() {
         super::hud_doll_tests::place_companion_artwork(&mut ui);
         let mut nodes = super::hud_doll_tests::hud_nodes(&mut ui);
         let drawn = 0..nodes.len();
+        let screen = crate::ui_runtime::presentation::rect(0., 0., 2560., 1440.).unwrap();
         ui.apply_gui_models_in(
             &mut nodes,
-            crate::ui_runtime::presentation::rect(0., 0., 2560., 1440.).unwrap(),
+            screen,
             ui::SafeArea::ZERO,
             ui::TextEffects::default(),
             drawn,
@@ -736,6 +737,27 @@ fn a_server_hud_compass_stays_centred_at_its_size_beside_a_ground_pet() {
             centre.abs() < 1.,
             "pet {pet}: {centre} from the screen's centre"
         );
+        let draw = ui::RetainedDraw::build(
+            &nodes,
+            screen,
+            ui::UiScale::default(),
+            ui::SafeArea::ZERO,
+            ui::TextEffects::default(),
+        )
+        .unwrap();
+        let batches = &draw.draw_list().batches;
+        assert!(!batches.is_empty());
+        for batch in batches {
+            let (min, max) = (batch.clip.min(), batch.clip.max());
+            assert!(
+                min.x() <= left * 3.
+                    && min.y() <= top * 3.
+                    && max.x() >= right * 3.
+                    && max.y() >= bottom * 3.,
+                "pet {pet}: {:?} crops the compass",
+                batch.clip
+            );
+        }
     }
 }
 
