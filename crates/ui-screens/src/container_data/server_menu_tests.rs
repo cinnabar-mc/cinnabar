@@ -26,7 +26,7 @@ fn container_collection_shows_exactly_the_admitted_menu_cells() {
                     storage_item: protocol::NetworkItemStack::empty(),
                 },
             ));
-        let shown = collection_len(&source.player, "container_items", capacity);
+        let shown = collection_len(&source.player, None, "container_items", capacity);
         assert_eq!(shown, count);
         assert_eq!(
             kind.cell("container_items", shown - 1),
@@ -154,7 +154,7 @@ fn virtual_container_collection_matches_admitted_slot_count() {
                     slots: vec![protocol::NetworkItemStack::empty(); count].into(),
                 },
             ));
-        let shown = collection_len(&source.player, collection, capacity);
+        let shown = collection_len(&source.player, None, collection, capacity);
         assert_eq!(shown, count);
         assert_eq!(
             kind.cell(collection, shown - 1),
@@ -163,3 +163,6 @@ fn virtual_container_collection_matches_admitted_slot_count() {
     }
     assert_eq!(kind.cell(collection, capacity), None);
 }
+
+#[path = "tests/mount.rs"]
+mod mount;

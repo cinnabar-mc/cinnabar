@@ -47,6 +47,7 @@ impl InventoryEvent {
             | Self::SelectedSlot(_)
             | Self::Response(_)
             | Self::Open(_)
+            | Self::Equip { .. }
             | Self::Close(_)
             | Self::VirtualClose(_)
             | Self::RegistryCleanup(_)

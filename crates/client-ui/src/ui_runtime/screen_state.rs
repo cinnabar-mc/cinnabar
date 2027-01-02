@@ -61,6 +61,8 @@ pub struct ScreenState {
     pub mount_identifier: Option<std::sync::Arc<str>>,
     /// Admitted equipment facts; an unknown mount is not assumed to be a horse.
     pub mount_equipment: assets::entity::mount::MountEquipment,
+    /// The chest cells the open mount's metadata declares; `None` without its actor.
+    pub mount_chest: Option<u16>,
     /// The open Classic inventory controller's complete preference snapshot.
     pub inventory: Option<inventory::InventoryController>,
     /// Preferences owned by the open furnace controller, independent of later server updates.
@@ -176,6 +178,7 @@ impl ScreenState {
             self.crafter = CrafterView::default();
             self.mount_identifier = None;
             self.mount_equipment = assets::entity::mount::MountEquipment::Unresolved;
+            self.mount_chest = None;
             self.container_scroll.clear();
             self.container_scroll_drag = None;
             self.storage_radios.clear();

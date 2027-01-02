@@ -170,7 +170,7 @@ impl Session {
                 reply = json!({"closed":!t.items.is_open(),"inventory":t.items.snapshot()});
             }
             Request::InventoryClick(click) => {
-                let id = t.items.click(click)?;
+                let id = t.items.click(click, Some(t.authority.inventory_ui()))?;
                 t.items.flush(net, now)?;
                 reply = json!({"request_id":id,"inventory":t.items.snapshot()});
             }
@@ -417,6 +417,7 @@ pub(crate) fn apply(
     let sequence = t.motion.sequence;
     let inventory = &mut t.items.player.inventory;
     match event {
+        WorldEvent::Inventory(event) if !t.authority.admits_inventory(&event) => {}
         WorldEvent::Inventory(event) => {
             let event = match t.authority.block_network_id(t.authority.air_block_id()) {
                 Some(air) => event.without_air_blocks(air),

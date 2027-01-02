@@ -558,15 +558,10 @@ impl UiRuntime {
             }
             hit => match gesture_target(hit) {
                 Some(target) => {
-                    let equipment = self.screen_state().mount_equipment;
-                    let ledger = self.inventory_ledger_mut(player_runtime);
-                    if ledger.window_kind() == Some(WindowKind::Horse) {
-                        ledger.begin_quick_move_with_storage_filter(target, |slot| {
-                            equipment.permits_inventory_slot(slot)
-                        })
-                    } else {
-                        ledger.begin_quick_move(target)
-                    }
+                    let screen = self.screen_state();
+                    let (mount, chest) = (screen.mount_equipment, screen.mount_chest);
+                    self.inventory_ledger_mut(player_runtime)
+                        .begin_quick_move_with_mount(target, mount, chest)
                 }
                 None => Err(InventoryGestureError::InvalidRequest),
             },

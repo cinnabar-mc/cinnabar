@@ -44,7 +44,7 @@ use bag::Bag;
 pub(crate) use feed::factory_scope;
 use feed::{collection_name, factory_awaits_views, is_collection_factory};
 pub(crate) use grid::grid_template;
-use grid::{grid_awaits_views, grid_capacity, grid_cell_index, static_grid_columns};
+use grid::{grid_awaits_views, grid_cell_index, static_grid_columns};
 use native::Native;
 use source::Src;
 use spec::Binding;
@@ -563,7 +563,7 @@ impl<'a> Binder<'a> {
         let mut track = reuse::Track::built(reads, declaration.observes_scroll, origin, prior);
         track.repeat = repeat;
         let control = src.get();
-        if let Some(capacity) = grid_capacity(&src) {
+        if let Some(capacity) = self.grid_collection_capacity(&src, &scope) {
             own.insert("#grid_number_size".to_owned(), Scalar::Int(capacity as i64));
         }
         let layout_key = scope.layout_key.clone();
@@ -831,12 +831,14 @@ impl<'a> Binder<'a> {
             self.recycle(child);
         }
         node.children = self.children_of(node, &scope);
-        node.built_hidden = (!shown).then(|| Box::new(scope));
         node.update_collection_size();
-        if let Some(capacity) = grid_capacity(&native_grid(node.src.clone(), &node.native)) {
+        if let Some(capacity) =
+            self.grid_collection_capacity(&native_grid(node.src.clone(), &node.native), &scope)
+        {
             node.own
                 .insert("#grid_number_size".to_owned(), Scalar::Int(capacity as i64));
         }
+        node.built_hidden = (!shown).then(|| Box::new(scope));
     }
 
     /// The control a collection-less factory instantiates for the screen's id.

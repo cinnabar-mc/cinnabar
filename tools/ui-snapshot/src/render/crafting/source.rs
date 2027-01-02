@@ -33,6 +33,7 @@ impl<'a> Source<'a> {
             lang,
             screen: ScreenView {
                 mount_equipment: Default::default(),
+                mount_chest: None,
                 anvil_name: "",
                 anvil_caret: None,
                 cartography_name: "",

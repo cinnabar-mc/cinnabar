@@ -37,6 +37,18 @@ fn engine() -> FormEngine {
             ]}}
         ]}
     }"##);
+    catalog.overlay_text(
+        "ui/horse.json",
+        r##"{
+        "namespace":"horse",
+        "cell":{"type":"button","size":[16,16]},
+        "horse_screen":{"type":"screen","controls":[
+            {"chest":{"type":"grid","collection_name":"container_items",
+                "grid_item_template":"horse.cell","grid_dimension_binding":"#inv_grid_dimensions",
+                "bindings":[{"binding_name":"#inv_grid_dimensions"}]}}
+        ]}
+    }"##,
+    );
     let bytes = assets::encode_ui_catalog([1; 32], &[], &[], &[], &[]).unwrap();
     FormEngine::new(
         Arc::new(assets::RuntimeUiAssets::decode(&bytes).unwrap()),
@@ -399,3 +411,5 @@ fn double_chest_retains_rows_and_replays_only_static_paint() {
         Some(&expected)
     );
 }
+
+mod mount;

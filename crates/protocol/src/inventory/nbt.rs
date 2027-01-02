@@ -1,4 +1,4 @@
-//! Borrowed network-NBT fields and lossless item-tag conversion for trade offers.
+//! Borrowed network-NBT fields and lossless item-tag conversion for inventory packets.
 
 use bedrock_protocol_1_26_70::wire::{NbtVariant, Reader};
 

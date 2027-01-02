@@ -47,9 +47,12 @@ pub use legacy::{
     inventory_drop_transaction_packet, is_legacy_request_id, next_legacy_request_id,
     normal_inventory_transaction_packet,
 };
+mod equip;
 mod raw_scan;
 pub mod recipes;
 mod request;
+pub(crate) use equip::normalize_equip;
+mod nbt;
 mod trade;
 pub(crate) mod trims;
 pub use trims::TrimRegistry;
@@ -83,16 +86,17 @@ pub(crate) use raw_scan::validate_raw_inventory_packet;
 pub use request::mining::{MineBlockRequest, MineBlockRequestError};
 pub(crate) use transaction::normalize_transaction;
 pub use windows::{
-    LEGACY_TRADE_SLOTS, MAX_GENERIC_STORAGE_SLOTS, MODERN_TRADE_SLOTS, NO_CONTAINER_WINDOW_TYPE,
-    OpenCells, UI_SLOT_COUNT, WINDOW_TYPE_ANVIL, WINDOW_TYPE_BEACON, WINDOW_TYPE_BLAST_FURNACE,
-    WINDOW_TYPE_BREWING_STAND, WINDOW_TYPE_CARTOGRAPHY, WINDOW_TYPE_COMMAND_BLOCK,
-    WINDOW_TYPE_CONTAINER, WINDOW_TYPE_CRAFTER, WINDOW_TYPE_DISPENSER, WINDOW_TYPE_DROPPER,
-    WINDOW_TYPE_ENCHANTMENT, WINDOW_TYPE_FURNACE, WINDOW_TYPE_GRINDSTONE, WINDOW_TYPE_HOPPER,
-    WINDOW_TYPE_HORSE, WINDOW_TYPE_LECTERN, WINDOW_TYPE_LOOM, WINDOW_TYPE_SMITHING_TABLE,
-    WINDOW_TYPE_SMOKER, WINDOW_TYPE_STONECUTTER, WINDOW_TYPE_TRADE, WINDOW_TYPE_VIRTUAL_CONTAINER,
-    WINDOW_TYPE_WORKBENCH, WindowKind, WindowSegment, is_chest_like_name, is_complete_ui_content,
-    is_open_window_name, is_result_preview_name, open_cell_request, open_name_first_cell,
-    ui_slot_container_name, ui_slot_for_name, ui_slot_request_container,
+    HorseEquipment, LEGACY_TRADE_SLOTS, MAX_GENERIC_STORAGE_SLOTS, MODERN_TRADE_SLOTS,
+    NO_CONTAINER_WINDOW_TYPE, OpenCells, UI_SLOT_COUNT, WINDOW_TYPE_ANVIL, WINDOW_TYPE_BEACON,
+    WINDOW_TYPE_BLAST_FURNACE, WINDOW_TYPE_BREWING_STAND, WINDOW_TYPE_CARTOGRAPHY,
+    WINDOW_TYPE_COMMAND_BLOCK, WINDOW_TYPE_CONTAINER, WINDOW_TYPE_CRAFTER, WINDOW_TYPE_DISPENSER,
+    WINDOW_TYPE_DROPPER, WINDOW_TYPE_ENCHANTMENT, WINDOW_TYPE_FURNACE, WINDOW_TYPE_GRINDSTONE,
+    WINDOW_TYPE_HOPPER, WINDOW_TYPE_HORSE, WINDOW_TYPE_LECTERN, WINDOW_TYPE_LOOM,
+    WINDOW_TYPE_SMITHING_TABLE, WINDOW_TYPE_SMOKER, WINDOW_TYPE_STONECUTTER, WINDOW_TYPE_TRADE,
+    WINDOW_TYPE_VIRTUAL_CONTAINER, WINDOW_TYPE_WORKBENCH, WindowKind, WindowSegment,
+    is_chest_like_name, is_complete_ui_content, is_open_window_name, is_result_preview_name,
+    open_cell_request, open_name_first_cell, ui_slot_container_name, ui_slot_for_name,
+    ui_slot_request_container,
 };
 mod registry_snapshot;
 pub use registry_snapshot::{RecipeRegistryError, RecipeRegistrySnapshot};
@@ -266,6 +270,12 @@ pub enum InventoryEvent {
     SelectedSlot(SelectedSlotEvent),
     Response(ItemStackResponseEvent),
     Open(ContainerOpenEvent),
+    /// An actor equipment window opened directly by UpdateEquip.
+    Equip {
+        container: ContainerIdentity,
+        actor_unique_id: i64,
+        equipment: HorseEquipment,
+    },
     Close(ContainerCloseEvent),
     VirtualOpen(VirtualContainerOpenEvent),
     VirtualClose(VirtualContainerCloseEvent),

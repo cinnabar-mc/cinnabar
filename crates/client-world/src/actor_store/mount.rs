@@ -1,7 +1,7 @@
 use protocol::{ActorLinkEvent, ActorLinkType, ActorMetadataValue};
-use protocol_ids::ActorDataKey;
+use protocol_ids::{ActorDataKey, ActorFlag};
 
-use super::{ActorApplyResult, ActorKind, ActorSnapshot, HashMap};
+use super::{ActorApplyResult, ActorKind, ActorSnapshot, HashMap, entities::metadata_i64};
 
 /// Riders linked since the last actor tick, in arrival order. Vanilla queues each link and
 /// applies the queue at its next tick, so a rider that spawns before then still boards in
@@ -34,6 +34,23 @@ impl ActorSnapshot {
     /// Returns the living-mount disposition cached at admission.
     pub fn is_known_living_mount(&self) -> bool {
         matches!(self.kind, ActorKind::Player { .. }) || self.entity_fact.living_mount
+    }
+
+    /// The chest cells this mount shows after `equipment_slots` leading cells. A tamed donkey
+    /// holds its cells before it wears a chest, so only the chested flag shows them; a
+    /// llama's strength replaces its size.
+    pub fn mount_chest_slots(&self, equipment_slots: u8) -> u16 {
+        if !self.flag(ActorFlag::Chested.wire_value()) {
+            return 0;
+        }
+        let number = |key: ActorDataKey| metadata_i64(self, key.wire_value()).unwrap_or(0);
+        let strength = number(ActorDataKey::Strength);
+        let cells = if strength > 0 {
+            strength.saturating_mul(number(ActorDataKey::ContainerStrengthModifier))
+        } else {
+            number(ActorDataKey::ContainerSize).saturating_sub(i64::from(equipment_slots))
+        };
+        u16::try_from(cells.max(0)).unwrap_or(u16::MAX)
     }
 
     /// Whether the server lets this actor float on liquid.
@@ -314,5 +331,39 @@ mod tests {
         store.apply_link_inner(link(1, 5));
         assert_eq!(store.riders_of(4).count(), 0);
         assert_eq!(store.riders_of(5).next(), Some(1));
+    }
+
+    /// The chest cells an actor shows after one equipment rule.
+    fn chest(chested: bool, values: &[(ActorDataKey, i32)]) -> u16 {
+        use protocol::{ActorEvent, ActorMetadata};
+        let ActorEvent::Spawn(mut spawn) = super::super::tests::spawn(2, 2) else {
+            unreachable!()
+        };
+        spawn.metadata = std::iter::once(ActorMetadata {
+            key: ActorDataKey::Flags.wire_value(),
+            value: ActorMetadataValue::Flags(u64::from(chested) << ActorFlag::Chested.wire_value()),
+        })
+        .chain(values.iter().map(|&(key, value)| ActorMetadata {
+            key: key.wire_value(),
+            value: ActorMetadataValue::Int(value),
+        }))
+        .collect();
+        let mut store = super::super::ActorStore::new(1, 0);
+        store.apply(1, 1, ActorEvent::Spawn(spawn));
+        store.snapshot_by_unique(2).unwrap().mount_chest_slots(1)
+    }
+
+    #[test]
+    fn mount_chest_needs_the_chested_flag_and_prefers_strength() {
+        let donkey = [(ActorDataKey::ContainerSize, 16)];
+        assert_eq!(chest(true, &donkey), 15);
+        assert_eq!(chest(false, &donkey), 0);
+        let llama = [
+            (ActorDataKey::ContainerSize, 16),
+            (ActorDataKey::Strength, 2),
+            (ActorDataKey::ContainerStrengthModifier, 3),
+        ];
+        assert_eq!(chest(true, &llama), 6);
+        assert_eq!(chest(true, &[]), 0);
     }
 }

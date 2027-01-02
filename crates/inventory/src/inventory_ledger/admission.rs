@@ -88,6 +88,21 @@ impl PlayerInventoryLedger {
                 }
             }
             InventoryEvent::Open(open) => self.apply_open(*open),
+            InventoryEvent::Equip {
+                container,
+                actor_unique_id,
+                equipment,
+            } => {
+                self.open_window(
+                    protocol::ContainerOpenEvent {
+                        container: *container,
+                        window_type: protocol::WINDOW_TYPE_HORSE,
+                        position: [0; 3],
+                        runtime_entity_id: *actor_unique_id,
+                    },
+                    protocol::WindowKind::Horse(*equipment),
+                );
+            }
             InventoryEvent::Trade(trade) => self.apply_trade(trade),
             InventoryEvent::Close(close) => self.apply_close(*close),
             InventoryEvent::VirtualOpen(open) => self.apply_virtual_open(open),
@@ -382,12 +397,19 @@ impl PlayerInventoryLedger {
             self.apply_personal_open(open);
             return;
         }
-        let Some(window_id) = open.container.window_id else {
+        let Some(kind) = protocol::WindowKind::from_window_type(open.window_type) else {
             self.note_unrouted_container();
             return;
         };
-        let Some(kind) = protocol::WindowKind::from_window_type(open.window_type)
-            .filter(|_| valid_storage_window_id(window_id))
+        self.open_window(open, kind);
+    }
+
+    /// Shares the pending open, cancellation and replacement rules across window packets.
+    fn open_window(&mut self, open: protocol::ContainerOpenEvent, kind: protocol::WindowKind) {
+        let Some(window_id) = open
+            .container
+            .window_id
+            .filter(|id| valid_storage_window_id(*id))
         else {
             self.note_unrouted_container();
             return;
