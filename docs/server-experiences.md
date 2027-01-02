@@ -5,15 +5,13 @@ A client part is optional code offered by a server. Build a paired mod with
 [Experience runtime](experience-runtime.md). Personal client mods have
 [separate user grants](modding/src/appendix/personal-mods.md).
 
-The client runs each part in the [restricted helper](#restricted-helper-linux), a
-separate process in an OS sandbox. Only Linux has that sandbox today, and not in the
-Flatpak package, whose own sandbox hides the cgroups it needs. Elsewhere, and on a
-Linux system without the kernel features it needs, the client doesn't ask the player
-and the server shows its ordinary version.
+The client runs each part in a [helper process](#helper-process) on Windows, macOS and
+Linux, in the same WebAssembly sandbox as a personal mod. A client without the helper
+beside it, as on Android and iOS, skips the offer and the server shows its ordinary
+version.
 
-`CINNABAR_DEV_SERVER_EXPERIENCES=1` is for developing parts. It runs the helper on
-every platform **without the OS sandbox** and adds the scene, media and item
-permissions, which are still in development.
+`CINNABAR_DEV_SERVER_EXPERIENCES=1` is for developing parts. It adds the scene, media
+and item permissions, which are still in development.
 
 ## Delivery and consent
 
@@ -24,14 +22,14 @@ digests, HTTPS origins, permission/budget scope and ordinary-client fallback.
 Servers must retain ordinary gameplay when client parts are declined or fail.
 The client currently cannot independently check the pack's optional provenance.
 
-A part that runs in the OS sandbox starts without a question, as a web page's code
-does. The join shows "Downloading mod" while its bundles download, for at most 60
-seconds; if they don't arrive, the player enters without it. A remembered Never still
+A part starts without a question, as a web page's code does. The join shows
+"Downloading mod" while its bundles download, for at most 60 seconds; if they don't
+arrive, the player enters without it. A remembered Never still
 refuses the server. Like a resource pack, a running part has no control that stops it: it
 ends when the player leaves, or after repeated errors. It shows no status of its own unless
 it draws text labels or stops because of an error.
 
-Under the developer switch there is no sandbox, so the client asks first. Consent
+Under the developer switch, whose permissions are unfinished, the client asks first. Consent
 choices are Allow once, Always, Never and Not now. Always pins the exact
 destination, server key, scope and publishers; broader authority prompts again.
 Never suppresses that destination, including changed keys. The prompt holds join
@@ -164,67 +162,21 @@ For full UI fixture code, see
 The source-driven paired builder generates channels and assets; authoring modal
 manifest entries uses the low-level bundle path below.
 
-## Restricted helper (Linux)
+## Helper process
 
-`Helper::spawn_restricted` starts `mod-host restricted-server-helper` contained; other platforms
-refuse it. The parent first creates a cgroup for the helper, under a random name, below the
-nearest ancestor of its own cgroup that delegates the memory and pids controllers to its user, as
-a systemd user session does. It sets `memory.max` to 1.5 GiB and `memory.swap.max` to 0, so every
-page the helper is charged for, shared memory files included, counts and none can spill to swap,
-and `pids.max` to 8 tasks, so threads cannot exhaust the user's task budget. Where the cpu
-controller is delegated too, `cpu.max` holds the helper to one core; where it is not, the launch
-goes ahead and the helper's CPU time is unbounded, limited only by the callback deadline. Without
-the memory and pids controllers the launch fails closed with that reason. The client holds a lock
-on the cgroup's directory while it is in use and removes the cgroup once the helper is reaped. A
-later launch clears cgroups whose client is gone (unlocked, with their limits set): it kills any
-helper still in one through `cgroup.kill`, which also catches a helper that somehow outlived its
-death signal, and removes the cgroup once empty.
+`Helper::spawn_server` starts `mod-host server-helper` beside the client, with an empty
+environment and only its three stdio pipes for the client. The component is WebAssembly without
+WASI: it has no import that opens a file, a socket or a process, and one that asks for any fails
+to start. It calls only the host functions its grant names, under the fuel, memory and output
+limits above. The client checks everything that the helper sends, kills a helper that misses its
+callback deadline, and keeps running when one crashes.
 
-Between `fork` and `exec` the child joins that cgroup; the parent clears the environment, starts
-it in `/`, has `exec` close every descriptor but the three stdio pipes (marking each close-on-exec,
-so a later failed step still reaches `spawn`; where `close_range` cannot, every descriptor up to
-the hard limit), sets `PR_SET_NO_NEW_PRIVS`, makes the child undumpable and killed with its parent
-(refusing to run if that parent died first), and sets resource limits: 1 GiB of private writable
-memory and of file size (`RLIMIT_DATA`, `RLIMIT_FSIZE`) under the cgroup's limit, 64 descriptors,
-and no core files, locked memory, message queues, queued signals or real-time priority. Because `exec` makes an
-ordinary program dumpable again, the helper first makes itself undumpable once more.
+This is the containment personal mods have. There is no OS sandbox under it, so a flaw in Wasmtime
+that lets a component break out would give a server's code the player's own access. Wasmtime and
+native decoders are the attack surface.
 
-Before reading the component, the helper audits that it runs a single thread (Landlock covers only
-the calling thread and those it starts), holds no other descriptor (listing `/proc/self/fd`, so
-one numbered above the new limit cannot escape, and failing without it), no environment, those
-limits and its cgroup's memory and task limits. It then denies itself everything else: a Landlock ruleset
-that handles every right the kernel knows and grants none (no file or directory can be opened;
-TCP bind and connect on ABI 4, signals and abstract sockets outside itself on ABI 6, and any right
-a later ABI adds, since each right is probed from the running kernel), and a seccomp filter, on
-every thread, failing with `EPERM` program execution, process creation (threads remain), every
-socket call, tracing and cross-process memory, signals to any process but the helper itself (on
-every kernel: `kill`, `tgkill` and queued signals only to its own process id, no `tkill`, process
-descriptors or I/O signal owners, so signal isolation does not depend on Landlock's ABI 6 scope,
-which stays as a second layer), other processes' resource limits, priorities and scheduling,
-changes to any file's mode, owner, times, extended attributes, inode flags or length (by path,
-which Landlock does not cover, or by descriptor), reading extended attributes, `inotify` watches, System V IPC and POSIX message queues,
-namespaces, mounts and their listings, BPF, performance counters, keys, io_uring, modules,
-quotas, the x86-64 local descriptor table and administration calls, and the `prctl` options that
-would drop its death signal, make it dumpable, name a tracer or adopt orphans. Every call
-numbered above the newest one reviewed (`listns`) fails with `ENOSYS`, so calls a later kernel
-adds stay closed until reviewed; a foreign architecture or x32 call kills it. A helper that cannot lock down exits before reading the
-component, and a kernel without Landlock refuses. The component compiles after the lockdown, so
-the compiler is contained too, under the same limits and the parent's callback deadline.
-`crates/mod-host/tests/restricted_faults.rs` injects each forbidden operation into a contained
-child, and `tests/helper.rs` runs a real component restricted; both skip, naming what is missing,
-on a kernel without Landlock or without delegated memory and pids controllers.
-
-Known gap: the helper can still learn metadata the lockdown does not hide. Path-based `stat`,
-`statx`, `access` and `readlink` report whether files exist and their sizes, owners and times
-(Landlock does not cover reading metadata), and `get_robust_list` reads the robust futex list address of another process of the user, which can
-reveal its memory layout. None of these reads file contents or changes anything.
-
-macOS and Windows have no restricted launch, so server mods don't run there. The Linux launch has
-not had the independent security review the gate requires. Wasmtime and native decoders remain
-attack surfaces.
-
-A part's shaders (`render_post`, `render_material`) are outside that sandbox: the client and its
-GPU driver compile them. They are checked first: small source, bounded statements, nesting,
+A part's shaders (`render_post`, `render_material`) are not WebAssembly: the client and its GPU
+driver compile them. They are checked first: small source, bounded statements, nesting,
 texture reads and expressions, no loops, and no resources of their own.
 
 ## Bundles and low-level tooling

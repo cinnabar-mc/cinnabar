@@ -1,32 +1,23 @@
-//! The developer helper process: a failed callback answers with an error reply and the helper
+//! The helper process, as it runs a server's code for a player: a failed callback answers with an error reply and the helper
 //! keeps running, a failed start answers with its reason, and the helper's stderr reaches the
 //! client.
 
 use std::{
     collections::BTreeSet,
     path::Path,
-    sync::Once,
     time::{Duration, Instant},
 };
 
 use mod_host::helper::{CallFailure, Dispatch, Event, FailureKind, Helper, Reply};
 use server_experience::{
     manifest::{Permission, Scope},
-    policy::{DEVELOPER_ENV, MAX_GUEST_MEMORY, MAX_MESSAGE_BYTES},
+    policy::{MAX_GUEST_MEMORY, MAX_MESSAGE_BYTES},
     runtime::{CALLBACK_FUEL, Capabilities, Command, Principal},
     screen,
 };
 
 #[path = "../src/server/tests/guests.rs"]
 mod guests;
-
-/// Lets this process launch developer helpers. Every test sets the same value before any helper
-/// starts, and nothing else here reads the environment concurrently.
-fn developer() {
-    static SET: Once = Once::new();
-    // SAFETY: set once, before any test thread reads the environment.
-    SET.call_once(|| unsafe { std::env::set_var(DEVELOPER_ENV, "1") });
-}
 
 /// The terminal test client part, built for wasm32 into the library tests' guest target.
 fn terminal_component() -> Vec<u8> {
@@ -53,13 +44,13 @@ fn capabilities() -> Capabilities {
 
 /// Starts the test component with the supplied signed capability declarations.
 fn spawn(component: Vec<u8>, capabilities: Capabilities) -> Helper {
-    developer();
-    Helper::spawn_developer(
+    Helper::spawn_server(
         Path::new(env!("CARGO_BIN_EXE_mod-host")),
         component,
         owner(),
         capabilities,
         context(),
+        Default::default(),
     )
     .unwrap()
 }
@@ -193,68 +184,32 @@ fn failed_callbacks_answer_with_their_reason_and_the_helper_runs_on() {
     assert_eq!(count(call(&mut helper, "terminal.count")), 1);
 }
 
-/// The restricted helper compiles and runs the component inside its lockdown, without the
-/// developer switch: callbacks commit, and a failed callback's fresh instance starts there too.
-#[cfg(target_os = "linux")]
-#[test]
-fn a_restricted_helper_compiles_and_runs_its_component_contained() {
-    if let Some(missing) = mod_host::helper::restricted::missing_feature() {
-        eprintln!("skipping: missing {missing}");
-        return;
-    }
-    let mut helper = Helper::spawn_restricted(
-        Path::new(env!("CARGO_BIN_EXE_mod-host")),
-        &terminal_component(),
-        owner(),
-        capabilities(),
-        context(),
-    )
-    .unwrap();
-    assert!(matches!(reply(&mut helper), Reply::Committed { .. }));
-    assert_eq!(count(call(&mut helper, "terminal.count")), 1);
-    assert_eq!(
-        failure(call(&mut helper, "terminal.panic")).kind,
-        FailureKind::Panic
-    );
-    assert_eq!(count(call(&mut helper, "terminal.count")), 1);
-}
-
-/// Restricted launch is Linux-only; elsewhere it refuses rather than running unrestricted.
-#[cfg(not(target_os = "linux"))]
-#[test]
-fn restricted_helpers_are_refused_off_linux() {
-    let error = Helper::spawn_restricted(
-        Path::new(env!("CARGO_BIN_EXE_mod-host")),
-        &[],
-        owner(),
-        capabilities(),
-        context(),
-    )
-    .err()
-    .unwrap();
-    assert!(error.to_string().contains("unavailable"), "{error}");
-}
-
 /// A component that imports what the host does not provide fails to start, and the start's
-/// reply says why instead of the helper vanishing.
+/// reply says why instead of the helper vanishing. Files and the network are not provided.
 #[test]
 fn a_failed_start_answers_with_its_reason() {
-    let component = wat::parse_str(
-        r#"(component (import "cinnabar:missing/world-access@1.0.0" (instance (export "f" (func)))))"#,
-    )
-    .unwrap();
-    let mut helper = spawn(component, capabilities());
-    let failure = failure(reply(&mut helper));
-    assert_eq!(failure.kind, FailureKind::Startup);
-    assert_eq!(failure.callback, "init");
-    assert_eq!(failure.fuel, None);
-    assert!(
-        failure
-            .reason
-            .contains("cinnabar:missing/world-access@1.0.0"),
-        "{}",
-        failure.reason
-    );
+    for (import, export) in [
+        ("cinnabar:missing/world-access@1.0.0", r#""f" (func)"#),
+        (
+            "wasi:filesystem/types@0.2.0",
+            r#""descriptor" (type (sub resource))"#,
+        ),
+        (
+            "wasi:sockets/network@0.2.0",
+            r#""network" (type (sub resource))"#,
+        ),
+    ] {
+        let component = wat::parse_str(format!(
+            r#"(component (import "{import}" (instance (export {export}))))"#
+        ))
+        .unwrap();
+        let mut helper = spawn(component, capabilities());
+        let failure = failure(reply(&mut helper));
+        assert_eq!(failure.kind, FailureKind::Startup);
+        assert_eq!(failure.callback, "init");
+        assert_eq!(failure.fuel, None);
+        assert!(failure.reason.contains(import), "{}", failure.reason);
+    }
 }
 
 /// A messaging guest's fresh initialization reaches the client in the failed call's own reply.

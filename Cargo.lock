@@ -6162,7 +6162,6 @@ dependencies = [
  "cpu-cores",
  "criterion",
  "experience-sdk",
- "libc",
  "mod-api",
  "mod-render",
  "png",
