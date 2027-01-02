@@ -356,6 +356,8 @@ pub(super) fn drive_mod(
         actors,
     );
     modules.display = display;
+    modules.equipment_details =
+        module_observer.equipment_details(player_state.as_ref(), &player_runtime, &ui);
     let (chat, sidebar) = snapshots.hud(
         &ui,
         &mut presentation,

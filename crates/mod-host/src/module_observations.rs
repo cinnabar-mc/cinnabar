@@ -69,6 +69,8 @@ pub struct ModuleObservations {
     pub attributes: Option<Arc<crate::Attributes>>,
     pub abilities: Option<Arc<crate::Abilities>>,
     pub movement_states: Option<Arc<crate::MovementStates>>,
+    /// Describes the cells of the same callback's player snapshot.
+    pub equipment_details: Option<Arc<crate::EquipmentDetails>>,
     pub ping_ms: Option<u32>,
     /// Nearest first: the nearest `MAX_OBSERVED_ACTORS` players and the nearest
     /// `MAX_OBSERVED_ACTORS` other actors, so a grant's prefix is its kinds' nearest actors.
@@ -119,6 +121,32 @@ pub(super) fn validate(facts: &ModuleObservations) -> Result<()> {
             .as_deref()
             .is_none_or(|s| s.session != 0 && valid_names(&s.names)),
         "invalid movement states"
+    );
+    let valid_details = |details: &Option<crate::ItemDetails>| {
+        details.as_ref().is_none_or(|details| {
+            details
+                .custom_name
+                .as_ref()
+                .is_none_or(|name| name.len() <= mod_api::MAX_ITEM_CUSTOM_NAME_BYTES)
+                && details
+                    .enchantments
+                    .as_ref()
+                    .is_none_or(|rows| rows.len() <= mod_api::MAX_ITEM_ENCHANTMENTS)
+        })
+    };
+    ensure!(
+        facts
+            .equipment_details
+            .as_deref()
+            .is_none_or(|e| e.session != 0
+                && e.inventory.len() == mod_api::PLAYER_STATE_INVENTORY_SLOTS
+                && e.armor.len() == mod_api::PLAYER_STATE_ARMOR_SLOTS
+                && e.inventory
+                    .iter()
+                    .chain(&e.armor)
+                    .chain([&e.offhand])
+                    .all(valid_details)),
+        "invalid equipment details"
     );
     ensure!(
         facts.world_time.is_none_or(|time| time.session != 0),
@@ -355,5 +383,49 @@ pub(crate) mod tests {
             names: vec!["x".into(); mod_api::MAX_PLAYER_STATE_NAMES + 1],
         }));
         assert!(validate(&facts).is_err());
+    }
+
+    #[test]
+    fn equipment_details_bound_cells_names_and_enchantments() {
+        let row = crate::ItemDetails {
+            custom_name: Some("a".repeat(mod_api::MAX_ITEM_CUSTOM_NAME_BYTES)),
+            enchantments: Some(vec![
+                crate::Enchantment { id: 9, level: 5 };
+                mod_api::MAX_ITEM_ENCHANTMENTS
+            ]),
+        };
+        let full = crate::EquipmentDetails {
+            session: 1,
+            dimension: 0,
+            inventory: vec![Some(row.clone()); mod_api::PLAYER_STATE_INVENTORY_SLOTS],
+            armor: vec![None; mod_api::PLAYER_STATE_ARMOR_SLOTS],
+            offhand: Some(row),
+        };
+        let check = |change: fn(&mut crate::EquipmentDetails)| {
+            let mut details = full.clone();
+            change(&mut details);
+            validate(&ModuleObservations {
+                equipment_details: Some(Arc::new(details)),
+                ..Default::default()
+            })
+        };
+        assert!(check(|_| ()).is_ok());
+        assert!(check(|e| e.session = 0).is_err());
+        assert!(check(|e| e.inventory.truncate(1)).is_err());
+        assert!(check(|e| e.armor.push(None)).is_err());
+        assert!(
+            check(|e| {
+                let name = e.offhand.as_mut().unwrap().custom_name.as_mut();
+                name.unwrap().push('a');
+            })
+            .is_err()
+        );
+        assert!(
+            check(|e| {
+                let rows = e.inventory[35].as_mut().unwrap().enchantments.as_mut();
+                rows.unwrap().push(crate::Enchantment { id: 0, level: 1 });
+            })
+            .is_err()
+        );
     }
 }

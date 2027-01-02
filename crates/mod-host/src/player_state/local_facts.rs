@@ -1,8 +1,11 @@
-//! Local attributes, abilities and movement states, lowered from the shared observation so that
-//! polling an unchanged record copies nothing on the host.
+//! Local attributes, abilities, movement states and item details, lowered from the shared
+//! observation so that polling an unchanged record copies nothing on the host.
 
 use super::{State, cinnabar::extension::player_state::Host};
-use crate::{Abilities, Attributes, MovementStates, module_observations::ModuleObservations};
+use crate::{
+    Abilities, Attributes, EquipmentDetails, MovementStates,
+    module_observations::ModuleObservations,
+};
 use anyhow::Result;
 use std::sync::Arc;
 use wasmtime::{
@@ -44,6 +47,13 @@ impl State {
 
     pub(super) fn local_movement_states(&mut self) -> Read<MovementStates> {
         self.read_local(|o| o.movement_states.as_ref(), |r| (r.session, r.dimension))
+    }
+
+    pub(super) fn local_equipment_details(&mut self) -> Read<EquipmentDetails> {
+        self.read_local(
+            |o| o.equipment_details.as_ref(),
+            |r| (r.session, r.dimension),
+        )
     }
 }
 
@@ -118,6 +128,12 @@ pub(in crate::runtime) fn link(linker: &mut Linker<State>) -> Result<()> {
             Ok((store.data_mut().local_movement_states()?,))
         },
     )?;
+    imports.func_wrap(
+        "read-equipment-details",
+        |mut store: StoreContextMut<'_, State>, (): ()| {
+            Ok((store.data_mut().local_equipment_details()?,))
+        },
+    )?;
     linker.allow_shadowing(false);
     Ok(())
 }
@@ -136,7 +152,12 @@ mod tests {
             .map(|(name, _)| name)
             .collect();
         let mut linked = super::COPIED.to_vec();
-        linked.extend(["read-attributes", "read-abilities", "read-movement-states"]);
+        linked.extend([
+            "read-attributes",
+            "read-abilities",
+            "read-movement-states",
+            "read-equipment-details",
+        ]);
         declared.sort_unstable();
         linked.sort_unstable();
         assert_eq!(linked, declared);
