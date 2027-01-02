@@ -435,7 +435,9 @@ impl SemanticHud {
         settings: &SettingsOptions,
         reset: bool,
     ) -> bool {
-        let hidden = settings.value(SettingId::HideChat) != 0;
+        // Scrolling chat under a server form shows through its translucent panels.
+        let hidden =
+            settings.value(SettingId::HideChat) != 0 || runtime.server_forms().active().is_some();
         let mention_code = settings.mentions_color_code();
         let options = (
             settings.chat_lifetime(),

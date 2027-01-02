@@ -101,13 +101,13 @@ pub(super) fn hud_model(
                 .is_none_or(|changed| text.started_millis >= changed)
         })
         .map(timed);
-    let chat_visible = !runtime.chat_focused() && !runtime.inventory_open();
+    let chat_visible = !hide_centered && !runtime.chat_focused() && !runtime.inventory_open();
     let horizon = seconds(now) - settings.chat_lifetime() - 1.0;
     let messages = runtime.chat().messages();
     let chat = messages
         .iter()
         .skip(messages.len().saturating_sub(MAX_CHAT_LINES))
-        .filter(|line| seconds(line.received_millis) > horizon)
+        .filter(|line| !hide_centered && seconds(line.received_millis) > horizon)
         .map(|line| {
             let text = resolve_chat_line(line, |key| runtime.translation(key));
             Timed {

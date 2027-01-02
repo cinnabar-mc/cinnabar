@@ -559,6 +559,32 @@ fn a_server_menu_hides_the_centered_controls_and_hotbar() {
 }
 
 #[test]
+fn a_server_menu_hides_the_hud_chat_until_it_closes() {
+    let mut fixture = Fixture::default();
+    fixture.chat("while playing", 0);
+    let mut cache = SemanticHud::default();
+    fixture.check(&mut cache);
+    assert!(cache.model.chat_visible && !cache.model.chat.is_empty());
+    crate::ui_runtime::presentation::forms::pack_harness::admit_action_form(
+        &mut fixture.runtime,
+        &mut fixture.player,
+        "Shop",
+        &["Buy"],
+    );
+    let changes = fixture.check(&mut cache);
+    assert!(changes.chat && changes.status && changes.hotbar);
+    assert!(!cache.model.chat_visible);
+    assert!(cache.model.chat.is_empty());
+    assert_eq!(fixture.check(&mut cache), HudChanges::default());
+    fixture.runtime.server_forms_mut().clear();
+    let changes = fixture.check(&mut cache);
+    assert!(changes.chat && changes.status && changes.hotbar);
+    assert!(cache.model.chat_visible);
+    assert_eq!(cache.model.chat.len(), 1);
+    assert_eq!(fixture.check(&mut cache), HudChanges::default());
+}
+
+#[test]
 fn action_menu_dismissal_restores_hotbar_while_the_reply_waits() {
     use crate::ui_runtime::{FormTransportError, LocalFormAction, flush_form_response};
 
