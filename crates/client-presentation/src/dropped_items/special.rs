@@ -3,6 +3,15 @@
 use super::*;
 use render_model::block_entity::PreparedHeldBlockModels;
 
+/// Resolves a legacy color aux item to its flattened sibling unless a palette block takes precedence.
+pub(super) fn identifier<'a>(identifier: &'a str, identity: &assets::ItemStackIdentity) -> &'a str {
+    if identity.block_runtime_id == 0 {
+        assets::facts::legacy_color_variant(identifier, identity.metadata).unwrap_or(identifier)
+    } else {
+        identifier
+    }
+}
+
 /// Keys a dedicated startup model by its source after earlier artwork routes were refused.
 pub(super) fn model<'a>(
     source: Option<&'a PreparedHeldBlockModels>,

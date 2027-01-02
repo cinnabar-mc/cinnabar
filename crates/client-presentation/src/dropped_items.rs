@@ -559,13 +559,10 @@ impl DroppedItemPublisher<'_, '_> {
                 )
             }
             ItemArtwork::StartupCube => {
-                let special_identifier = if view.item.identity.block_runtime_id == 0 {
-                    assets::facts::legacy_color_variant(identifier, view.item.identity.metadata)
-                        .unwrap_or(identifier)
-                } else {
-                    identifier
-                };
-                if let Some((key, shape, model)) = special::model(held_models, special_identifier) {
+                if let Some((key, shape, model)) = special::model(
+                    held_models,
+                    special::identifier(identifier, &view.item.identity),
+                ) {
                     let model = DroppedItemModel::Block(model.clone());
                     if let Some(prepared) = preparation.model(cache, &key, shape, |cache| {
                         cache.model(
