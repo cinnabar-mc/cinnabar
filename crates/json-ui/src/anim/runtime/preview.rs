@@ -28,6 +28,51 @@ impl NodeAnim {
 }
 
 impl Animator {
+    /// Checks the next visible sample and off-grid chain ends without ticking the live animator.
+    /// Flipbooks advance at most one cell per tick, so keep servicing their accumulated deltas.
+    pub fn hud_quiet_at(&self, millis: u64) -> bool {
+        if !self.fired.is_empty() {
+            return false;
+        }
+        if self.settled.idle() {
+            return true;
+        }
+        let now = millis as f64 / 1000.0;
+        self.components.values().all(|component| {
+            if component.destroyed || component.last == now {
+                return true;
+            }
+            let dt = now - component.last;
+            component.active.iter().all(|chain| {
+                let instance = &component.instances[chain.node];
+                if instance.state != State::Playing {
+                    return true;
+                }
+                let node = &component.anims.graph.nodes[chain.node];
+                if dt < 0.0 {
+                    return false;
+                }
+                if node.kind == AnimKind::FlipBook {
+                    return component.flip_holds(chain.node, dt);
+                }
+                if node.kind != AnimKind::Aseprite {
+                    let heads = component
+                        .active
+                        .iter()
+                        .filter(|other| other.node == chain.node)
+                        .count();
+                    if super::remaining(node, instance.elapsed + dt * heads as f64) <= 0.0 {
+                        return false;
+                    }
+                }
+                node.kind == AnimKind::Wait
+                    || component.hud_cadence.is_some_and(|grid| {
+                        grid.index(super::clock_millis(component.last)) == grid.index(millis)
+                    })
+            })
+        })
+    }
+
     /// Let a reader sample these draws at a later time without consuming events, touching
     /// the live controls or restarting chains that cannot fast-forward from a factory clock.
     pub fn preview_for<'a>(&self, nodes: impl IntoIterator<Item = &'a crate::DrawNode>) -> Self {
@@ -37,13 +82,23 @@ impl Animator {
             fired: self.fired.clone(),
             ..Self::default()
         };
+        for removed in preview.destroyed.values_mut() {
+            if let (Some(_), met) = self.settled.visit(removed.first_replay) {
+                removed.met = met;
+            }
+        }
         for anim in nodes.into_iter().filter_map(|node| node.anim.as_deref()) {
             for control in anim.controls() {
                 let key = &control.key;
                 if !preview.components.contains_key(key)
                     && let Some(component) = self.components.get(key)
                 {
-                    preview.components.insert(key.clone(), component.clone());
+                    let mut component = component.clone();
+                    if let (Some(last), touched) = self.settled.visit(component.first_replay) {
+                        component.last = last;
+                        component.touched = touched;
+                    }
+                    preview.components.insert(key.clone(), component);
                 }
             }
         }

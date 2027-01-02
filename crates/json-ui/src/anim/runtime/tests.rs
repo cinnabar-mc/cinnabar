@@ -36,6 +36,108 @@ fn control(nodes: Vec<AnimNode>, heads: Vec<usize>) -> Arc<ControlAnims> {
 }
 
 #[test]
+fn replay_keeps_a_destroyed_root_only_while_its_screen_is_present() {
+    let mut wait = node("wait", 0.0, 0.0);
+    wait.destroy_at_end = Some("root".into());
+    let anim = control(vec![wait], vec![0]);
+    let mut animator = Animator::new();
+    animator.sample(&anim, 0.0, None);
+    animator.sample(&anim, 1.0, None);
+    animator.end_frame();
+    animator.record();
+    assert!(animator.hides("/root/child", None));
+    let record = animator.finish_record();
+    animator.end_frame();
+    for now in [2.0, 3.0, 4.0] {
+        assert!(animator.can_replay(&record));
+        assert!(animator.replay(&record, now));
+        animator.end_frame();
+        assert!(animator.is_destroyed("/root"));
+    }
+    animator.end_frame();
+    assert!(!animator.is_destroyed("/root"));
+    assert!(!animator.can_replay(&record));
+}
+
+#[test]
+fn a_partial_settled_replay_retires_the_missing_screen_and_resumes_at_the_last_clock() {
+    let mut animator = Animator::new();
+    let first = control(vec![entrance()], vec![0]);
+    let mut second = control(vec![entrance()], vec![0]);
+    Arc::make_mut(&mut second).key = "/second".into();
+    let [a, b] = [&first, &second].map(|control| {
+        animator.record();
+        animator.sample(control, 0.0, None);
+        animator.finish_record()
+    });
+    animator.end_frame();
+    for now in [1.0, 2.0, 12.0] {
+        for record in [&a, &b] {
+            assert!(animator.can_replay(record));
+            assert!(animator.replay(record, now));
+        }
+        animator.end_frame();
+    }
+    assert!(animator.replay(&a, 13.0));
+    animator.end_frame();
+    assert!(!animator.can_replay(&b));
+    animator.fire("screen.entrance_push");
+    let written = animator.sample(&first, 13.25, None);
+    assert_eq!(written.offset, Some([30.0, 0.0]));
+    assert!(animator.take_events().is_empty());
+    animator.sample(&first, 14.0, None);
+    assert_eq!(
+        animator.take_events(),
+        vec![AnimEvent::End("entered".into())]
+    );
+}
+
+#[test]
+fn one_wait_advances_without_touching_the_settled_hud_and_still_destroys() {
+    let mut animator = Animator::new();
+    let mut wait = node("wait", 0.0, 0.0);
+    wait.destroy_at_end = Some("root".into());
+    let timer = control(vec![wait], vec![0]);
+    animator.record_hud_screen();
+    for index in 0..128 {
+        let mut idle = control(vec![entrance()], vec![0]);
+        Arc::make_mut(&mut idle).key = format!("/idle{index}");
+        animator.sample(&idle, 0.0, None);
+    }
+    animator.sample(&timer, 0.0, None);
+    let hud = animator.finish_record();
+    let mut extra = control(vec![entrance()], vec![0]);
+    Arc::make_mut(&mut extra).key = "/extra".into();
+    animator.record();
+    animator.sample(&extra, 0.0, None);
+    let overlay = animator.finish_record();
+    animator.end_frame();
+    for now in [0.1, 0.2, 0.3] {
+        assert!(animator.replay(&hud, now));
+        assert!(animator.replay(&overlay, now));
+        animator.end_frame();
+        assert_eq!(animator.settled.active(&hud).unwrap().len(), 1);
+        assert!((animator.holds_until(&hud).unwrap() - (1.0 - END_SLACK)).abs() < 1e-9);
+    }
+    assert_eq!(animator.components["/idle0"].last, 0.1);
+    assert_eq!(animator.components["/root"].last, 0.3);
+    assert!(animator.replay(&hud, 0.4));
+    animator.end_frame();
+    assert!(!animator.can_replay(&overlay));
+    assert!(animator.can_replay(&hud));
+    for now in [0.5, 0.9] {
+        assert!(animator.replay(&hud, now));
+        animator.end_frame();
+    }
+    assert!(!animator.replay(&hud, 1.0));
+    animator.end_frame();
+    assert!(animator.is_destroyed("/root"));
+    assert_eq!(animator.take_events(), [AnimEvent::Destroy("/root".into())]);
+    animator.end_frame();
+    assert!(!animator.is_destroyed("/root"));
+}
+
+#[test]
 fn layout_sample_identifies_the_last_write_when_a_chain_yields() {
     let count = MAX_LINKS_PER_TICK + 2;
     let nodes = (0..count)
@@ -111,6 +213,10 @@ fn hud_flip_books_repaint_only_on_an_actual_frame_change() {
     let mut paints = Vec::new();
     for ms in [0, 50, 124, 125, 150, 250, 875, 876, 877, 878, 879, 880] {
         let now = f64::from(ms) / 1000.0;
+        if ms == 50 {
+            assert!(retained.hud_quiet_at(124));
+            assert!(!retained.hud_quiet_at(125));
+        }
         let holds = last
             .as_ref()
             .is_some_and(|(record, _)| retained.can_replay(record) && retained.replay(record, now));
@@ -204,6 +310,25 @@ fn hud_render_waits_hold_between_checks_and_wake_on_readiness() {
     let started = animator.sample_when(&anim, edge + 0.001, None, || true);
     assert_eq!(started.offset, Some([0.0; 2]));
     assert!(!animator.finish_record().waits_for_render());
+}
+
+#[test]
+fn a_removed_layout_retries_its_texture_from_the_current_display_sample() {
+    let mut slide = node("offset", 0.0, 20.0);
+    slide.wait_until_rendered = true;
+    let anim = control(vec![slide], vec![0]);
+    let mut animator = Animator::new();
+    animator.set_hud_step_millis(13);
+    animator.record_hud_screen();
+    animator.sample_when(&anim, 0.001, None, || false);
+    animator.finish_record();
+    animator.end_frame();
+    animator.record_hud_screen();
+    animator.hold_layout(&anim, 0.101).unwrap();
+    let record = animator.finish_record();
+    assert_eq!(animator.holds_until(&record), Some(0.104));
+    assert!(animator.replay(&record, 0.103));
+    assert!(!animator.replay(&record, 0.104));
 }
 
 /// Finite motion must turn exactly at its end even inside a held interval.
@@ -581,4 +706,155 @@ fn static_and_moving_draws_must_overlap_their_screen_clip() {
         ..Affine::IDENTITY
     });
     assert!(draw.lasts(&mut animator, 1.5, None));
+}
+
+/// A display-clocked HUD ticks even on intervening frames, publishing the accumulated cell
+/// on the next refresh. A standalone animator supplies the per-tick reference.
+#[test]
+fn display_paces_looping_sprite_writes_without_losing_ticks() {
+    let mut strip = node("flip_book", 0.0, 0.0);
+    strip.frame_count = 23;
+    strip.fps = 500.0;
+    strip.looping = true;
+    let anim = control(
+        vec![strip, node("aseprite_flip_book", 0.0, 0.0)],
+        vec![0, 1],
+    );
+    let (mut held, mut fresh) = (Animator::new(), Animator::new());
+    held.set_hud_step_millis(13);
+    let mut record: Option<AnimationRecord> = None;
+    for ms in 0..=104 {
+        let now = f64::from(ms) / 1000.0;
+        let expected = fresh.sample(&anim, now, None);
+        let repeats = record.as_ref().is_some_and(|last| held.replay(last, now));
+        assert_eq!(repeats, ms % 13 != 0, "at {ms}");
+        if !repeats {
+            held.record_hud_screen();
+            assert_eq!(held.sample(&anim, now, None), expected);
+            record = Some(held.finish_record());
+        }
+        held.end_frame();
+        fresh.end_frame();
+    }
+}
+
+#[test]
+fn hud_tint_replays_until_the_painted_channel_changes() {
+    let mut anim = control(vec![node("color", 0.0, 0.01)], vec![0]);
+    Arc::make_mut(&mut anim).has_sprite = true;
+    let mut animator = Animator::new();
+    animator.set_hud_step_millis(13);
+    animator.record_hud_screen();
+    let first = animator.sample(&anim, 0.0, None);
+    let record = animator.finish_record();
+    animator.end_frame();
+    assert!(animator.replay(&record, 0.013));
+    animator.end_frame();
+    assert!(!animator.replay(&record, 0.260));
+    animator.record_hud_screen();
+    let current = animator.sample(&anim, 0.260, None);
+    assert_eq!(first.sprite_color().unwrap()[0], 0);
+    assert_eq!(current.sprite_color().unwrap()[0], 1);
+}
+
+#[test]
+fn stationary_hud_motion_keeps_ticking_without_invalidating_each_sample() {
+    for kind in ["size", "offset"] {
+        let mut still = node(kind, 12.0, 12.0);
+        still.end_event = Some("done".into());
+        let anim = control(vec![still], vec![0]);
+        let mut animator = Animator::new();
+        animator.set_hud_step_millis(13);
+        animator.record_hud_screen();
+        animator.sample_layout(&anim, 0.0, None, &Ready);
+        let record = animator.finish_record();
+        animator.end_frame();
+        for now in [0.013, 0.250, 0.999] {
+            assert!(animator.replay(&record, now));
+            animator.end_frame();
+        }
+        assert!(!animator.replay(&record, 1.0));
+        assert_eq!(animator.take_events(), [AnimEvent::End("done".into())]);
+    }
+
+    // A pixel match at one parent size does not make different expressions constant.
+    let mut resize = node("size", 12.0, 12.0);
+    resize.from_expr = serde_json::json!([12, 0]);
+    resize.to_expr = serde_json::json!(["50%", 0]);
+    let anim = control(vec![resize], vec![0]);
+    let mut animator = Animator::new();
+    animator.record_hud_screen();
+    animator.sample_layout(&anim, 0.0, None, &Ready);
+    let record = animator.finish_record();
+    animator.end_frame();
+    assert!(!animator.replay(&record, 0.013));
+}
+
+#[test]
+fn an_invisible_strip_replays_until_its_parent_fades_in_at_the_current_cell() {
+    use crate::{
+        emit::{Draw, DrawNode},
+        layout::Rect,
+    };
+    let mut strip = node("flip_book", 0.0, 0.0);
+    strip.looping = true;
+    strip.frame_count = 8;
+    strip.fps = 20.0;
+    let mut sprite = control(vec![strip], vec![0]);
+    Arc::make_mut(&mut sprite).has_sprite = true;
+    let mut wait = node("wait", 0.0, 0.0);
+    wait.duration = 0.2;
+    wait.next = Some(1);
+    let mut parent = control(vec![wait, node("alpha", 0.0, 1.0)], vec![0]);
+    Arc::make_mut(&mut parent).key = "/parent".into();
+    Arc::make_mut(&mut parent).rest_alpha = 0.0;
+    let rect = Rect::new(0., 0., 8., 8.);
+    let draw = DrawNode {
+        name: "strip".into(),
+        key: "/root".into(),
+        dest: rect.into(),
+        clip: rect.into(),
+        draw: Draw::Sprite {
+            texture: "strip".into(),
+            uv: crate::emit::UvRect::full(),
+            slice: None,
+            repeat: None,
+            color: [255; 4],
+            filter: Default::default(),
+        },
+        layer: 0,
+        alpha: 1.0,
+        paint_region: None,
+        gates: vec![],
+        anim: Some(Arc::new(NodeAnim {
+            own: Some(sprite.clone()),
+            alpha: vec![parent],
+            alpha_static: 1.,
+            ..Default::default()
+        })),
+    };
+    let mut held = Animator::new();
+    let mut fresh = Animator::new();
+    held.record_hud_screen();
+    assert_eq!(draw.animate(&mut held, 0.0, None, Some(&Ready)).opacity, 0.);
+    let record = held.finish_record();
+    held.end_frame();
+    for now in [0., 0.055, 0.11, 0.165, 0.22] {
+        fresh.record_hud_screen();
+        let expected = draw.animate(&mut fresh, now, None, Some(&Ready));
+        fresh.finish_record();
+        if now > 0. && now < 0.2 {
+            assert!(held.replay(&record, now));
+            held.end_frame();
+        } else if now > 0.2 {
+            assert!(!held.replay(&record, now));
+            held.record_hud_screen();
+            let actual = draw.animate(&mut held, now, None, Some(&Ready));
+            assert!(actual.opacity > 0.);
+            assert_eq!(actual.opacity, expected.opacity);
+            assert_eq!(actual.uv, expected.uv);
+            assert_eq!(held.sample(&sprite, now, None).flip.unwrap().frame, 4.0);
+        }
+        fresh.end_frame();
+    }
 }
