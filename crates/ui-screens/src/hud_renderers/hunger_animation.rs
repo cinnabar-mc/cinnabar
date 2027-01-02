@@ -7,7 +7,8 @@ use json_ui::Catalog;
 pub struct HungerAnimation {
     session: Option<u64>,
     catalog: Option<Arc<Catalog>>,
-    updates: HashMap<String, (Option<u64>, u64)>,
+    /// Store the next count so checking a shake and then committing it share one step.
+    next_updates: HashMap<String, (Option<u64>, u64)>,
 }
 
 impl HungerAnimation {
@@ -19,7 +20,7 @@ impl HungerAnimation {
                 .as_ref()
                 .is_none_or(|old| !Arc::ptr_eq(old, catalog))
         {
-            self.updates.clear();
+            self.next_updates.clear();
             self.session = Some(session);
             self.catalog = Some(Arc::clone(catalog));
         }
@@ -27,20 +28,22 @@ impl HungerAnimation {
 
     /// The update count [`Self::advance`] would return.
     pub fn next(&self, key: &str, instance: Option<u64>) -> u64 {
-        self.updates
+        self.next_updates
             .get(key)
             .filter(|(last, _)| *last == instance)
-            .map_or(1, |(_, updates)| updates.wrapping_add(1))
+            .map_or(1, |(_, next)| *next)
     }
 
     /// Advance only the custom control that survived binding and paint visibility gates.
     pub fn advance(&mut self, key: &str, instance: Option<u64>) -> u64 {
-        let next = self.next(key, instance);
-        if let Some(value) = self.updates.get_mut(key) {
-            *value = (instance, next);
+        if let Some((last, next)) = self.next_updates.get_mut(key) {
+            let current = if *last == instance { *next } else { 1 };
+            *last = instance;
+            *next = current.wrapping_add(1);
+            current
         } else {
-            self.updates.insert(key.to_owned(), (instance, next));
+            self.next_updates.insert(key.to_owned(), (instance, 2));
+            1
         }
-        next
     }
 }

@@ -223,3 +223,32 @@ fn an_appended_caret_does_not_shift_right_to_left_text() {
     assert_eq!(shown[0], hidden[0]);
     assert_eq!(shown[1][0].codepoint, CARET_GLYPH);
 }
+
+/// Multiple input fields share label lookup but retain their own hit keys and positions.
+#[test]
+fn multiple_edits_keep_their_own_labels_and_caret_origins() {
+    let metrics = TextMetrics::for_viewport([1280, 720], DpiScale::new(1.0).unwrap(), Some(2));
+    let controls: Vec<_> = (0..12).map(|index| serde_json::json!({
+        format!("field{index}"): {
+            "type":"edit_box", "size":[120,12], "text_control":"value",
+            "anchor_from":"top_left", "anchor_to":"top_left", "offset":[index * 3, index * 12],
+            "controls":[{"value":{"type":"label","text":"02","localize":false,"size":[120,12]}}]
+        }
+    })).collect();
+    let screen = serde_json::json!({"namespace":"fixture","screen":{
+        "type":"screen", "controls":controls
+    }});
+    let (frame, _) = paint_fixture(&fixture_font(), metrics, &screen.to_string());
+    assert_eq!(frame.edit_texts.len(), 12);
+    let left = |index| {
+        frame
+            .edit_texts
+            .iter()
+            .find(|edit| edit.key.ends_with(&format!("/field{index}")))
+            .unwrap()
+            .left
+    };
+    for index in 1..12 {
+        assert!(left(index) > left(index - 1));
+    }
+}

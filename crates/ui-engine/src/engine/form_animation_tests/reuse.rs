@@ -347,3 +347,138 @@ fn custom_edits_match_fresh_forms_and_leave_unrelated_controls_alone() {
         assert_eq!(form.passes, [step + 1; 2]);
     }
 }
+
+/// Preparing an action menu publishes no provisional hits. The live view is applied
+/// after collection and must agree with a direct render at the same scroll offset.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn action_layout_is_collected_before_paint_and_rechecks_the_view() {
+    let mut form = engine(long_form());
+    let live = scrolled(35.0);
+    let prepared = paint(&mut form, 0.0, |form, frame| {
+        let start = ViewState::default();
+        assert!(form.preparing_action_menu(&model(), &start, frame, || {
+            super::super::layout_task::LayoutResources {
+                font: fixture_font(),
+                layouts: TextLayoutCache::new(16, 1024 * 1024),
+                translate: Arc::new(|_| None),
+            }
+        }));
+        assert!(form.cache.is_none());
+        assert!(frame.nodes.is_empty());
+        assert_eq!(form.passes, [0, 0]);
+        assert!(form.preparing_action_menu(&model(), &start, frame, || panic!("duplicate job")));
+        test_time::eventually("action layout", || form.poll_form_layout());
+        assert_eq!(form.passes, [1, 1]);
+        assert!(!form.preparing_action_menu(&model(), &live, frame, || panic!("already bound")));
+        form.render(&model(), &live, frame)
+    });
+    let direct = draw(&mut engine(long_form()), &live, 0.0);
+    assert_same_frame(&prepared, &direct);
+    assert_eq!(prepared.1.len(), direct.1.len());
+    for (left, right) in prepared.1.iter().zip(&direct.1) {
+        assert_eq!(left.id(), right.id());
+        assert_eq!(left.parent(), right.parent());
+        assert_eq!(left.bounds(), right.bounds());
+        match (left.visual(), right.visual()) {
+            (
+                ui::UiVisual::Text {
+                    layout: l,
+                    color: lc,
+                    shadow: ls,
+                },
+                ui::UiVisual::Text {
+                    layout: r,
+                    color: rc,
+                    shadow: rs,
+                },
+            ) => {
+                assert_eq!(l.key(), r.key());
+                assert_eq!(l.glyphs(), r.glyphs());
+                assert_eq!(lc, rc);
+                assert_eq!(ls, rs);
+            }
+            (l, r) => assert_eq!(l, r),
+        }
+    }
+}
+
+/// A pack replacement must retire its pending layout before accepting new hit regions.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn replacing_a_pack_cancels_its_pending_action_menu() {
+    let mut form = engine(long_form());
+    let view = ViewState::default();
+    let (frame, _) = paint(&mut form, 0.0, |form, frame| {
+        assert!(form.preparing_action_menu(&model(), &view, frame, || {
+            super::super::layout_task::LayoutResources {
+                font: fixture_font(),
+                layouts: TextLayoutCache::new(16, 1024 * 1024),
+                translate: Arc::new(|_| None),
+            }
+        }));
+        form.install_pack_catalog(Arc::new(buttons()), None);
+        assert!(!form.poll_form_layout());
+        form.render(&model(), &view, frame)
+    });
+    assert_eq!(frame.hits.len(), 2);
+    assert_eq!(form.passes, [1, 1]);
+}
+
+/// Cold pack templates share the worker path. First paint takes pre-shaped labels
+/// while keeping focus geometry under the live view.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn cold_pack_forms_prepare_labels_without_publishing_early_hits() {
+    for model in [
+        model(),
+        FormModel::Custom(Default::default()),
+        FormModel::Modal(Default::default()),
+    ] {
+        let (namespace, root) = json_ui::form_template(&model).split_once('.').unwrap();
+        let mut catalog = Catalog::default();
+        catalog.overlay_text("ui/pack_form.json", &json!({
+            "namespace":namespace,
+            (root):{"type":"panel","size":[120,80],"controls":[
+                {"option":{"type":"button","size":[80,20],"controls":[
+                    {"label":{"type":"label","size":[70,15],"text":"Select a kit","localize":false}}
+                ]}}
+            ]}
+        }).to_string());
+        let view = ViewState::default();
+        let mut form = engine(catalog.clone());
+        let prepared = paint(&mut form, 0., |form, frame| {
+            assert!(form.preparing_server_form(&model, &view, frame, || {
+                super::super::layout_task::LayoutResources {
+                    font: fixture_font(),
+                    layouts: TextLayoutCache::new(16, 1 << 20),
+                    translate: Arc::new(|_| None),
+                }
+            }));
+            assert!(frame.nodes.is_empty() && form.cache.is_none());
+            test_time::eventually("pack form first layout", || form.poll_form_layout());
+            assert_eq!(form.passes, [1, 1]);
+            let result = form.render(&model, &view, frame)?;
+            assert_eq!(form.passes, [1, 1]);
+            assert_eq!(frame.layouts.built_layout_count(), 0);
+            Ok(result)
+        });
+        let direct = paint(&mut engine(catalog), 0., |form, frame| {
+            form.render(&model, &view, frame)
+        });
+        assert_same_frame(&prepared, &direct);
+        assert_eq!(prepared.0.hits.len(), 1);
+        let glyphs = |nodes: &[UiNode]| {
+            nodes
+                .iter()
+                .find_map(|node| match node.visual() {
+                    UiVisual::Text { layout, .. } => {
+                        Some((layout.key().clone(), layout.glyphs().to_vec()))
+                    }
+                    _ => None,
+                })
+                .unwrap()
+        };
+        assert_eq!(glyphs(&prepared.1), glyphs(&direct.1));
+    }
+}

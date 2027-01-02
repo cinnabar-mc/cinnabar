@@ -64,7 +64,30 @@ impl FormEngine {
         frame: &mut PaintFrame<'_>,
         draw: impl FnOnce(&LayoutEnv, [f64; 2]) -> Option<R>,
     ) -> Result<Option<EngineFrame>, PaintError> {
-        draw_reusing(self.art(), retained, reuse, art, frame, draw)
+        self.draw_retained_with_labels(retained, reuse, art, frame, None, draw)
+    }
+
+    /// Supplies worker-shaped labels as an optional cache for exact first-paint requests.
+    pub fn draw_retained_with_labels<R: Borrow<FormRender>>(
+        &self,
+        retained: &mut RetainedPaint,
+        reuse: bool,
+        art: ScreenArt<'_>,
+        frame: &mut PaintFrame<'_>,
+        prepared_labels: Option<&ui::TextLayoutCache>,
+        draw: impl FnOnce(&LayoutEnv, [f64; 2]) -> Option<R>,
+    ) -> Result<Option<EngineFrame>, PaintError> {
+        draw_reusing(
+            Art {
+                prepared_labels,
+                ..self.art()
+            },
+            retained,
+            reuse,
+            art,
+            frame,
+            draw,
+        )
     }
 }
 
@@ -209,6 +232,7 @@ fn require_textures(
     render: &FormRender,
     required: Option<&mut dependencies::RequiredKeys>,
 ) {
+    let _span = tracing::trace_span!("ui.require_textures").entered();
     let base = textures
         .dependencies
         .lock()
@@ -268,15 +292,13 @@ fn paint(
     base: Option<usize>,
     replayed: Option<EngineFrame>,
 ) -> Result<Option<EngineFrame>, PaintError> {
-    // A paint that fails part-way leaves nothing to reuse.
-    if replayed.is_none()
-        && let Some(retained) = retained.as_deref_mut()
-    {
-        retained.invalidate();
-    }
+    let mut kept_nodes = retained
+        .as_deref_mut()
+        .filter(|_| replayed.is_none())
+        .map(RetainedPaint::invalidate)
+        .unwrap_or_default();
     let recording = replayed.is_none() && retained.is_some();
-    let inputs =
-        (recording && (base.is_some() || reusable(&art))).then(|| PaintInputs::of(&*frame, &art));
+    let start_id = *frame.next;
     let clip = retained.as_deref().and_then(RetainedPaint::clip);
     let start = frame.nodes.len();
     let px = frame.metrics.scale.get() * FONT_DESIGN_PIXEL_TEXELS as f32;
@@ -287,11 +309,12 @@ fn paint(
         .map(|retained| {
             retained
                 .controls
-                .begin(frame, art, textures.set.revision(&atlas));
+                .begin(frame, art, textures.set.revision(&atlas), &render.nodes);
             &mut retained.controls
         });
     let layouts = &mut *frame.layouts;
     let mut canvas = Canvas {
+        prepared_labels: textures.prepared_labels,
         textures: Textures {
             assets: textures.assets,
             set: textures.set,
@@ -391,19 +414,20 @@ fn paint(
             .lock()
             .unwrap_or_else(|poison| poison.into_inner())
             .events_fired();
-        let Some(inputs) = inputs else {
+        if base.is_none() && !reusable(&art) {
             retained.remember_transient(animation, events_fired);
             return Ok(Some(painted));
-        };
+        }
+        kept_nodes.extend_from_slice(&frame.nodes[start..base_end]);
         retained.remember(Painted {
-            inputs,
+            inputs: PaintInputs::of(frame, &art, (start, start_id)),
             layout: Arc::downgrade(&render.nodes),
             textures: textures.set.revision(&atlas),
             events_fired,
             animation,
             base,
             clip: base_clip,
-            nodes: frame.nodes[start..base_end].to_vec(),
+            nodes: kept_nodes,
             next: base_next,
             frame: painted.clone(),
         });
@@ -428,10 +452,11 @@ fn paint_nodes(
         if !art.omits(node) && view.is_none_or(|view| node.shown(view)) {
             canvas.enter_filter(node)?;
             let start = canvas.nodes.len();
+            let fade = canvas.animator.fade_cursor();
             let slot = controls
                 .as_deref_mut()
                 .filter(|_| index < overlay_start)
-                .and_then(|controls| controls.slot(node));
+                .and_then(|controls| controls.slot(offset + index, node));
             if let Some((observer, hide)) = art
                 .select_paint
                 .as_ref()
@@ -455,6 +480,17 @@ fn paint_nodes(
                 }
             } else {
                 canvas.paint(node, renderers, slot, false)?;
+            }
+            if canvas.animator.fade_cursor() != fade
+                && art.opacity_scale.is_none()
+                && !matches!(node.draw, Draw::Custom { .. })
+            {
+                let leaves = &canvas.nodes[start..];
+                if matches!(leaves, [_])
+                    || matches!(leaves, [clip,_] if matches!(clip.visual(), ui::UiVisual::None))
+                {
+                    canvas.animator.fade_target(fade, canvas.nodes.len() - 1);
+                }
             }
             let lifted = index >= overlay_start
                 || matches!(&node.draw, Draw::Custom { renderer, .. } if renderer == tooltip::RENDERER);
@@ -482,17 +518,44 @@ fn edit_texts(
     edited: Option<(&str, &Arc<ui::TextLayout>)>,
 ) -> Vec<EditText> {
     let px = metrics.scale.get() * FONT_DESIGN_PIXEL_TEXELS as f32;
-    hits.iter()
+    let mut fields = hits
+        .iter()
         .filter_map(|region| {
             let (target, ..) = region.widget.edit.as_ref()?.text_target.as_ref()?;
-            nodes.iter().find_map(|node| match &node.draw {
+            Some((region, target.as_str()))
+        })
+        .peekable();
+    let Some(first) = fields.next() else {
+        return Vec::new();
+    };
+    // Single-edit screens keep their allocation-free search. For a form with many
+    // fields, index each text control once, retaining the first draw of a shared key.
+    let labels = fields.peek().is_some().then(|| {
+        let mut labels = std::collections::HashMap::new();
+        for node in nodes {
+            if matches!(node.draw, Draw::Text { .. }) {
+                labels.entry(node.key.as_str()).or_insert(node);
+            }
+        }
+        labels
+    });
+    std::iter::once(first)
+        .chain(fields)
+        .filter_map(|(region, target)| {
+            let node = match &labels {
+                Some(labels) => *labels.get(target)?,
+                None => nodes
+                    .iter()
+                    .find(|node| node.key == target && matches!(node.draw, Draw::Text { .. }))?,
+            };
+            match &node.draw {
                 Draw::Text {
                     text,
                     scale,
                     localize,
                     options,
                     ..
-                } if node.key == *target => {
+                } => {
                     let text = sizing_text(text, *localize, options, translate);
                     let face = label_font(font, &text, options);
                     let label = label_metrics(metrics, font, face, *scale);
@@ -515,7 +578,7 @@ fn edit_texts(
                     })
                 }
                 _ => None,
-            })
+            }
         })
         .collect()
 }

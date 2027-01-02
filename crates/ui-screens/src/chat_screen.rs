@@ -452,7 +452,9 @@ impl ChatScreen {
     pub fn close(&mut self) {
         self.open = false;
         self.paint.forget();
-        self.rows = history::Rows::default();
+        // History rows are keyed by message, style and language across opens. Discard
+        // only the edit-dependent completions when the input loses focus.
+        self.rows.completions = Completions::default();
         self.history_bounds = None;
         self.settings.open = false;
         self.hits.clear();

@@ -155,6 +155,12 @@ impl SourceReads {
         self.state.borrow().retry.is_some()
     }
 
+    /// A completion or deferred submission needs a publication poll.
+    pub(super) fn completion_waiting(&self) -> bool {
+        let state = self.state.borrow();
+        state.retry.is_some() || !state.receiver.is_empty()
+    }
+
     /// Delivers readiness once and retries a request deferred by another pack's queue occupancy.
     pub(super) fn collect(&self) -> Option<Completed> {
         let mut state = self.state.borrow_mut();

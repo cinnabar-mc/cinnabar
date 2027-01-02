@@ -274,17 +274,12 @@ fn largest_side(texture: ServerTexture) -> u32 {
 impl ServerAtlas {
     /// Draws `source` from a slot of its own, starting its decode when the slot is new; `false`
     /// when every slot holds an image this frame draws.
-    pub(super) fn place_in_slot(
-        &mut self,
-        key: &str,
-        source: &Source,
-        within_budget: bool,
-    ) -> bool {
+    pub(super) fn place_in_slot(&mut self, key: &str, source: &Source) -> bool {
         let protected = self.protected();
         let claim = self
             .slots
             .claim(key, source.size, self.residency.clock, protected);
-        claim.is_some_and(|claim| self.decode_into(claim, key, source, within_budget))
+        claim.is_some_and(|claim| self.decode_into(claim, key, source))
     }
 
     /// Marks `key`'s resident `texture` drawn by the current request; whether it is a shrunk copy.
@@ -305,7 +300,7 @@ impl ServerAtlas {
 
     /// Starts moving `key`, whose resident copy is shrunk, to a larger slot idle since before the
     /// previous frame. The copy draws until the larger one lands.
-    pub(super) fn promote(&mut self, key: &str, within_budget: bool) {
+    pub(super) fn promote(&mut self, key: &str) {
         if self.decodes.failed(key) {
             return;
         }
@@ -317,18 +312,12 @@ impl ServerAtlas {
             .slots
             .claim_larger(key, source.size, drawn, self.residency.clock, recent);
         if let Some(claim) = claim {
-            self.decode_into(claim, key, &source, within_budget);
+            self.decode_into(claim, key, &source);
         }
     }
 
     /// Stops the image that lost the claimed slot drawing from it, then decodes `key` for it.
-    fn decode_into(
-        &mut self,
-        (slot, lost): Claim,
-        key: &str,
-        source: &Source,
-        within_budget: bool,
-    ) -> bool {
+    fn decode_into(&mut self, (slot, lost): Claim, key: &str, source: &Source) -> bool {
         if let Some(lost) = lost
             && self.vacated(slot, &lost)
         {
@@ -343,7 +332,7 @@ impl ServerAtlas {
         };
         if self.work.workers {
             self.decodes.jobs.request_page(key, source, image);
-        } else if within_budget {
+        } else if super::within_budget(&self.work, &mut self.decode_deadline) {
             let page = super::decode(&source.bytes, image.size).and_then(|rgba| image.page(&rgba));
             self.finish_slot(key.to_owned(), page);
         } else {

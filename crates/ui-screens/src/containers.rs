@@ -33,6 +33,7 @@ mod cells;
 mod held_stack;
 #[cfg(test)]
 mod held_stack_tests;
+mod opening;
 mod pack_fallback;
 #[cfg(test)]
 mod pack_fallback_tests;
@@ -165,6 +166,8 @@ pub struct ContainerScreen {
     /// At most one closed-screen layout runs in the background.
     preparing: Option<preparation::PendingInventory>,
     preparation_revision: u64,
+    opening: Option<opening::Pending>,
+    templates: Vec<opening::Template>,
     /// A readiness update requires another texture request over the retained layout.
     refresh_artwork: bool,
     /// Screens drawn from the base catalog because the installed pack's failed.
@@ -220,84 +223,22 @@ impl ContainerScreen {
     ) -> Result<Option<EngineFrame>, PaintError> {
         let ContainerInput {
             layout,
-            title,
-            previous,
             pointer,
             controller,
             tooltip,
             clocks,
             id_aux,
             dynamic_renderer,
+            ..
         } = input;
         let (reference, _) = layout.screen();
-        let mut context = engine
-            .context()
-            .clone()
-            .with_var("container_title", Value::String(title.to_owned()))
-            .with_flag("localize_title", false);
-        match layout {
-            ScreenLayout::Station(kind) => {
-                for flag in kind.flags {
-                    context = context.with_flag(flag, true);
-                }
-                if source.player().inventory.ledger().window_kind()
-                    == Some(protocol::WindowKind::VirtualContainer)
-                {
-                    context = virtual_container_context(
-                        context,
-                        source
-                            .player()
-                            .inventory
-                            .ledger()
-                            .storage_slot_count()
-                            .unwrap_or(1),
-                    );
-                }
-                if furnace_book::active(source.player()) {
-                    context = furnace_book::context(context);
-                }
-            }
-            ScreenLayout::Book => context = book_screen::context(context),
-            _ => context = recipe_book::context(context),
-        }
-        let mut data = self.bindings.project(
-            source,
-            items,
-            input,
-            frame.language,
-            (&mut self.book, &mut self.furnace),
-        );
+        let (context, data, view) =
+            self.layout_inputs(engine, source, items, input, frame.language);
         let screen = source.screen();
-        if let Some(frame) = previous.filter(|_| !screen.storage_radios.is_empty()) {
-            storage_radio::select(Arc::make_mut(&mut data), &frame.hits, screen.storage_radios);
-        }
-        let view = ViewState {
-            hovered: previous
-                .zip(pointer)
-                .and_then(|(frame, point)| {
-                    hit_test(&frame.hits, [f64::from(point[0]), f64::from(point[1])])
-                })
-                .map(|region| region.key.clone()),
-            // The anvil's name, the search field or the book page shows focused
-            // while it takes typing.
-            focused: match (previous, &screen.book) {
-                (Some(frame), Some(book)) => book_screen::focused(&frame.hits, book),
-                _ => previous
-                    .filter(|_| screen.text_focused)
-                    .and_then(|frame| {
-                        frame
-                            .hits
-                            .iter()
-                            .find(|region| region.kind == json_ui::HitKind::EditBox)
-                    })
-                    .map(|region| region.key.clone()),
-            },
-            scroll: screen.container_scroll.clone(),
-            ..ViewState::default()
-        };
         if let Some(resources) = prepare {
             self.start_preparing(
                 engine,
+                source,
                 context,
                 Arc::unwrap_or_clone(data),
                 view,
@@ -368,6 +309,9 @@ impl ContainerScreen {
             }
             let mut paint_frame = frame.with_renderers(&mut renderers);
             let now = paint_frame.now;
+            let labels = cache
+                .as_mut()
+                .and_then(|cached| cached.prepared_labels.take());
             let draw = |env: &json_ui::LayoutEnv<'_>, root| {
                 ScreenCache::render(
                     cache, catalog, baseline, reference, &context, &data, &view, root, env, text,
@@ -379,11 +323,12 @@ impl ContainerScreen {
                 && self
                     .paint
                     .matches(&icons[..base_icons], id_aux, dynamic_renderer);
-            engine.draw_retained(
+            engine.draw_retained_with_labels(
                 &mut self.paint.retained,
                 reusable,
                 art,
                 &mut paint_frame,
+                labels.as_deref(),
                 draw,
             )
         };
@@ -470,6 +415,7 @@ struct ScreenCache {
     reference: &'static str,
     context: json_ui::Context,
     resolved: Arc<json_ui::ResolvedControl>,
+    prepared_labels: Option<Box<ui::TextLayoutCache>>,
     /// The data `tree` or the layout's `FormRender::bound` was bound against.
     data: Option<Arc<DataSource>>,
     /// The bound tree while no layout holds it, so a relayout never clones it.
@@ -583,29 +529,9 @@ impl ScreenCache {
         };
         if !cache.as_ref().is_some_and(same_screen) {
             let resolved = Arc::new(json_ui::resolve_screen(reference, catalog, context)?);
-            let virtualize_recipe_book = Arc::ptr_eq(catalog, baseline)
-                || json_ui::screen_templates_unchanged(
-                    &resolved, reference, catalog, baseline, context, data,
-                );
-            *cache = Some(Self {
-                catalog: Arc::clone(catalog),
-                reference,
-                context: context.clone(),
-                resolved,
-                data: None,
-                tree: None,
-                measures: json_ui::MeasureCache::default(),
-                measured: None,
-                laid: None,
-                binding: recipe_book::screen_binding(virtualize_recipe_book),
-                live: false,
-                factory_inputs: data.has_factory_inputs(),
-                resolutions: json_ui::ResolveCache::default(),
-                language: text.1,
-                layouts: 0,
-                placed: 0,
-                non_finite: 0,
-            });
+            *cache = Some(Self::from_template(
+                catalog, baseline, reference, context, data, text.1, resolved,
+            ));
         }
         let cached = cache.as_mut()?;
         let layout = json_ui::LayoutCacheKey::new(root, text.0, env);
