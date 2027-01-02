@@ -47,7 +47,7 @@ func TestImpossibleControlDoesNotBlockData(t *testing.T) {
 
 // TestControlRetriesReplaceAndExpire covers both rate ceilings and stale reply retirement.
 func TestControlRetriesReplaceAndExpire(t *testing.T) {
-	for _, retirement := range []string{"sent", "epoch", "world notice", "prepared world", "closed", "expired"} {
+	for _, retirement := range []string{"sent", "epoch", "world notice", "prepared world", "closed"} {
 		for _, bytes := range []bool{false, true} {
 			t.Run(retirement+map[bool]string{true: "/bytes", false: "/messages"}[bytes], func(t *testing.T) {
 				synctest.Test(t, func(t *testing.T) {
@@ -99,8 +99,6 @@ func TestControlRetriesReplaceAndExpire(t *testing.T) {
 						if err := f.conn.Close(); err != nil {
 							t.Fatal(err)
 						}
-					case "expired":
-						f.clock.Advance(time.Duration(offerLifetimeSecs) * time.Second)
 					}
 					before := len(f.carrier())
 					f.clock.Advance(time.Second)

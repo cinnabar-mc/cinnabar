@@ -165,9 +165,7 @@ fn fixtures_pass_the_client_verifiers() {
     let marker_bytes = read("marker.json");
     let marker: Marker = canonical("marker.json");
     let offer: Offer = canonical("offer_payload.json");
-    // One clock for the whole handshake: the accept arrives seconds after the offer is read.
-    let now = offer.expires_unix - 3600;
-    let verified = VerifiedOffer::read(&marker_bytes, &offer.audience, now).unwrap();
+    let verified = VerifiedOffer::read(&marker_bytes, &offer.audience).unwrap();
     assert_eq!(verified.offer, offer);
     assert_eq!(verified.digest, digests["offer_payload.json"]);
     assert_eq!(offer.server_key, seeds["server"]["public_key"]);
@@ -211,7 +209,6 @@ fn fixtures_pass_the_client_verifiers() {
     assert_eq!(accept.audience, offer.audience);
     assert_eq!(accept.offer_digest, verified.digest);
     assert_eq!(accept.revision, offer.revision);
-    assert!(accept.expires_unix > now && accept.expires_unix <= offer.expires_unix);
     // A v1 Hello, and a v1 Accept, carry no wire selection.
     assert!(hello.wire.is_none() && accept.wire.is_none());
 
@@ -298,7 +295,6 @@ fn fixtures_pass_the_client_verifiers() {
         session: accept.session.clone(),
         connection: hello.connection.clone(),
         subclient: hello.subclient,
-        expires_unix: accept.expires_unix,
         wire: Wire::v1(),
     };
     let capabilities = Capabilities {
@@ -424,9 +420,7 @@ fn go_server_half_passes_the_client_verifiers() {
             MAX_MARKER_BYTES / 2,
         )
         .unwrap();
-    // One clock for the whole handshake, within the offer's lifetime.
-    let now = offer.expires_unix - 3600;
-    let verified = VerifiedOffer::read(&read("go/marker.json"), &offer.audience, now).unwrap();
+    let verified = VerifiedOffer::read(&read("go/marker.json"), &offer.audience).unwrap();
     let package = verified.offer.packages[0].clone();
     let generated = fixtures::generate().unwrap();
     let bundle = VerifiedBundle::read(
@@ -455,7 +449,6 @@ fn go_server_half_passes_the_client_verifiers() {
     assert_eq!(accept.audience, verified.offer.audience);
     assert_eq!(accept.offer_digest, verified.digest);
     assert_eq!(accept.revision, verified.offer.revision);
-    assert!(accept.expires_unix > now && accept.expires_unix <= verified.offer.expires_unix);
     crypto::fixed_hex::<32>(&accept.server_challenge).unwrap();
     crypto::fixed_hex::<32>(&accept.session).unwrap();
     let offered = hello.wire.clone().unwrap();
@@ -488,7 +481,6 @@ fn go_server_half_passes_the_client_verifiers() {
         session: accept.session,
         connection: hello.connection,
         subclient: hello.subclient,
-        expires_unix: accept.expires_unix,
         wire,
     };
     let fragments: Vec<Fragment> = canonical("go/fragments_to_client.json");

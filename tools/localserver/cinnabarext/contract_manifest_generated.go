@@ -99,18 +99,17 @@ func (v *PackageOffer) decodeJSON(r *reader) error {
 
 // Offer is the schema-defined Offer document.
 type Offer struct {
-	Version     uint16
-	Audience    string
-	ServerKey   string
-	Revision    uint64
-	ExpiresUnix uint64
-	Scope       Scope
-	Packages    []PackageOffer
-	Fallback    string
-	Carrier     string
+	Version   uint16
+	Audience  string
+	ServerKey string
+	Revision  uint64
+	Scope     Scope
+	Packages  []PackageOffer
+	Fallback  string
+	Carrier   string
 }
 
-var offerFields = []string{"version", "audience", "server_key", "revision", "expires_unix", "scope", "packages", "fallback", "carrier"}
+var offerFields = []string{"version", "audience", "server_key", "revision", "scope", "packages", "fallback", "carrier"}
 
 // appendJSON writes Offer in canonical field order.
 func (v Offer) appendJSON(b []byte) ([]byte, error) {
@@ -119,7 +118,6 @@ func (v Offer) appendJSON(b []byte) ([]byte, error) {
 	o.str(v.Audience)
 	o.str(v.ServerKey)
 	o.uint(uint64(v.Revision))
-	o.uint(uint64(v.ExpiresUnix))
 	o.value(v.Scope)
 	o.value(list[PackageOffer](v.Packages))
 	o.str(v.Fallback)
@@ -140,8 +138,6 @@ func (v *Offer) decodeJSON(r *reader) error {
 			v.ServerKey, err = r.str()
 		case "revision":
 			v.Revision, err = readUint[uint64](r)
-		case "expires_unix":
-			v.ExpiresUnix, err = readUint[uint64](r)
 		case "scope":
 			err = v.Scope.decodeJSON(r)
 		case "packages":

@@ -98,7 +98,7 @@ fn run_case(seed: u64) {
                 })
                 .unwrap();
         }
-        player.tick(0, now, true).unwrap();
+        player.tick(now, true).unwrap();
         player.video(now);
         while player.take_pcm().is_some() {}
         for event in player.take_events() {

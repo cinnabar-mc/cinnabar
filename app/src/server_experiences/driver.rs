@@ -319,13 +319,10 @@ fn drive(
                 service.settings = Some(Settings::load(&service.settings_path));
             }
             if let Some(settings) = service.settings.as_mut() {
-                match extension.session.discover(
-                    &marker,
-                    audience,
-                    settings,
-                    client_ui::experience_session::unix_seconds(),
-                    now_ms,
-                ) {
+                match extension
+                    .session
+                    .discover(&marker, audience, settings, now_ms)
+                {
                     Ok(true) => {
                         if std::env::var(server_experience::policy::DEVELOPER_ENV).as_deref()
                             != Ok("1")
@@ -349,9 +346,7 @@ fn drive(
             }
         }
     }
-    extension
-        .session
-        .tick(client_ui::experience_session::unix_seconds(), now_ms);
+    extension.session.tick(now_ms);
     let (text, wants_prompt) = chrome(&extension.session);
     let install = presentation.mod_ui().has_experience_chrome() != text.is_some()
         || presentation.mod_ui().experience_prompt_requested() != wants_prompt
@@ -659,11 +654,7 @@ fn present_media(
     let mut scene = scene;
     if let Some(live) = &mut service.live {
         // Consent already covers playback here; the autoplay preference awaits a settings UI.
-        live.service_media(
-            client_ui::experience_session::unix_seconds(),
-            local_us,
-            true,
-        );
+        live.service_media(local_us, true);
         let defaults = client_audio::audio::settings::AudioSettings::default();
         let settings = audio_settings.as_deref().unwrap_or(&defaults);
         live.media_mut().pump_audio(

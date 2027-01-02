@@ -186,16 +186,11 @@ impl Media {
 
     /// Applies staged controls and advances every player; a failing player is dropped and
     /// reported as stopped, never failing the session.
-    pub(super) fn service(
-        &mut self,
-        now_unix: u64,
-        local_us: u64,
-        autoplay: bool,
-    ) -> Vec<(String, Vec<u8>)> {
+    pub(super) fn service(&mut self, local_us: u64, autoplay: bool) -> Vec<(String, Vec<u8>)> {
         let mut events = Vec::new();
         while let Some(control) = self.pending.pop_front() {
             let key = (control.bundle.clone(), control.id.clone());
-            if let Err(error) = self.apply(control, now_unix, local_us) {
+            if let Err(error) = self.apply(control, local_us) {
                 bevy::log::warn!(%error, media = %key.1, "server media control rejected");
                 self.players.remove(&key);
                 self.frames.remove(&key);
@@ -205,7 +200,7 @@ impl Media {
         }
         let mut failed = Vec::new();
         for (key, slot) in &mut self.players {
-            match slot.player.tick(now_unix, local_us, autoplay) {
+            match slot.player.tick(local_us, autoplay) {
                 Ok(()) => {
                     if let Some(frame) = slot.player.video(local_us) {
                         self.serial += 1;
@@ -248,7 +243,7 @@ impl Media {
         events
     }
 
-    fn apply(&mut self, control: Control, now_unix: u64, local_us: u64) -> Result<()> {
+    fn apply(&mut self, control: Control, local_us: u64) -> Result<()> {
         let key = (control.bundle.clone(), control.id.clone());
         if !self.players.contains_key(&key) {
             admit(&mut self.players, &mut self.frames)?;
@@ -262,7 +257,6 @@ impl Media {
                 &control.id,
                 &self.grant,
                 self.epoch,
-                now_unix,
                 Arc::clone(&self.data_budget),
                 self.helper.clone(),
             )?;
@@ -521,7 +515,6 @@ mod tests {
                     audience: String::new(),
                     server_key: String::new(),
                     revision: 1,
-                    expires_unix: u64::MAX,
                     scope: server_experience::manifest::Scope {
                         permissions: Default::default(),
                         origins: Default::default(),
@@ -538,7 +531,6 @@ mod tests {
             session: "session".into(),
             connection: "connection".into(),
             subclient: 0,
-            expires_unix: u64::MAX,
             wire: server_experience::negotiation::Wire::v1(),
         };
         let mut media = Media::new(grant, 1, PathBuf::new());
@@ -550,7 +542,7 @@ mod tests {
         media
             .queue(&owner, "media/clip.json".into(), MediaOperation::Play, 0)
             .unwrap();
-        let events = media.service(0, 0, true);
+        let events = media.service(0, true);
         let [(bundle, record)] = events.as_slice() else {
             panic!("expected one playback transition")
         };

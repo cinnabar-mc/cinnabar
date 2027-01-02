@@ -61,7 +61,6 @@ fn fixture(count: usize) -> Live<FakeWorker> {
                 audience: String::new(),
                 server_key: String::new(),
                 revision: 1,
-                expires_unix: u64::MAX,
                 scope: scope.clone(),
                 packages,
                 fallback: String::new(),
@@ -73,7 +72,6 @@ fn fixture(count: usize) -> Live<FakeWorker> {
         connection: "connection".into(),
         subclient: 0,
         wire: server_experience::negotiation::Wire::v1(),
-        expires_unix: u64::MAX,
     };
     let mut budget = Budget::default();
     budget.begin_slice();
@@ -1007,7 +1005,7 @@ fn guest_media_controls_reach_the_player_and_transitions_return_to_the_guest() {
     });
     live.poll(1, 0, true, |_| true).unwrap();
     // No verified descriptor was registered, so the player is refused and reported stopped.
-    live.service_media(0, 0, true);
+    live.service_media(0, true);
     live.poll_ready(1, CALLBACK_INTERVAL_MS).unwrap();
     let helper = live.instances["bundle0"].helper.as_ref().unwrap();
     let messages: Vec<_> = helper

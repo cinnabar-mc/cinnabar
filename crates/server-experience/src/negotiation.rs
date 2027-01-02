@@ -54,7 +54,6 @@ pub struct Accept {
     pub audience: String,
     pub offer_digest: String,
     pub revision: u64,
-    pub expires_unix: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wire: Option<Wire>,
 }
@@ -87,7 +86,7 @@ pub struct VerifiedOffer {
 
 impl VerifiedOffer {
     /// Reads only the admitted marker bytes, with no external requests.
-    pub fn read(bytes: &[u8], audience: &str, now_unix: u64) -> Result<Self> {
+    pub fn read(bytes: &[u8], audience: &str) -> Result<Self> {
         ensure!(bytes.len() <= MAX_MARKER_BYTES, "marker too large");
         let marker: Marker = serde_json::from_slice(bytes)?;
         let (offer, digest): (Offer, _) = marker.offer.verify(
@@ -96,7 +95,7 @@ impl VerifiedOffer {
             MAX_MARKER_BYTES / 2,
         )?;
         ensure!(offer.server_key == marker.server_key, "key substitution");
-        offer.validate(audience, now_unix)?;
+        offer.validate(audience)?;
         Ok(Self { offer, digest })
     }
 }
@@ -144,7 +143,6 @@ pub struct Grant {
     pub session: String,
     pub connection: String,
     pub subclient: u8,
-    pub expires_unix: u64,
     pub wire: Wire,
 }
 
@@ -196,7 +194,7 @@ impl Pending {
     }
 
     /// Consumes the challenge so an accept cannot be replayed within a session.
-    pub fn accept(self, document: &SignedDocument, now_unix: u64, now_ms: u64) -> Result<Grant> {
+    pub fn accept(self, document: &SignedDocument, now_ms: u64) -> Result<Grant> {
         ensure!(
             now_ms.saturating_sub(self.started_ms) <= NEGOTIATION_TIMEOUT_MS,
             "handshake timed out"
@@ -219,10 +217,6 @@ impl Pending {
             accept.revision == self.offer.offer.revision,
             "deployment revision changed"
         );
-        ensure!(
-            accept.expires_unix > now_unix && accept.expires_unix <= self.offer.offer.expires_unix,
-            "invalid grant expiry"
-        );
         crypto::fixed_hex::<32>(&accept.server_challenge)?;
         crypto::fixed_hex::<32>(&accept.session)?;
         let wire = match (&self.hello.wire, accept.wire) {
@@ -243,7 +237,6 @@ impl Pending {
             session: accept.session,
             connection: self.hello.connection,
             subclient: self.hello.subclient,
-            expires_unix: accept.expires_unix,
             wire,
         })
     }

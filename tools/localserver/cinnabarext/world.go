@@ -29,10 +29,6 @@ func (s *Server) WorldChanged(player uuid.UUID, worldID WorldID) bool {
 	if conn.phase != active || conn.wire.Version == WireVersion || conn.fence.HasPreparation() {
 		return false
 	}
-	if uint64(s.now().Unix()) >= conn.expires {
-		conn.fallBack(errors.New("the grant expired"))
-		return false
-	}
 	notices, err := conn.fence.Change(worldID)
 	if err != nil {
 		conn.fallBack(err)

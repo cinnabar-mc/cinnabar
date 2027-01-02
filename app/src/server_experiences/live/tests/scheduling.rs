@@ -67,7 +67,7 @@ fn independent_media_recipients_dispatch_in_one_poll() {
             .unwrap();
     }
     live.poll_ready(1, 0).unwrap();
-    live.service_media(0, 0, true);
+    live.service_media(0, true);
     live.poll_ready(1, CALLBACK_INTERVAL_MS).unwrap();
     for bundle in ["bundle0", "bundle1"] {
         assert!(matches!(
@@ -91,7 +91,7 @@ fn messages_media_and_input_share_arrival_order() {
             0,
         )
         .unwrap();
-    live.service_media(0, 0, true);
+    live.service_media(0, true);
     assert!(live.text_changed("bundle0.pick", "later"));
     receive(&mut live, "bundle0", 2);
     for slice in 1..=6 {

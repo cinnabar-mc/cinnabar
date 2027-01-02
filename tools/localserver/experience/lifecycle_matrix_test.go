@@ -312,7 +312,7 @@ func (m *lifecycleMatrix) step(name string) {
 		if _, ok := f.h.worlds.handle("probe:one"); !ok {
 			return
 		}
-		if err := m.expireGrantDuringTransfer(); err != nil {
+		if err := m.failPublicationDuringTransfer(); err != nil {
 			f.t.Fatalf("optional publication failure blocked relocation: %v", err)
 		}
 		m.fenced = true
@@ -350,14 +350,11 @@ func (m *lifecycleMatrix) step(name string) {
 	}
 }
 
-// expireGrantDuringTransfer expires the optional grant after preparation and before publication.
-func (m *lifecycleMatrix) expireGrantDuringTransfer() error {
+// failPublicationDuringTransfer refuses the world notice after preparation.
+func (m *lifecycleMatrix) failPublicationDuringTransfer() error {
 	m.part.handshake()
-	before := *m.part.now
-	defer func() { *m.part.now = before; m.channels.afterPrepare = nil }()
-	m.channels.afterPrepare = func() {
-		*m.part.now = time.Unix(int64(m.part.server.Offer().ExpiresUnix), 0)
-	}
+	defer func() { m.part.inner.refuse, m.channels.afterPrepare = false, nil }()
+	m.channels.afterPrepare = func() { m.part.inner.refuse = true }
 	return m.f.travel(m.f.t.Context(), "probe:one")
 }
 

@@ -189,13 +189,8 @@ impl<H: Worker> Live<H> {
     }
 
     /// Moves media transitions into recipient queues as soon as the media service produces them.
-    pub(in crate::server_experiences) fn service_media(
-        &mut self,
-        now_unix: u64,
-        local_us: u64,
-        autoplay: bool,
-    ) {
-        for (bundle, record) in self.media.service(now_unix, local_us, autoplay) {
+    pub(in crate::server_experiences) fn service_media(&mut self, local_us: u64, autoplay: bool) {
+        for (bundle, record) in self.media.service(local_us, autoplay) {
             self.enqueue(
                 &bundle,
                 Event::Message {

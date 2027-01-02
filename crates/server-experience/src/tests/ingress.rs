@@ -21,7 +21,6 @@ fn queue_fixture() -> (negotiation::Grant, runtime::Capabilities, wire::Envelope
         session: "session".into(),
         connection: "connection".into(),
         subclient: 0,
-        expires_unix: 1500,
         wire: negotiation::Wire::v1(),
     };
     let capabilities = runtime::Capabilities {
@@ -286,7 +285,6 @@ fn overlapping_package_names_do_not_share_permissions_or_channel_schemas() {
         session: "session".into(),
         connection: "connection".into(),
         subclient: 0,
-        expires_unix: 1500,
         wire: negotiation::Wire::v1(),
     };
     let channel = wire::Channel {

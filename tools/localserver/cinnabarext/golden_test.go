@@ -324,7 +324,6 @@ func TestConstantsMatchRust(t *testing.T) {
 		"max_envelope_bytes":        MaxEnvelopeBytes,
 		"max_messages_per_second":   MaxMessagesPerSecond,
 		"max_bytes_per_second":      MaxBytesPerSecond,
-		"max_offer_lifetime_secs":   MaxOfferLifetimeSecs,
 		"negotiation_timeout_ms":    NegotiationTimeoutMs,
 		"max_bundles":               MaxBundles,
 		"max_bundle_bytes":          MaxBundleBytes,

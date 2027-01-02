@@ -24,7 +24,6 @@ const MAX_EVENTS: usize = 16;
 pub struct Player {
     owner: Principal,
     epoch: u64,
-    expires_unix: u64,
     descriptor: Descriptor,
     origins: BTreeSet<String>,
     data_budget: Arc<AtomicU64>,
@@ -61,24 +60,22 @@ pub struct Event {
 }
 
 impl Player {
-    /// Resolves a media ID only from a verified bundle and an unexpired, consented grant.
+    /// Resolves a media ID only from a verified bundle and a consented grant.
     pub fn prepare(
         bundle: &VerifiedBundle,
         path: &str,
         grant: &Grant,
         epoch: u64,
-        now_unix: u64,
         data_budget: Arc<AtomicU64>,
         helper: PathBuf,
     ) -> Result<Self> {
         ensure!(
-            now_unix < grant.expires_unix
-                && grant
-                    .offer
-                    .offer
-                    .scope
-                    .permissions
-                    .contains(&Permission::Media)
+            grant
+                .offer
+                .offer
+                .scope
+                .permissions
+                .contains(&Permission::Media)
                 && bundle.manifest.permissions.contains(&Permission::Media),
             "media permission denied"
         );
@@ -113,7 +110,6 @@ impl Player {
                 generation: crate::policy::INITIAL_BUNDLE_GENERATION,
             },
             epoch,
-            expires_unix: grant.expires_unix,
             descriptor,
             origins: grant.offer.offer.scope.origins.clone(),
             data_budget,
@@ -177,11 +173,7 @@ impl Player {
 
     /// Applies due controls, keeps one helper decoding the current generation and holds the
     /// timeline while it rebuffers; never waits.
-    pub fn tick(&mut self, now_unix: u64, local_us: u64, autoplay: bool) -> Result<()> {
-        if now_unix >= self.expires_unix {
-            self.stop_decoder();
-            anyhow::bail!("media grant expired");
-        }
+    pub fn tick(&mut self, local_us: u64, autoplay: bool) -> Result<()> {
         let Some((server_us, _)) = self.clock.server_now(local_us) else {
             self.stop_decoder();
             return Ok(());
@@ -378,7 +370,6 @@ mod tests {
         Player {
             owner,
             epoch: 1,
-            expires_unix: u64::MAX,
             descriptor: descriptor_for(&[0; 16]),
             origins: BTreeSet::new(),
             data_budget: Arc::new(AtomicU64::new(0)),
@@ -424,8 +415,8 @@ mod tests {
         let lease = super::super::worker::DecoderLease::acquire().unwrap();
         let mut player = player();
         play(&mut player, 1, 0);
-        player.tick(0, 0, true).unwrap();
-        player.tick(0, 400_000, true).unwrap();
+        player.tick(0, true).unwrap();
+        player.tick(400_000, true).unwrap();
         assert_eq!(
             player.position_us(400_000),
             Some(0),
@@ -456,7 +447,7 @@ mod tests {
         let generation = player.playback.decode_generation;
         // Starved: each tick holds, so the next one sees only its own interval of progress.
         for now in [3_000_000, 3_100_000, 3_150_000, 3_300_000, 3_310_000] {
-            player.tick(0, now, true).unwrap();
+            player.tick(now, true).unwrap();
         }
         assert_eq!(
             player.playback.decode_generation, generation,
@@ -496,9 +487,9 @@ mod tests {
                 player.decoder_generation,
             )
             .unwrap();
-        player.tick(0, 450_000, true).unwrap();
+        player.tick(450_000, true).unwrap();
         let before = player.playback.decode_generation;
-        player.tick(0, 520_000, true).unwrap();
+        player.tick(520_000, true).unwrap();
         assert!(
             player.playback.decode_generation > before,
             "wrap went unnoticed"
@@ -512,7 +503,7 @@ mod tests {
         let lease = super::super::worker::DecoderLease::acquire().unwrap();
         let mut player = player();
         play(&mut player, 1, 0);
-        player.tick(0, 0, true).unwrap();
+        player.tick(0, true).unwrap();
         assert!(player.worker.is_none() && player.buffering);
         assert_eq!(player.decoder_generation, 0, "restart stays pending");
         drop(lease);
@@ -526,12 +517,12 @@ mod tests {
         player.decoder_generation = player.playback.decode_generation;
         player.decoder_ended = true;
         player.presented_us = Some(400_000);
-        player.tick(0, 417_000, true).unwrap();
+        player.tick(417_000, true).unwrap();
         assert!(
             player.take_events().is_empty(),
             "ended before the last frame's interval"
         );
-        player.tick(0, 500_000, true).unwrap();
+        player.tick(500_000, true).unwrap();
         assert_eq!(
             player.take_events(),
             [Event {

@@ -25,7 +25,6 @@ fn grant(wire: Wire) -> negotiation::Grant {
         session: crypto::hex(&[2; 32]),
         connection: crypto::hex(&[3; 32]),
         subclient: 0,
-        expires_unix: 1500,
         wire,
     }
 }
@@ -322,14 +321,10 @@ fn accept_selects_an_offered_version_with_limits_never_above_the_hello() {
             audience: verified.offer.audience.clone(),
             offer_digest: verified.digest.clone(),
             revision: verified.offer.revision,
-            expires_unix: 1500,
             wire: selected,
         };
         let document = crypto::sign(&accept, crypto::ACCEPT_DOMAIN, &key).unwrap();
-        let granted = pending
-            .accept(&document, 1000, 1)
-            .ok()
-            .map(|grant| grant.wire);
+        let granted = pending.accept(&document, 1).ok().map(|grant| grant.wire);
         assert_eq!(granted, expected, "{selected:?}");
     }
 }

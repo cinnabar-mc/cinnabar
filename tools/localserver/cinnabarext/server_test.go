@@ -105,10 +105,9 @@ func markerOffer(t *testing.T, marker Marker) (Offer, string) {
 }
 
 // The signed offer names every bundle by id, publisher, digest and size at a URL of the reserved
-// delivery origin, asks for what the bundles' manifests need and expires within the client's
-// offer lifetime, with room for a client clock that runs behind.
+// delivery origin, asks for what the bundles' manifests need.
 func TestNewServerOffersItsBundles(t *testing.T) {
-	cfg, clock := testConfig(t)
+	cfg, _ := testConfig(t)
 	another := goldenBundle(t)
 	renamed("another")(&another.Manifest)
 	another.Manifest.Permissions = NewPermissions(PermissionUI)
@@ -124,7 +123,6 @@ func TestNewServerOffersItsBundles(t *testing.T) {
 	}
 	offer, _ := markerOffer(t, marker)
 	_, key, _ := testKeys(t)
-	now := uint64(clock.Now().Unix())
 	switch {
 	case offer.ServerKey != PublicKey(key):
 		t.Errorf("server key %s", offer.ServerKey)
@@ -132,8 +130,6 @@ func TestNewServerOffersItsBundles(t *testing.T) {
 		t.Errorf("version %d, carrier %q", offer.Version, offer.Carrier)
 	case offer.Audience != cfg.Audience || offer.Revision != cfg.Revision:
 		t.Errorf("audience %q, revision %d", offer.Audience, offer.Revision)
-	case offer.ExpiresUnix <= now || offer.ExpiresUnix-now >= MaxOfferLifetimeSecs:
-		t.Errorf("expires %d at %d: not within the client's offer lifetime", offer.ExpiresUnix, now)
 	case offer.Fallback == "" || len(offer.Fallback) > MaxFallbackBytes:
 		t.Errorf("fallback %q", offer.Fallback)
 	}

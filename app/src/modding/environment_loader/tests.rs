@@ -755,7 +755,7 @@ fn post_grant(digests: &[[u8; 32]]) -> server_experience::negotiation::Grant {
         .collect::<Vec<_>>();
     let offer: Offer = serde_json::from_value(serde_json::json!({
         "version":server_experience::policy::WIRE_VERSION, "audience":"test.invalid",
-        "server_key":"", "revision":1, "expires_unix":u64::MAX,
+        "server_key":"", "revision":1,
         "scope":{"permissions":["render_post"], "origins":[], "memory_bytes":0, "gpu_bytes":0, "personal_mods":digests},
         "packages":[], "fallback":"", "carrier":protocol::EXPERIENCE_CHANNEL,
     })).unwrap();
@@ -767,7 +767,6 @@ fn post_grant(digests: &[[u8; 32]]) -> server_experience::negotiation::Grant {
         session: "test".into(),
         connection: "test".into(),
         subclient: 0,
-        expires_unix: u64::MAX,
         wire: server_experience::negotiation::Wire::v1(),
     }
 }
@@ -798,9 +797,7 @@ fn replacement_init_uses_user_consent_independently_of_server_grants() {
         "user_denied",
         "authorized",
         "unlisted",
-        "expired",
         "revoked_before_publish",
-        "expired_before_publish",
     ] {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("local.wasm");
@@ -809,14 +806,11 @@ fn replacement_init_uses_user_consent_independently_of_server_grants() {
         let old_digest: [u8; 32] = Sha256::digest(&first).into();
         let new_digest: [u8; 32] = Sha256::digest(&next).into();
         let digests = [old_digest, new_digest];
-        let mut grant = post_grant(if scope == "unlisted" {
+        let grant = post_grant(if scope == "unlisted" {
             &digests[..1]
         } else {
             &digests
         });
-        if scope == "expired" {
-            grant.expires_unix = 0;
-        }
         let mut ui = client_ui::ui_runtime::UiRuntime::new(1);
         if scope != "absent" {
             ui.session.experiences.session.state =
@@ -868,15 +862,6 @@ fn replacement_init_uses_user_consent_independently_of_server_grants() {
                 .experiences
                 .session
                 .state = server_experience::session::State::Disabled;
-        } else if scope == "expired_before_publish"
-            && let server_experience::session::State::Granted(grant) = &mut world
-                .resource_mut::<UiRuntimeResource>()
-                .session
-                .experiences
-                .session
-                .state
-        {
-            grant.expires_unix = 0;
         }
         let retired = apply(&mut world, update).host.unwrap();
         let current = world.resource::<ModRuntime>().hosts.host(0);

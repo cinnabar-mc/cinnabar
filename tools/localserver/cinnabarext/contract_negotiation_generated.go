@@ -196,11 +196,10 @@ type Accept struct {
 	Audience        string
 	OfferDigest     string
 	Revision        uint64
-	ExpiresUnix     uint64
 	Wire            *Wire
 }
 
-var acceptFields = []string{"hello", "server_challenge", "session", "audience", "offer_digest", "revision", "expires_unix", "wire"}
+var acceptFields = []string{"hello", "server_challenge", "session", "audience", "offer_digest", "revision", "wire"}
 
 // appendJSON writes Accept in canonical field order.
 func (v Accept) appendJSON(b []byte) ([]byte, error) {
@@ -211,7 +210,6 @@ func (v Accept) appendJSON(b []byte) ([]byte, error) {
 	o.str(v.Audience)
 	o.str(v.OfferDigest)
 	o.uint(uint64(v.Revision))
-	o.uint(uint64(v.ExpiresUnix))
 	if v.Wire != nil {
 		o.value(*v.Wire)
 	} else {
@@ -237,8 +235,6 @@ func (v *Accept) decodeJSON(r *reader) error {
 			v.OfferDigest, err = r.str()
 		case "revision":
 			v.Revision, err = readUint[uint64](r)
-		case "expires_unix":
-			v.ExpiresUnix, err = readUint[uint64](r)
 		case "wire":
 			if !r.null() {
 				var item Wire

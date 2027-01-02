@@ -270,12 +270,12 @@ func TestDisconnectDuringTransferPreparationRecordsNativeDeparture(t *testing.T)
 	assertDestinationDeparture(t, f, handle)
 }
 
-// TestExpiredWorldNoticeAllowsLaterPlacement preserves native placement and transfers after optional failure.
-func TestExpiredWorldNoticeAllowsLaterPlacement(t *testing.T) {
+// TestUnpublishedWorldNoticeAllowsLaterPlacement preserves native placement and transfers after optional failure.
+func TestUnpublishedWorldNoticeAllowsLaterPlacement(t *testing.T) {
 	for _, placement := range []string{"tp", "same_world_respawn", "transfer"} {
 		t.Run(placement, func(t *testing.T) {
 			m := newLifecycleMatrix(t)
-			publicationErr := m.expireGrantDuringTransfer()
+			publicationErr := m.failPublicationDuringTransfer()
 			before := m.f.h.epoch(m.f.actor)
 			want := mgl64.Vec3{8, 75, 6}
 			if placement == "transfer" {

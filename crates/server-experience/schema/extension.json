@@ -260,13 +260,6 @@
     },
     {
       "module": "policy",
-      "name": "MAX_OFFER_LIFETIME_SECS",
-      "type": "u64",
-      "value": "24 * 60 * 60",
-      "go": "MaxOfferLifetimeSecs"
-    },
-    {
-      "module": "policy",
       "name": "NEGOTIATION_TIMEOUT_MS",
       "type": "u64",
       "value": "15_000",
@@ -509,13 +502,6 @@
         {
           "name": "revision",
           "go": "Revision",
-          "type": "u64",
-          "optional": false,
-          "skip": false
-        },
-        {
-          "name": "expires_unix",
-          "go": "ExpiresUnix",
           "type": "u64",
           "optional": false,
           "skip": false
@@ -880,13 +866,6 @@
         {
           "name": "revision",
           "go": "Revision",
-          "type": "u64",
-          "optional": false,
-          "skip": false
-        },
-        {
-          "name": "expires_unix",
-          "go": "ExpiresUnix",
           "type": "u64",
           "optional": false,
           "skip": false

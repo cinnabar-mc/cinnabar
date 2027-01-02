@@ -1,6 +1,6 @@
 {
-  "accept_payload.json": "463bdf9f83d4eed48cf6d829e51e078ed1d8cb6c262d38d62b5a8f3c7c9a1148",
-  "accept_v2_payload.json": "4b6d89a0a38695cd9bad9df0dbcf9db5e013cf2900c87a5e2e77a9c20a5a74f5",
+  "accept_payload.json": "3befca4e4fa1302fbca5fb321db96860982d1dab78199d6020a6c4a6b25727f6",
+  "accept_v2_payload.json": "21a7e418619373cf9a164aa68b76b84e2faff34b77c5addc09e1c65a451bff1e",
   "manifest_payload.json": "fa3df9e571d7a73d9f6cbd2f6724aef085ab09a440100e2871058a12847ad956",
-  "offer_payload.json": "f4c583af1b7e58560a54088e4c728669d61bddf08ae380580276643780a1d5ca"
+  "offer_payload.json": "581d1314d3076579198cade14e50390797388d85908ef0cb1dbf4f05f0874207"
 }
