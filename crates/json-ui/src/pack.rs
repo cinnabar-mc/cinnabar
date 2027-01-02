@@ -5,10 +5,12 @@
 //! value, a `controls` array replaces the children, and `modifications` edits arrays
 //! in place (insert/remove/replace/move/swap by control name for `controls`, by a
 //! `where` field match for other arrays) once the whole file has merged, deepest
-//! control first. A control the base lacks is simply added. A different explicit
-//! `@base` starts a new definition, without the previous definition's properties or
-//! children. A `texture` authored beside `uv` or `uv_size` is kept per layer.
-//! Overlay `_global_variables.json` values override the base's.
+//! control first. Modifications accumulate in pack order: a higher pack that
+//! replaces an array replays the modifications lower packs applied to it. A control
+//! the base lacks is simply added. A different explicit `@base` starts a new
+//! definition, without the previous definition's properties or children. A
+//! `texture` authored beside `uv` or `uv_size` is kept per layer. Overlay
+//! `_global_variables.json` values override the base's.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -18,6 +20,7 @@ use serde_json::{Map, Value};
 use crate::catalog::{Catalog, LoadError, RawControl, child_controls, parse_ui_defs, split_key};
 use crate::json5;
 
+mod modifications;
 pub(crate) mod texture;
 
 /// The pack-relative global variable document.
@@ -198,7 +201,34 @@ impl Catalog {
         let layer = self.file_layer(entry);
         let mut diagnostics = Vec::new();
         let mut edits: Vec<(&str, &[Value])> = Vec::new();
+        let mut authored_by_target: Vec<(String, Vec<String>)> = Vec::new();
         for (key, body) in &object {
+            if key == "namespace" || body.is_null() {
+                continue;
+            }
+            let Some(Value::Array(items)) = body.get("modifications") else {
+                continue;
+            };
+            let target = canonical_target_key(key);
+            let arrays = modifications::target_arrays(items);
+            if let Some((_, existing)) = authored_by_target
+                .iter_mut()
+                .find(|(existing, _)| *existing == target)
+            {
+                for array in arrays {
+                    if !existing.contains(&array) {
+                        existing.push(array);
+                    }
+                }
+            } else {
+                authored_by_target.push((target, arrays));
+            }
+        }
+        let mut entries: Vec<_> = object.iter().collect();
+        // Parent bodies merge before child overrides, regardless of key sorting (`@` sorts
+        // after `/`), so a replaced control list keeps the higher pack's child properties.
+        entries.sort_by_key(|(key, _)| key.matches('/').count());
+        for (key, body) in entries {
             if key == "namespace" || body.is_null() {
                 continue;
             }
@@ -209,7 +239,29 @@ impl Catalog {
                     } else {
                         split_key(key).1
                     };
-                    merge_into(existing, base, body, layer, &mut diagnostics);
+                    let target = canonical_target_key(key);
+                    let mut effects = MergeEffects::default();
+                    merge_into(existing, base, body, layer, &mut diagnostics, &mut effects);
+                    if effects.reset {
+                        modifications::invalidate_target(self, &namespace, &target);
+                    } else if effects.variable_controls {
+                        modifications::invalidate_variable_controls(self, &namespace, &target);
+                    } else if effects.cleared_controls {
+                        modifications::invalidate_descendants(self, &namespace, &target);
+                    }
+                    for array in &effects.replaced {
+                        let authored = authored_by_target
+                            .iter()
+                            .find(|(existing, _)| *existing == target)
+                            .is_some_and(|(_, arrays)| arrays.contains(array));
+                        if authored {
+                            self.remove_accumulated_array(&namespace, &target, array);
+                            continue;
+                        }
+                        modifications::replay_replaced_modifications(
+                            self, &namespace, &target, array,
+                        );
+                    }
                     if let Some(Value::Array(items)) = body.get("modifications") {
                         edits.push((key.as_str(), items.as_slice()));
                     }
@@ -231,7 +283,15 @@ impl Catalog {
         edits.sort_by_key(|(key, _)| std::cmp::Reverse(key.matches('/').count()));
         for (key, items) in edits {
             match self.overlay_target(&namespace, key) {
-                Some(control) => apply_modifications(control, items, &mut diagnostics),
+                Some(control) => {
+                    let (affected, applied) =
+                        modifications::apply_modifications(control, items, &mut diagnostics);
+                    let target = canonical_target_key(key);
+                    if !affected.is_empty() {
+                        modifications::invalidate_children(self, &namespace, &target, &affected);
+                    }
+                    modifications::record_modifications(self, &namespace, key, &applied);
+                }
                 None => diagnostics.push(format!("{key}: nested control not found")),
             }
         }
@@ -257,6 +317,34 @@ fn descendant<'a>(control: &'a mut RawControl, path: &str) -> Option<&'a mut Raw
     })
 }
 
+/// The control path a modification targets, with a top-level `@base` dropped.
+fn canonical_target_key(key: &str) -> String {
+    key.split('/')
+        .enumerate()
+        .map(|(index, part)| {
+            if index == 0 {
+                split_key(part).0
+            } else {
+                part.to_owned()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
+/// What merging one overlay body changed in the control it targets.
+#[derive(Default)]
+struct MergeEffects {
+    /// An explicit `@base` change replaced the whole definition.
+    reset: bool,
+    /// A `controls` assignment replaced or cleared the child list.
+    cleared_controls: bool,
+    /// `controls` is now a variable reference, so saved static edits cannot apply.
+    variable_controls: bool,
+    /// Array properties this body replaced, replayed from saved edits.
+    replaced: Vec<String>,
+}
+
 /// Merge a valid overlay body except its `modifications`, discarding the old definition
 /// when its template changes.
 fn merge_into(
@@ -265,6 +353,7 @@ fn merge_into(
     body: &Value,
     layer: usize,
     diagnostics: &mut Vec<String>,
+    effects: &mut MergeEffects,
 ) {
     let body = match body {
         Value::Object(body) => body,
@@ -286,6 +375,7 @@ fn merge_into(
             &Value::Object(body.clone()),
             diagnostics,
         );
+        effects.reset = true;
         return;
     }
     for (property, value) in body {
@@ -295,13 +385,22 @@ fn merge_into(
                 existing.children.clear();
                 existing.has_controls = true;
                 existing.props.insert(property.clone(), value.clone());
+                effects.cleared_controls = true;
+                effects.variable_controls = true;
             }
             "controls" => {
                 existing.props.remove("controls");
                 existing.has_controls = true;
                 existing.children = child_controls(&existing.owner_ns, value, diagnostics);
+                effects.cleared_controls = true;
+                effects.replaced.push("controls".to_owned());
             }
-            _ => merge_ui_member(&mut existing.props, body, property, value, layer),
+            _ => {
+                if value.is_array() && property != "modifications" {
+                    effects.replaced.push(property.clone());
+                }
+                merge_ui_member(&mut existing.props, body, property, value, layer);
+            }
         }
     }
 }
@@ -358,258 +457,6 @@ pub(crate) fn merge_objects(old: &mut Map<String, Value>, new: &Map<String, Valu
     for (key, value) in new {
         merge_value(old.entry(key.clone()), value);
     }
-}
-
-/// An array a modification edits: its elements as they were before any
-/// modification, and the current order of kept originals and inserted values.
-struct Target {
-    original: Vec<Value>,
-    slots: Vec<Slot>,
-}
-
-#[derive(Clone)]
-enum Slot {
-    Original(usize),
-    Inserted(Value),
-}
-
-/// Which element a modification names: a `control_name`, else a `where`/`target` value.
-struct Condition<'a> {
-    name: Option<&'a str>,
-    value: Option<&'a Value>,
-}
-
-fn apply_modifications(control: &mut RawControl, items: &[Value], diagnostics: &mut Vec<String>) {
-    let label = control.name.clone();
-    let mut targets: Vec<(String, Target)> = Vec::new();
-    for item in items.iter().filter_map(Value::as_object) {
-        let name = item.get("control_name").and_then(Value::as_str);
-        let mut array = native_string(item.get("array_name"));
-        if array.is_empty() && name.is_some() {
-            array = "controls".to_owned();
-        }
-        let operation = native_string(item.get("operation"));
-        let message = if array.is_empty() {
-            Some("missing `array_name`".to_owned())
-        } else if operation.is_empty() {
-            Some("missing `operation`".to_owned())
-        } else if !OPERATIONS.contains(&operation.as_str()) {
-            Some(format!("invalid operation `{operation}`"))
-        } else {
-            None
-        };
-        if let Some(message) = message {
-            diagnostics.push(format!("{label}: modification {message}"));
-            continue;
-        }
-        let index = match targets.iter().position(|(key, _)| *key == array) {
-            Some(index) => index,
-            None => {
-                let original = current_array(control, &array);
-                let slots = (0..original.len()).map(Slot::Original).collect();
-                targets.push((array.clone(), Target { original, slots }));
-                targets.len() - 1
-            }
-        };
-        let selected = Condition {
-            name,
-            value: item.get("where"),
-        };
-        let target = &mut targets[index].1;
-        let mut notes = Vec::new();
-        if let Err(message) = target.apply(&operation, &selected, item, &mut notes) {
-            notes.push(message);
-        }
-        for message in notes {
-            diagnostics.push(format!(
-                "{label}: modification `{operation}` on `{array}`: {message}"
-            ));
-        }
-    }
-    for (array, target) in targets {
-        let values: Vec<Value> = target
-            .slots
-            .into_iter()
-            .map(|slot| match slot {
-                Slot::Original(index) => target.original[index].clone(),
-                Slot::Inserted(value) => value,
-            })
-            .collect();
-        if array == "controls" {
-            control.props.remove("controls");
-            control.has_controls = true;
-            control.children =
-                child_controls(&control.owner_ns, &Value::Array(values), diagnostics);
-        } else if values.is_empty() {
-            control.props.insert(array, Value::Null);
-        } else {
-            control.props.insert(array, Value::Array(values));
-        }
-    }
-}
-
-const OPERATIONS: &[&str] = &[
-    "insert_back",
-    "insert_front",
-    "insert_after",
-    "insert_before",
-    "move_back",
-    "move_front",
-    "move_after",
-    "move_before",
-    "swap",
-    "remove",
-    "replace",
-];
-
-/// Vanilla's JSON string read: text as is, bools and numbers spelled out, null empty.
-fn native_string(value: Option<&Value>) -> String {
-    match value {
-        Some(Value::String(text)) => text.clone(),
-        Some(Value::Bool(flag)) => flag.to_string(),
-        Some(Value::Number(number)) => number.to_string(),
-        _ => String::new(),
-    }
-}
-
-/// A control's array before modifications; a non-array has no elements.
-fn current_array(control: &RawControl, array: &str) -> Vec<Value> {
-    if array == "controls" {
-        if control.props.get("controls").is_some_and(Value::is_string) {
-            return Vec::new();
-        }
-        return control.children.iter().map(RawControl::to_entry).collect();
-    }
-    match control.props.get(array) {
-        Some(Value::Array(items)) => items.clone(),
-        _ => Vec::new(),
-    }
-}
-
-impl Target {
-    fn apply(
-        &mut self,
-        operation: &str,
-        selected: &Condition,
-        item: &Map<String, Value>,
-        notes: &mut Vec<String>,
-    ) -> Result<(), String> {
-        let value = item.get("value").filter(|value| !value.is_null());
-        let values = || -> Result<Vec<Slot>, String> {
-            match value {
-                Some(Value::Array(items)) => {
-                    Ok(items.iter().cloned().map(Slot::Inserted).collect())
-                }
-                Some(value) => Ok(vec![Slot::Inserted(value.clone())]),
-                None => Err("missing `value`".to_owned()),
-            }
-        };
-        match operation {
-            "insert_back" => self.slots.extend(values()?),
-            "insert_front" => {
-                self.slots.splice(0..0, values()?);
-            }
-            "replace" => {
-                let added = values()?;
-                let at = self.slot_of(selected, notes)?;
-                self.slots.splice(at..=at, added);
-            }
-            "insert_after" | "insert_before" => {
-                let added = values()?;
-                let at = self.slot_of(selected, notes)? + usize::from(operation == "insert_after");
-                self.slots.splice(at..at, added);
-            }
-            "remove" => {
-                let at = self.slot_of(selected, notes)?;
-                self.slots.remove(at);
-            }
-            "move_front" | "move_back" => {
-                let at = self.slot_of(selected, notes)?;
-                let moved = self.slots.remove(at);
-                let to = if operation == "move_front" {
-                    0
-                } else {
-                    self.slots.len()
-                };
-                self.slots.insert(to, moved);
-            }
-            "move_after" | "move_before" | "swap" => {
-                let target = match item.get("target_control").and_then(Value::as_str) {
-                    Some(name) => Condition {
-                        name: Some(name),
-                        value: None,
-                    },
-                    None => Condition {
-                        name: None,
-                        value: item.get("target"),
-                    },
-                };
-                let at = self.slot_of(selected, notes)?;
-                let other = self.slot_of(&target, notes)?;
-                if at == other {
-                    return Ok(());
-                }
-                if operation == "swap" {
-                    self.slots.swap(at, other);
-                } else {
-                    let moved = self.slots.remove(at);
-                    let other = if other > at { other - 1 } else { other };
-                    let to = other + usize::from(operation == "move_after");
-                    self.slots.insert(to, moved);
-                }
-            }
-            _ => return Err("invalid operation".to_owned()),
-        }
-        Ok(())
-    }
-
-    /// The current slot of the original element `condition` selects.
-    fn slot_of(&self, condition: &Condition, notes: &mut Vec<String>) -> Result<usize, String> {
-        let index = find_index(&self.original, condition, notes)?;
-        self.slots
-            .iter()
-            .position(|slot| matches!(slot, Slot::Original(original) if *original == index))
-            .ok_or_else(|| "selected element was already removed".to_owned())
-    }
-}
-
-/// A modification's target lookup over the original elements: a name matches an
-/// object's first member key before `@`; an object condition matches when any
-/// member is equal; an array condition when it contains the element; a missing
-/// condition falls back to the first element, as does a scalar one.
-fn find_index(
-    original: &[Value],
-    condition: &Condition,
-    notes: &mut Vec<String>,
-) -> Result<usize, String> {
-    let found = if let Some(name) = condition.name.filter(|name| !name.is_empty()) {
-        let found = original.iter().position(|element| {
-            element
-                .as_object()
-                .and_then(|entry| entry.keys().next())
-                .is_some_and(|key| key.split_once('@').map_or(key.as_str(), |(key, _)| key) == name)
-        });
-        return found.ok_or_else(|| format!("no element named `{name}`"));
-    } else {
-        match condition.value {
-            None | Some(Value::Null) => {
-                notes.push("missing condition; the first element is used".to_owned());
-                (!original.is_empty()).then_some(0)
-            }
-            Some(Value::Array(candidates)) => original
-                .iter()
-                .position(|element| !element.is_null() && candidates.contains(element)),
-            Some(Value::Object(pattern)) => original.iter().position(|element| {
-                element.as_object().is_some_and(|entry| {
-                    pattern
-                        .iter()
-                        .any(|(key, expected)| entry.get(key) == Some(expected))
-                })
-            }),
-            Some(_) => (!original.is_empty()).then_some(0),
-        }
-    };
-    found.ok_or_else(|| "condition matched nothing".to_owned())
 }
 
 #[cfg(test)]
@@ -948,6 +795,7 @@ mod tests {
                 &body,
                 1,
                 &mut notes,
+                &mut MergeEffects::default(),
             );
             assert_eq!(control.base.as_deref(), Some("a.original"));
         }

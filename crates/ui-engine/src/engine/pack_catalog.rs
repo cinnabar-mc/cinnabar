@@ -147,12 +147,14 @@ impl CatalogPolicy {
         }
     }
 
-    /// The carrier under the built-in packs: the catalog with no server pack.
+    /// The carrier under the built-in packs: the catalog with no server pack. Built-in edits
+    /// stay materialized, but their replay history ends before server packs layer over them.
     pub fn builtin(&self, carrier: &Catalog) -> Catalog {
         let mut catalog = carrier.clone();
         for patch in &self.builtin {
             patch(&mut catalog);
         }
+        catalog.clear_accumulated_modifications();
         catalog
     }
 

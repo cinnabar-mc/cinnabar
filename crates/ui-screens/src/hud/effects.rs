@@ -21,11 +21,16 @@ pub(super) fn restore(catalog: &mut Catalog, base: &Catalog) {
         let mut children = panel.children.iter();
         children.find(|child| child.name == "mob_effects_renderer")
     });
+    let mut replaced = false;
     if let (Some(vanilla), Some(panel)) = (vanilla, catalog.lookup_mut("hud", "root_panel")) {
         for child in &mut panel.children {
             if child.name == vanilla.name {
                 *child = vanilla.clone();
+                replaced = true;
             }
         }
+    }
+    if replaced {
+        catalog.reset_accumulated_modifications("hud", "root_panel/mob_effects_renderer");
     }
 }

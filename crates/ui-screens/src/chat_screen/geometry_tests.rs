@@ -229,6 +229,7 @@ fn history_catalog() -> Catalog {
             catalog.overlay_text(path, text);
         }
     }
+    catalog.clear_accumulated_modifications();
     catalog
 }
 
@@ -472,6 +473,7 @@ fn bedrock_screen_catalog() -> Catalog {
             catalog.overlay_text(path, text);
         }
     }
+    catalog.clear_accumulated_modifications();
     catalog
 }
 

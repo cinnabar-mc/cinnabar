@@ -166,6 +166,16 @@ struct FileRead {
     layer: usize,
 }
 
+/// Operations one pack layer applied to an array, retained so a higher layer that
+/// replaces that array does not discard the modifications lower packs accumulated.
+#[derive(Clone, Debug)]
+pub(crate) struct AccumulatedModification {
+    pub namespace: String,
+    pub target: String,
+    pub array: String,
+    pub items: Vec<Value>,
+}
+
 /// The whole pack: variable globals plus every control keyed by namespace/name.
 #[derive(Clone, Debug, Default)]
 pub struct Catalog {
@@ -180,6 +190,8 @@ pub struct Catalog {
     /// how many of them it has.
     files: BTreeMap<String, FileRead>,
     diagnostics: Vec<String>,
+    /// Modifications earlier layers applied to arrays, in pack order.
+    accumulated_modifications: Vec<AccumulatedModification>,
     /// Keeps Cinnabar transforms, normalized placement, filters and scrollbar extensions for
     /// opted-in catalogs.
     paint_transforms: bool,
@@ -460,6 +472,57 @@ impl Catalog {
 
     pub fn diagnostics(&self) -> &[String] {
         &self.diagnostics
+    }
+
+    pub(crate) fn accumulated_modifications(&self) -> &[AccumulatedModification] {
+        &self.accumulated_modifications
+    }
+
+    pub(crate) fn push_accumulated_modification(&mut self, modification: AccumulatedModification) {
+        self.accumulated_modifications.push(modification);
+    }
+
+    /// Drops saved modifications for `target` and its descendants, or only its descendants.
+    pub(crate) fn remove_accumulated_modifications(
+        &mut self,
+        namespace: &str,
+        target: &str,
+        array: Option<&str>,
+        include_target: bool,
+    ) {
+        let descendant = format!("{target}/");
+        self.accumulated_modifications.retain(|modification| {
+            if modification.namespace != namespace {
+                return true;
+            }
+            if include_target
+                && modification.target == target
+                && array.is_none_or(|array| modification.array == array)
+            {
+                return false;
+            }
+            !modification.target.starts_with(&descendant)
+        });
+    }
+
+    /// Drops saved modifications for a definition or nested target replaced by the carrier.
+    pub fn reset_accumulated_modifications(&mut self, namespace: &str, target: &str) {
+        self.remove_accumulated_modifications(namespace, target, None, true);
+    }
+
+    /// Drops saved modifications for one exact target array.
+    pub(crate) fn remove_accumulated_array(&mut self, namespace: &str, target: &str, array: &str) {
+        self.accumulated_modifications.retain(|modification| {
+            !(modification.namespace == namespace
+                && modification.target == target
+                && modification.array == array)
+        });
+    }
+
+    /// Ends modification replay history at a built-in/server pack boundary while keeping
+    /// the materialized edits.
+    pub fn clear_accumulated_modifications(&mut self) {
+        self.accumulated_modifications.clear();
     }
 
     pub fn namespace_count(&self) -> usize {
