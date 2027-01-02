@@ -23,6 +23,8 @@ pub struct ResolvedTrade {
     pub offer: TradeOffer,
     pub inputs: [Option<NetworkItemStack>; 2],
     pub output: Option<NetworkItemStack>,
+    /// Whether the output is a block whose saved descriptor could not resolve locally.
+    output_needs_authority: bool,
     stock: TradeStock,
 }
 
@@ -315,6 +317,11 @@ impl PlayerInventoryLedger {
                     .and_then(|item| self.resolve_trade_item(item))
             }),
             output: self.resolve_trade_item(&offer.output),
+            output_needs_authority: offer
+                .output
+                .block
+                .as_ref()
+                .is_some_and(|block| self.resolve_trade_block(block).is_none()),
             offer: offer.clone(),
             stock: TradeStock::default(),
         }
@@ -464,13 +471,7 @@ impl PlayerInventoryLedger {
         }
         self.trade_consumption(trade)?;
         let expected = trade.output.as_ref()?;
-        if trade
-            .offer
-            .output
-            .block
-            .as_ref()
-            .is_some_and(|block| self.resolve_trade_block(block).is_none())
-        {
+        if trade.output_needs_authority {
             let result = self.created_output_stack()?;
             return (result.network_id == expected.network_id
                 && result.metadata == expected.metadata
