@@ -291,7 +291,11 @@ fn held_trim_decorates_the_selected_session_icon() {
     runtime.set_session_items(None, Some(staged), locations);
     let (rig, location, _) = runtime.held_icon_mesh(&item).unwrap();
     let (_, placement, _) = runtime
-        .session_sprite(&item.identifier, item.metadata)
+        .session_sprite(
+            &item.identifier,
+            item.metadata,
+            item.variant.block_runtime_id,
+        )
         .unwrap();
     let (decorated, selected) = runtime
         .trim_raster(&item, &pages, location, rig, None, None)
@@ -460,7 +464,11 @@ fn held_custom_icon(bound: &str, declares_icon: bool) -> Option<Vec<u8>> {
     );
     let (rig, location, _) = runtime.held_icon_mesh(&item).unwrap();
     let (_, placement, _) = runtime
-        .session_sprite(&item.identifier, item.metadata)
+        .session_sprite(
+            &item.identifier,
+            item.metadata,
+            item.variant.block_runtime_id,
+        )
         .unwrap();
     let (decorated, _) = runtime.trim_raster(&item, &pages, location, rig, None, None)?;
     let at =

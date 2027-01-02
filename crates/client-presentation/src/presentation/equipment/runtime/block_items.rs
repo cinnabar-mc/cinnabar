@@ -178,8 +178,7 @@ impl EquipmentRuntime {
         let Some(visual) = self.held_block_visual(item.kind) else {
             return false;
         };
-        let (identifier, _) =
-            super::session::session_visual_identity(&item.identifier, item.metadata);
+        let (identifier, _) = super::session::worn_visual_identity(item);
         assets::registry::pinned_block_model_family(visual) == Some(assets::ModelFamily::Wall)
             && assets::registry::pinned_block_identity(visual)
                 .is_some_and(|(name, _)| name == identifier)
@@ -190,8 +189,7 @@ impl EquipmentRuntime {
         let Some(visual) = self.held_block_visual(item.kind) else {
             return false;
         };
-        let (identifier, _) =
-            super::session::session_visual_identity(&item.identifier, item.metadata);
+        let (identifier, _) = super::session::worn_visual_identity(item);
         assets::registry::pinned_block_model_family(visual) == Some(assets::ModelFamily::Button)
             && assets::registry::pinned_block_identity(visual)
                 .is_some_and(|(name, _)| name == identifier)
@@ -199,8 +197,7 @@ impl EquipmentRuntime {
 
     /// Selects the carried block's first-person turn from its family and active model.
     pub(super) fn first_person_block_quarter_turn(&self, item: &WornItem) -> bool {
-        let (identifier, _) =
-            super::session::session_visual_identity(&item.identifier, item.metadata);
+        let (identifier, _) = super::session::worn_visual_identity(item);
         if assets::facts::pack::face_slots(identifier)
             == Some(assets::facts::pack::FaceSlots::Pumpkin)
         {

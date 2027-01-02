@@ -230,8 +230,9 @@ impl EquipmentRuntime {
         &self,
         identifier: &str,
         metadata: u32,
+        block_runtime_id: i32,
     ) -> Option<(usize, Placement, ActorArtworkLocation)> {
-        let (identifier, _) = session_visual_identity(identifier, metadata);
+        let (identifier, _) = session_lookup_identity(identifier, metadata, block_runtime_id);
         let sheet = *self.session.block_sheets.get(identifier)?;
         let (placement, location) = self.session_placement(sheet)?;
         Some((sheet, placement, location))
@@ -250,8 +251,10 @@ impl EquipmentRuntime {
         &self,
         identifier: &str,
         metadata: u32,
+        block_runtime_id: i32,
     ) -> Option<(usize, Placement, ActorArtworkLocation)> {
-        let (identifier, metadata) = session_visual_identity(identifier, metadata);
+        let (identifier, metadata) =
+            session_lookup_identity(identifier, metadata, block_runtime_id);
         let variants = self.session.by_identifier.get(identifier)?;
         let index = *variants.get(&metadata).or_else(|| variants.get(&0))?;
         let (placement, location) = self.session_placement(index)?;
@@ -278,8 +281,9 @@ impl EquipmentRuntime {
         &self,
         identifier: &str,
         metadata: u32,
+        block_runtime_id: i32,
     ) -> Option<render_model::HandItemAlphaMode> {
-        let (identifier, _) = session_visual_identity(identifier, metadata);
+        let (identifier, _) = session_lookup_identity(identifier, metadata, block_runtime_id);
         let sheet = *self.session.block_sheets.get(identifier)?;
         self.session_placement(sheet)?;
         self.session.block_alpha.get(identifier).copied()
@@ -290,6 +294,28 @@ impl EquipmentRuntime {
 pub(super) fn session_visual_identity(identifier: &str, metadata: u32) -> (&str, u32) {
     assets::facts::legacy_color_variant(identifier, metadata)
         .map_or((identifier, metadata), |variant| (variant, 0))
+}
+
+/// Legacy aux maps only when no palette block runtime ID takes precedence.
+pub(super) fn session_lookup_identity(
+    identifier: &str,
+    metadata: u32,
+    block_runtime_id: i32,
+) -> (&str, u32) {
+    if block_runtime_id == 0 {
+        session_visual_identity(identifier, metadata)
+    } else {
+        (identifier, metadata)
+    }
+}
+
+/// Worn item identity after applying a legacy aux redirect, if no palette block takes precedence.
+pub(super) fn worn_visual_identity(item: &WornItem) -> (&str, u32) {
+    session_lookup_identity(
+        &item.identifier,
+        item.metadata,
+        item.variant.block_runtime_id,
+    )
 }
 
 /// Mesh rig id of session icon `index`, above the startup item meshes.
