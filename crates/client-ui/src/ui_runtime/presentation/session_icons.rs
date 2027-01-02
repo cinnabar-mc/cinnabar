@@ -208,7 +208,7 @@ impl SessionIconPage {
 
     /// Returns a session override for the requested variant, then variant zero.
     fn icon(&self, identifier: &str, metadata: u32) -> Option<IconRef> {
-        let (identifier, metadata) = assets::item::legacy_color_variant(identifier, metadata)
+        let (identifier, metadata) = assets::facts::legacy_color_variant(identifier, metadata)
             .map_or((identifier, metadata), |variant| (variant, 0));
         self.refs
             .get(identifier)

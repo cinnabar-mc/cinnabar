@@ -24,21 +24,6 @@ pub const TEXT_OFFSET: f32 = 5.0;
 // Wrapped line pitch is the default font scale × 10.
 pub const TEXT_PITCH: u32 = 10;
 
-/// Whether the tooltip text has any non-whitespace glyph after `§` formatting codes.
-fn has_visible_text(text: &str) -> bool {
-    let mut characters = text.chars();
-    while let Some(character) = characters.next() {
-        if character == '§' {
-            characters.next();
-            continue;
-        }
-        if !character.is_whitespace() {
-            return true;
-        }
-    }
-    false
-}
-
 /// Current update takes a minimum first-line height, then adds wrap pitch for
 /// each newline. Keep that rule even though the default bitmap metrics choose
 /// pitch ten over the minimum eight.
@@ -82,7 +67,7 @@ impl Canvas<'_> {
         dest: [f32; 4],
         alpha: &impl Fn([u8; 4]) -> [u8; 4],
     ) -> Result<(), PaintError> {
-        if !has_visible_text(text) {
+        if !ui::has_visible_text(text, |character| !character.is_whitespace()) {
             return Ok(());
         }
         let Some(meta) = self.textures.texture(BACKGROUND_TEXTURE) else {

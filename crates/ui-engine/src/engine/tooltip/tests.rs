@@ -101,8 +101,8 @@ fn paint_hover_text(text: &str) -> Vec<ui::UiNode> {
 }
 
 #[test]
-fn whitespace_and_format_only_hover_text_draws_no_tooltip() {
-    for text in [" ", "§r §r", "\n", "§r"] {
+fn whitespace_format_and_invisible_hover_text_draws_no_tooltip() {
+    for text in [" ", "§r §r", "\n", "§r", "\u{200b}", "§r\u{fe0f}"] {
         let nodes = paint_hover_text(text);
         assert!(
             nodes

@@ -9,7 +9,7 @@
 use std::collections::BTreeMap;
 use std::sync::LazyLock;
 
-use super::retail;
+use crate::item::retail;
 
 /// Bedrock legacy data-value colour order, white through black.
 const COLORS: [&str; 16] = [
