@@ -30,6 +30,7 @@ fn compiler<'a>(
     layout: &InstallLayout,
     log: Option<SharedLog>,
     cancel: &'a AtomicBool,
+    music_pack: Option<PathBuf>,
 ) -> Result<Compiler<'a>> {
     let kit = layout.prep_kit();
     if !kit.is_dir() {
@@ -41,6 +42,7 @@ fn compiler<'a>(
     Ok(Compiler {
         kit,
         workspace: layout.prepare_workspace(),
+        music_pack,
         log,
         cancel,
         #[cfg(unix)]
@@ -58,7 +60,8 @@ pub(super) fn selection(layout: &InstallLayout) -> Result<Selection> {
 
 /// The carriers in `dir` the installed kit's pins make stale.
 pub(super) fn check(layout: &InstallLayout, dir: &Path) -> Result<Selection> {
-    compiler(layout, None, &AtomicBool::new(false))?.check(dir)
+    let music_pack = launcher_host::vanilla_music::locate(layout);
+    compiler(layout, None, &AtomicBool::new(false), music_pack)?.check(dir)
 }
 
 /// Runs after consent and ends with a `Done` or `Failed` report.
@@ -123,7 +126,8 @@ fn run(
 ) -> Result<()> {
     let prepared = layout.prepared_assets_dir();
     runner::recover(&prepared);
-    let compiler = compiler(layout, Some(log), cancel)?;
+    let music_pack = launcher_host::vanilla_music::prepare(layout, cancel);
+    let compiler = compiler(layout, Some(log), cancel, music_pack)?;
     let (kit, workspace) = (&compiler.kit, &compiler.workspace);
     let staged = workspace.join(COMPILED_DIR);
     if staged.exists() {

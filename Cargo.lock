@@ -5454,6 +5454,7 @@ name = "launcher-host"
 version = "0.4.6"
 dependencies = [
  "anyhow",
+ "assets",
  "async-io",
  "base64",
  "block2 0.6.2",

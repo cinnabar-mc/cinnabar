@@ -65,11 +65,16 @@ fn set_pack(root: &Path, tag: &str) {
 }
 
 fn context(root: &Path) -> Context {
+    context_with_music(root, None)
+}
+
+fn context_with_music(root: &Path, music_pack: Option<PathBuf>) -> Context {
     Context::new(
         Sources::Checkout(root.to_path_buf()),
         root.to_path_buf(),
         root.join("out"),
         None,
+        music_pack,
     )
     .unwrap()
 }
@@ -89,7 +94,12 @@ fn stale(root: &Path, compiler: &str) -> Vec<&'static str> {
 
 /// Stamps every carrier as built from the current inputs and writes its outputs.
 fn build_all(root: &Path) {
-    let plan = plan_for(root, COMPILER, &[]);
+    build_all_with_music(root, None);
+}
+
+fn build_all_with_music(root: &Path, music_pack: Option<PathBuf>) {
+    let context = context_with_music(root, music_pack);
+    let plan = plan(&context, COMPILER, &[], &read_stamp(&context.out)).unwrap();
     let out = root.join("out");
     fs::create_dir_all(&out).unwrap();
     let mut stamp = Stamp::default();
@@ -136,6 +146,36 @@ fn a_changed_input_rebuilds_its_carrier_and_the_carriers_reading_it() {
         stale(dir.path(), COMPILER),
         [BLOCK_PHYSICS.name, WORLD.name, ICON.name]
     );
+}
+
+#[test]
+fn a_local_music_pack_rebuilds_only_the_audio_bank() {
+    let dir = checkout();
+    build_all(dir.path());
+    let music = dir.path().join("vanilla_music");
+    fs::create_dir_all(music.join("sounds/music/game")).unwrap();
+    fs::write(music.join("sounds/music/game/calm1.ogg"), b"music-1").unwrap();
+    assert_eq!(
+        stale_music_plan(dir.path(), Some(music.clone())),
+        [carriers::AUDIO_BANK.name]
+    );
+    build_all_with_music(dir.path(), Some(music.clone()));
+    assert!(stale_music_plan(dir.path(), Some(music.clone())).is_empty());
+    fs::write(music.join("sounds/music/game/calm1.ogg"), b"music-2").unwrap();
+    assert_eq!(
+        stale_music_plan(dir.path(), Some(music)),
+        [carriers::AUDIO_BANK.name]
+    );
+}
+
+fn stale_music_plan(root: &Path, music_pack: Option<PathBuf>) -> Vec<&'static str> {
+    let context = context_with_music(root, music_pack);
+    plan(&context, COMPILER, &[], &read_stamp(&context.out))
+        .unwrap()
+        .stale
+        .iter()
+        .map(|carrier| carrier.name)
+        .collect()
 }
 
 #[test]
@@ -598,12 +638,20 @@ fn a_kit_staged_from_the_packaged_list_plans_and_builds_without_the_checkout() {
     let _read_only = ReadOnly::new(&kit);
     let workspace = dir.path().join("workspace");
     let out = dir.path().join("out");
-    let context = Context::new(Sources::Kit(kit.clone()), workspace.clone(), out, None).unwrap();
+    let context = Context::new(
+        Sources::Kit(kit.clone()),
+        workspace.clone(),
+        out,
+        None,
+        None,
+    )
+    .unwrap();
     let planned = plan(&context, COMPILER, &[], &Stamp::default()).unwrap();
     let checkout = Context::new(
         Sources::Checkout(repository()),
         workspace,
         dir.path().join("checkout-out"),
+        None,
         None,
     )
     .unwrap();
@@ -645,6 +693,7 @@ fn a_kit_staged_from_the_packaged_list_prepares_every_required_carrier_from_the_
         repository(),
         out.clone(),
         None,
+        None,
     )
     .unwrap();
     if !checkout.pack.is_unpacked() {
@@ -656,7 +705,7 @@ fn a_kit_staged_from_the_packaged_list_prepares_every_required_carrier_from_the_
     }
     let kit = dir.path().join("kit");
     stage_kit(&kit);
-    let context = Context::new(Sources::Kit(kit), repository(), out, None).unwrap();
+    let context = Context::new(Sources::Kit(kit), repository(), out, None, None).unwrap();
     let planned = plan(&context, COMPILER, &[], &Stamp::default()).unwrap();
     fs::create_dir_all(&context.out).unwrap();
     execute(&context, &planned, Stamp::default(), &(), None).unwrap();
@@ -685,6 +734,7 @@ fn java_font_is_only_fetched_by_consented_builds_and_an_offline_fallback_stays_c
     let options = |accept_eula| Options {
         sources: Sources::Kit(kit.clone()),
         workspace: dir.path().to_owned(),
+        music_pack: None,
         out: out.clone(),
         only: only.to_vec(),
         accept_eula,
@@ -701,6 +751,7 @@ fn java_font_is_only_fetched_by_consented_builds_and_an_offline_fallback_stays_c
         Sources::Kit(kit.clone()),
         dir.path().into(),
         out.clone(),
+        None,
         None,
     )
     .unwrap();
@@ -751,6 +802,7 @@ fn corrupt_java_data_builds_the_full_outline_carrier() {
         Sources::Checkout(repository()),
         dir.path().into(),
         dir.path().join("out"),
+        None,
         None,
     )
     .unwrap();
@@ -847,6 +899,7 @@ fn cancelling_starts_no_further_carrier_and_keeps_finished_ones() {
         let options = Options {
             sources: Sources::Kit(kit.path().to_owned()),
             workspace: dir.path().to_owned(),
+            music_pack: None,
             out: dir.path().join("out"),
             only: only.map(str::to_owned).to_vec(),
             accept_eula: false,

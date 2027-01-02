@@ -5,6 +5,15 @@ background. Sounds play as soon as an output opens. The client log names the exa
 newest `client-*.log` in the `logs` folder of Cinnabar's data directory and search for
 `audio output unavailable`. On Linux that folder is `~/.local/share/cinnabar/logs/`.
 
+## No music
+
+Minecraft's public sample resource pack omits music and nether ambience. Preparation reads them
+from a locally installed game's `vanilla_music` resource pack when one is present (Windows Store
+package, Android APK, PlayCover, mcpelauncher or BedrockOnLinux) and rebuilds the local sound bank.
+Developers can point `CINNABAR_VANILLA_MUSIC_PACK` at a `vanilla_music` pack directory, or at a
+root containing `resource_packs/vanilla_music`, before running `make assets`. Music and ambience
+are never redistributed by Cinnabar.
+
 ## Linux
 
 Cinnabar plays sound through ALSA's `default` device. On desktops that run PipeWire or PulseAudio,

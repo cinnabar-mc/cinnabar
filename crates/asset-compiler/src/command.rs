@@ -155,6 +155,21 @@ struct FontAssetCounts {
     decoded_bytes: u64,
 }
 
+/// Resolves `--music-pack`: `auto` or omission for a checkout discovers an installed game.
+fn resolve_music_pack(
+    value: Option<std::path::PathBuf>,
+    discover: bool,
+) -> Option<std::path::PathBuf> {
+    match value {
+        Some(path) if path == Path::new("auto") => {
+            assets::vanilla_music::discover().map(|source| source.path)
+        }
+        Some(path) => Some(path),
+        None if discover => assets::vanilla_music::discover().map(|source| source.path),
+        None => None,
+    }
+}
+
 /// Runs one command after checking its inputs and destinations; returns the text to show for it.
 pub fn run(command: Command, monitor: &dyn Monitor) -> Result<String, Box<dyn std::error::Error>> {
     run_with_font(command, None, monitor)
@@ -351,9 +366,12 @@ pub(crate) fn run_with_font(
             out,
             report,
         } => compile_audio_assets_command(&pack, &source_manifest, &out, &report)?,
-        Command::AudioBank { pack, out, report } => {
-            compile_audio_bank_command(&pack, &out, &report)?
-        }
+        Command::AudioBank {
+            pack,
+            music_pack,
+            out,
+            report,
+        } => compile_audio_bank_command(&pack, music_pack.as_deref(), &out, &report)?,
         Command::Compile {
             pack,
             source_manifest,
@@ -449,14 +467,18 @@ pub(crate) fn run_with_font(
             json,
             accept_eula,
             clouds_override,
+            music_pack,
             jobs,
             lifeline: _,
         } => {
+            let discover_music = kit.is_none();
+            let music_pack = resolve_music_pack(music_pack, discover_music);
             let workspace = workspace.unwrap_or_else(|| root.clone());
             let options = Options {
                 sources: kit.map_or(Sources::Checkout(root), Sources::Kit),
                 out: out.unwrap_or_else(|| workspace.join(COMPILED_DIR)),
                 workspace,
+                music_pack,
                 only,
                 accept_eula,
                 clouds_override,

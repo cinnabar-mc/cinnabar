@@ -36,7 +36,8 @@ impl Pending {
     /// Checks the install's carriers and, on Android, its local-world runtime.
     pub(super) fn for_install(layout: &InstallLayout) -> Self {
         Self {
-            assets: assets_needed(layout),
+            assets: assets_needed(layout)
+                || launcher_host::vanilla_music::needs_preparation(layout),
             local_worlds: layout.is_installed() && local_worlds_needed(layout),
         }
     }
@@ -48,7 +49,7 @@ impl Pending {
 }
 
 /// Whether a packaged install lacks current carriers or kept vanilla textures.
-/// Local worlds are optional, so remote servers stay playable when their preparation fails.
+/// Local worlds and optional local music refresh never block mandatory asset readiness.
 pub(super) fn assets_needed(layout: &InstallLayout) -> bool {
     layout.is_installed()
         && (!prepare::selection(layout).is_ok_and(|selection| selection.is_current())

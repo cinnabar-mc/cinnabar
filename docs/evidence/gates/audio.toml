@@ -150,6 +150,6 @@ closes_when = "All three match native."
 [[gap]]
 id = "audio-music-ambience-sources"
 kind = "unverified"
-paths = ["crates/client-audio/src/audio/music.rs", "docs/audio-troubleshooting.md"]
-summary = "Audio admission, spatial playback, music and lifecycle are unqualified across platforms, and missing source music or ambience needs lawful local input or the documented fallback."
-closes_when = "Each platform passes with and without the source files."
+paths = ["crates/client-audio/src/audio/music.rs", "crates/assets/src/vanilla_music.rs", "crates/launcher-host/src/vanilla_music.rs", "docs/audio-troubleshooting.md"]
+summary = "Audio admission, spatial playback, music and lifecycle are unqualified across platforms; music and nether ambience come from a local installed game's vanilla_music pack when present, while downloading it without a local install and a matched musical listening test remain open."
+closes_when = "Each platform passes with and without the source files, and a matched retail recording confirms playback."

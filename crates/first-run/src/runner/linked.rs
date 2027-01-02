@@ -99,6 +99,7 @@ fn options(compiler: &Compiler<'_>, out: &Path, accept_eula: bool) -> Options {
     Options {
         sources: Sources::Kit(compiler.kit.clone()),
         workspace: compiler.workspace.clone(),
+        music_pack: compiler.music_pack.clone(),
         out: out.to_owned(),
         only: Vec::new(),
         accept_eula,

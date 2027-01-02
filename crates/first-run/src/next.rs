@@ -124,9 +124,11 @@ pub(super) fn build(layout: &InstallLayout, source: &Path, cancel: &AtomicBool) 
 /// Resumes from `ready` or `building` when present, else seeds from the published set.
 fn build_from(layout: &InstallLayout, next: &Path, kit: &Path, cancel: &AtomicBool) -> Result<()> {
     let workspace = layout.prepare_workspace();
+    let music_pack = launcher_host::vanilla_music::prepare(layout, cancel);
     let compiler = Compiler {
         kit: kit.to_owned(),
         workspace: workspace.clone(),
+        music_pack,
         log: None,
         cancel,
         #[cfg(unix)]

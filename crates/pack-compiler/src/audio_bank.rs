@@ -43,6 +43,8 @@ pub struct CompiledAudioBank {
 pub struct AudioBankCompileReport {
     pub schema: u32,
     pub files: usize,
+    /// Sound files taken from the optional local `vanilla_music` pack.
+    pub music_files: usize,
     pub skipped_files: usize,
     pub data_bytes: u64,
     pub sounds_json_sha256: Box<str>,
@@ -135,7 +137,26 @@ fn collect(
     Ok(())
 }
 
-pub fn compile_audio_bank(pack: &Path) -> Result<CompiledAudioBank, AudioBankCompileError> {
+/// Collects the optional music pack's encoded sounds; failures leave the sample bank alone.
+fn collect_music_pack(
+    music_root: &Path,
+    skipped: &mut usize,
+) -> Result<Vec<(String, Vec<u8>)>, AudioBankCompileError> {
+    let music_sounds = music_root.join("sounds");
+    if !music_sounds.is_dir() {
+        return Err(AudioBankCompileError::Invalid(
+            "vanilla_music pack has no sounds directory",
+        ));
+    }
+    let mut extra = Vec::new();
+    collect(music_root, &music_sounds, 0, &mut extra, skipped)?;
+    Ok(extra)
+}
+
+pub fn compile_audio_bank(
+    pack: &Path,
+    music_pack: Option<&Path>,
+) -> Result<CompiledAudioBank, AudioBankCompileError> {
     let root = pack.canonicalize().map_err(io_error(pack))?;
     let sounds = read_json(&root.join("sounds.json"), true)?;
     let blocks = read_json(&root.join("blocks.json"), false)?;
@@ -147,7 +168,31 @@ pub fn compile_audio_bank(pack: &Path) -> Result<CompiledAudioBank, AudioBankCom
     if sounds_dir.is_dir() {
         collect(&root, &sounds_dir, 0, &mut files, &mut skipped)?;
     }
-    let bytes = assets::sound_bank::encode_sound_bank(&sounds, &materials, &music, &files)?;
+    let sample_files = files.len();
+    let mut music_files = 0;
+    if let Some(music_pack) = music_pack
+        && let Ok(music_root) = music_pack.canonicalize()
+        && let Ok(extra) = collect_music_pack(&music_root, &mut skipped)
+    {
+        let mut present: std::collections::HashSet<String> =
+            files.iter().map(|(stem, _)| stem.clone()).collect();
+        let before = files.len();
+        files.extend(
+            extra
+                .into_iter()
+                .filter(|(stem, _)| present.insert(stem.clone())),
+        );
+        music_files = files.len() - before;
+    }
+    let bytes = match assets::sound_bank::encode_sound_bank(&sounds, &materials, &music, &files) {
+        Ok(bytes) => bytes,
+        Err(_) if music_files > 0 => {
+            files.truncate(sample_files);
+            music_files = 0;
+            assets::sound_bank::encode_sound_bank(&sounds, &materials, &music, &files)?
+        }
+        Err(error) => return Err(error.into()),
+    };
     let prefix_len = assets::sound_bank::sound_bank_prefix_len(&bytes)?;
     let index = assets::sound_bank::SoundBankIndex::decode_prefix(&bytes[..prefix_len])?;
     let hex = |hash: [u8; 32]| -> Box<str> {
@@ -159,6 +204,7 @@ pub fn compile_audio_bank(pack: &Path) -> Result<CompiledAudioBank, AudioBankCom
     let report = AudioBankCompileReport {
         schema: 1,
         files: index.len(),
+        music_files,
         skipped_files: skipped,
         data_bytes: (bytes.len() - prefix_len) as u64,
         sounds_json_sha256: hex(Sha256::digest(&sounds).into()),
@@ -185,8 +231,9 @@ mod tests {
         .unwrap();
         fs::write(root.join("sounds/random/click.fsb"), [1, 2, 3]).unwrap();
         fs::write(root.join("sounds/random/note.txt"), "x").unwrap();
-        let compiled = compile_audio_bank(root).expect("compile");
+        let compiled = compile_audio_bank(root, None).expect("compile");
         assert_eq!(compiled.report.files, 1);
+        assert_eq!(compiled.report.music_files, 0);
         let prefix = assets::sound_bank::sound_bank_prefix_len(&compiled.bytes).unwrap();
         let index =
             assets::sound_bank::SoundBankIndex::decode_prefix(&compiled.bytes[..prefix]).unwrap();
@@ -204,7 +251,7 @@ mod tests {
         fs::create_dir_all(root.join("sounds/music")).unwrap();
         fs::write(root.join("sounds.json"), "{}").unwrap();
         fs::write(root.join("sounds/music/track.OGG"), b"OggSencoded").unwrap();
-        let compiled = compile_audio_bank(root).expect("compile");
+        let compiled = compile_audio_bank(root, None).expect("compile");
         let prefix = assets::sound_bank::sound_bank_prefix_len(&compiled.bytes).unwrap();
         let index =
             assets::sound_bank::SoundBankIndex::decode_prefix(&compiled.bytes[..prefix]).unwrap();
@@ -213,5 +260,37 @@ mod tests {
             &compiled.bytes[entry.offset as usize..entry.offset as usize + entry.len as usize],
             b"OggSencoded"
         );
+    }
+
+    #[test]
+    fn merges_local_music_pack_files_without_overriding_sample_pack_files() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let (sample, music) = (dir.path().join("sample"), dir.path().join("music"));
+        fs::create_dir_all(sample.join("sounds/music/game")).unwrap();
+        fs::write(sample.join("sounds.json"), "{}").unwrap();
+        fs::write(sample.join("sounds/music/game/shared.ogg"), b"sample").unwrap();
+        fs::create_dir_all(music.join("sounds/music/game")).unwrap();
+        fs::create_dir_all(music.join("sounds/ambient/nether")).unwrap();
+        fs::write(music.join("sounds/music/game/calm1.ogg"), b"calm1").unwrap();
+        fs::write(music.join("sounds/music/game/calm1.fsb"), b"calm1-dup").unwrap();
+        fs::write(music.join("sounds/music/game/shared.ogg"), b"music").unwrap();
+        fs::write(
+            music.join("sounds/ambient/nether/ambience.fsb"),
+            b"ambience",
+        )
+        .unwrap();
+        let compiled = compile_audio_bank(&sample, Some(&music)).expect("compile");
+        assert_eq!(compiled.report.files, 3);
+        assert_eq!(compiled.report.music_files, 2);
+        let prefix = assets::sound_bank::sound_bank_prefix_len(&compiled.bytes).unwrap();
+        let index =
+            assets::sound_bank::SoundBankIndex::decode_prefix(&compiled.bytes[..prefix]).unwrap();
+        let entry = index.entry("sounds/music/game/shared").unwrap();
+        assert_eq!(
+            &compiled.bytes[entry.offset as usize..entry.offset as usize + entry.len as usize],
+            b"sample"
+        );
+        assert!(index.entry("sounds/music/game/calm1").is_some());
+        assert!(index.entry("sounds/ambient/nether/ambience").is_some());
     }
 }

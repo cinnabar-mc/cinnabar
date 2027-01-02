@@ -264,6 +264,9 @@ pub enum Command {
         /// Root of the vanilla resource pack.
         #[arg(long)]
         pack: PathBuf,
+        /// Optional local installed game's `vanilla_music` pack for omitted music and ambience.
+        #[arg(long)]
+        music_pack: Option<PathBuf>,
         /// Ignored/local MCBESND1 output path.
         #[arg(long)]
         out: PathBuf,
@@ -320,6 +323,9 @@ pub enum Command {
         accept_eula: bool,
         #[arg(long)]
         clouds_override: Option<PathBuf>,
+        /// Local installed game's `vanilla_music` pack; `auto` or omission in a checkout discovers one.
+        #[arg(long)]
+        music_pack: Option<PathBuf>,
         /// Most carriers built at once; defaults to one per core.
         #[arg(long)]
         jobs: Option<NonZeroUsize>,

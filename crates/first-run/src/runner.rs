@@ -42,6 +42,8 @@ impl std::error::Error for Cancelled {}
 pub(super) struct Compiler<'a> {
     pub kit: PathBuf,
     pub workspace: PathBuf,
+    /// The local installed game's `vanilla_music` pack, when one was found.
+    pub music_pack: Option<PathBuf>,
     /// Receives both output streams; `None` discards them.
     pub log: Option<SharedLog>,
     /// Set to stop the running compiler and the run.
@@ -56,7 +58,7 @@ pub(super) struct Compiler<'a> {
 
 impl Compiler<'_> {
     fn prepare_args(&self, out: &Path) -> Vec<OsString> {
-        vec![
+        let mut args = vec![
             "prepare".into(),
             "--kit".into(),
             self.kit.clone().into(),
@@ -64,7 +66,12 @@ impl Compiler<'_> {
             self.workspace.clone().into(),
             "--out".into(),
             out.into(),
-        ]
+        ];
+        if let Some(music_pack) = &self.music_pack {
+            args.push("--music-pack".into());
+            args.push(music_pack.clone().into());
+        }
+        args
     }
 
     /// The carriers in `out` that the kit's pins make stale.
@@ -377,6 +384,7 @@ mod tests {
         Compiler {
             kit: dir.into(),
             workspace: dir.into(),
+            music_pack: None,
             log: Some(SharedLog::new(
                 SessionLog::open(compiler_log(dir), Retention::DEFAULT, Vec::new()).unwrap(),
             )),
