@@ -10,11 +10,15 @@ pub fn publish_bootstrap_inventory(
     runtime: &mut UiRuntime,
     registry: Option<ItemRegistryEvent>,
     inventory: InventoryEvent,
+    block_network_ids_are_hashes: bool,
 ) -> bool {
     let InventoryEvent::Authority(authority) = inventory else {
         return false;
     };
     runtime.publish_crafting_bootstrap(player_runtime, registry.as_ref(), authority);
+    runtime
+        .inventory_ledger_mut(player_runtime)
+        .set_block_network_ids_are_hashes(block_network_ids_are_hashes);
     if let Some(registry) = registry {
         runtime
             .inventory_ledger_mut(player_runtime)

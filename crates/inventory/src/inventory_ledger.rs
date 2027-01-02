@@ -243,6 +243,7 @@ pub struct PlayerInventoryLedger {
     offhand: OffhandState,
     slot_revisions: [u64; PLAYER_INVENTORY_SLOT_COUNT],
     item_registry: Option<std::sync::Arc<BTreeMap<i32, ItemRegistryEntry>>>,
+    block_network_ids_are_hashes: bool,
     item_facts: std::sync::Arc<crate::SessionItemFacts>,
     fuel_catalog: Option<std::sync::Arc<assets::RuntimeEntityAssets>>,
     fuel_facts: BTreeMap<i32, assets::item::fuel::ItemFuel>,
@@ -292,6 +293,7 @@ impl Default for PlayerInventoryLedger {
             offhand: OffhandState::default(),
             slot_revisions: [0; PLAYER_INVENTORY_SLOT_COUNT],
             item_registry: None,
+            block_network_ids_are_hashes: false,
             item_facts: Default::default(),
             fuel_catalog: None,
             fuel_facts: BTreeMap::new(),
@@ -323,6 +325,14 @@ impl PlayerInventoryLedger {
     /// Installs the accepted local actor's effective permissions before building a command.
     pub fn set_permissions(&mut self, permissions: InventoryPermissions) {
         self.permissions = permissions;
+    }
+
+    /// Selects the session's block network-ID space for resolving saved trade descriptors.
+    pub fn set_block_network_ids_are_hashes(&mut self, hashes: bool) {
+        if self.block_network_ids_are_hashes != hashes {
+            self.block_network_ids_are_hashes = hashes;
+            self.refresh_trade_items();
+        }
     }
 
     /// The permissions commands are checked against.

@@ -62,7 +62,8 @@ fn app() -> App {
         Some(ItemRegistryEvent {
             entries: protocol::vanilla_item_registry(),
         }),
-        InventoryEvent::Authority(InventoryAuthority::Server)
+        InventoryEvent::Authority(InventoryAuthority::Server),
+        false,
     ));
     let stream = chunk_pipeline::WorldStream::new(WorldBootstrap {
         dimension: 0,
@@ -911,6 +912,7 @@ fn ordinary_transfer_bytes_and_conservation_are_identical_after_craft_only_overf
                 runtime,
                 Some(registry),
                 InventoryEvent::Authority(InventoryAuthority::Server),
+                false,
             )
         }));
         let stack = |id, count| NetworkItemStack {

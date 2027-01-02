@@ -505,6 +505,32 @@ pub fn block_state_network_hash<'a>(
     name: &str,
     states: impl IntoIterator<Item = (&'a str, &'a CustomStateValue)>,
 ) -> u32 {
+    block_state_nbt_hash(
+        name,
+        states.into_iter().map(|(key, value)| {
+            let (tag, payload) = match value {
+                CustomStateValue::String(text) => {
+                    let mut payload = Vec::with_capacity(text.len() + 2);
+                    payload.extend_from_slice(&(text.len() as u16).to_le_bytes());
+                    payload.extend_from_slice(text.as_bytes());
+                    (8, payload)
+                }
+                CustomStateValue::Bool(flag) => (1, vec![u8::from(*flag)]),
+                CustomStateValue::Int(number) => (
+                    3,
+                    CustomStateValue::stored_int(*number).to_le_bytes().to_vec(),
+                ),
+            };
+            (key, tag, payload)
+        }),
+    )
+}
+
+/// FNV-1a 32 of the canonical little-endian NBT `{name, states}` for one block state.
+pub(crate) fn block_state_nbt_hash<'a>(
+    name: &str,
+    states: impl IntoIterator<Item = (&'a str, u8, Vec<u8>)>,
+) -> u32 {
     let mut states: Vec<_> = states.into_iter().collect();
     states.sort_by(|left, right| left.0.cmp(right.0));
     let mut data = vec![10, 0, 0];
@@ -517,24 +543,10 @@ pub fn block_state_network_hash<'a>(
     push_string(&mut data, name);
     data.push(10);
     push_string(&mut data, "states");
-    for (key, value) in states {
-        match value {
-            CustomStateValue::String(text) => {
-                data.push(8);
-                push_string(&mut data, key);
-                push_string(&mut data, text);
-            }
-            CustomStateValue::Bool(flag) => {
-                data.push(1);
-                push_string(&mut data, key);
-                data.push(u8::from(*flag));
-            }
-            CustomStateValue::Int(number) => {
-                data.push(3);
-                push_string(&mut data, key);
-                data.extend_from_slice(&CustomStateValue::stored_int(*number).to_le_bytes());
-            }
-        }
+    for (key, tag, payload) in states {
+        data.push(tag);
+        push_string(&mut data, key);
+        data.extend_from_slice(&payload);
     }
     data.extend_from_slice(&[0, 0]);
     data.iter().fold(0x811c_9dc5_u32, |hash, &byte| {

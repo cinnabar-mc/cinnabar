@@ -32,6 +32,7 @@ fn only_current_successful_bootstrap_can_install_or_retire_language() {
         &mut runtime,
         None,
         InventoryEvent::Authority(InventoryAuthority::Server),
+        false,
     );
     assert!(accepted);
     install_server_language(&mut runtime, 2, Some(old), accepted);
@@ -60,6 +61,7 @@ fn only_current_successful_bootstrap_can_install_or_retire_language() {
             slot: 0,
             select_slot: true,
         }),
+        false,
     );
     assert!(!accepted);
     install_server_language(&mut runtime, 3, Some(failed), accepted);

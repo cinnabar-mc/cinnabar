@@ -127,9 +127,9 @@ pub use inventory::{
     CONTAINER_NAME_HOTBAR, CRAFTING_INPUT_SLOTS, CREATED_OUTPUT_SLOT, ContainerWindow, CraftResult,
     LAST_CONTAINER_NAME, LEGACY_TRADE_SLOTS, MAX_BOOK_PAGE_BYTES, MAX_STACK_REQUEST_ACTIONS,
     MAX_STACK_REQUEST_AMOUNT, MODERN_TRADE_SLOTS, NO_CONTAINER_WINDOW_TYPE, StackItemDescriptor,
-    TradeEvent, TradeItem, TradeOffer, TrimRegistry, WINDOW_TYPE_TRADE, actor_pick_request_packet,
-    block_pick_request_packet, book_edit_packet, container_window, crafter_slot_toggle_packet,
-    is_personal_ui_inventory, lectern_update_packet,
+    TradeBlock, TradeEvent, TradeItem, TradeOffer, TrimRegistry, WINDOW_TYPE_TRADE,
+    actor_pick_request_packet, block_pick_request_packet, book_edit_packet, container_window,
+    crafter_slot_toggle_packet, is_personal_ui_inventory, lectern_update_packet,
 };
 pub use inventory::{
     ArmorDamage, ArmorDamageEvent, CONTAINER_NAME_ARMOR,

@@ -9,7 +9,7 @@ use crate::AssetError;
 mod identity;
 pub use identity::{
     RegistryIdentity, pinned_block_identities, pinned_block_identity, pinned_block_model_family,
-    pinned_block_state_by_name,
+    pinned_block_network_id, pinned_block_state_by_name,
 };
 
 mod schema;
