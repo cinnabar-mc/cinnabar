@@ -531,6 +531,14 @@ summary = "The vignette reads sky light at the camera, where vanilla averages dr
 closes_when = "All three match retail."
 
 [[gap]]
+id = "ui-crosshair-inversion"
+kind = "unverified"
+gate = "P5.2-HUD"
+paths = ["crates/render/src/ui_render/overlay.rs", "crates/render/src/ui_render/deferred_invert.rs"]
+summary = "The first-person crosshair lacks a paired retail comparison over the same coloured blocks, including with two-sample antialiasing."
+closes_when = "Opaque crosshair pixels match retail within one count per displayed RGB channel."
+
+[[gap]]
 id = "ui-pack-crosshairs"
 kind = "defect"
 gate = "P5.2-HUD"

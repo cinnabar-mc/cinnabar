@@ -289,24 +289,20 @@ pub(super) fn queue_ui_overlay(
             complete = false;
             continue;
         };
-        let invert_pipeline_id = if needs_invert {
-            let Ok(id) = pipeline
-                .variants
-                .specialize(&pipeline_cache, hud_invert_pipeline_key(view.target_format))
-            else {
+        let inverts = if needs_invert {
+            let Ok(ids) = pipeline.hud_inverts(&pipeline_cache, view.target_format) else {
                 gpu.view_pipelines.remove(&view_entity);
                 complete = false;
                 continue;
             };
-            id
+            ids
         } else {
-            pipeline_id
+            pipeline::HudInvertPipelines {
+                encoded: pipeline_id,
+                linear: pipeline_id,
+            }
         };
-        cache_view_pipeline_pair(
-            &mut gpu.view_pipelines,
-            view_entity,
-            (pipeline_id, invert_pipeline_id),
-        );
+        cache_view_pipeline_pair(&mut gpu.view_pipelines, view_entity, (pipeline_id, inverts));
         match composite.view_pipelines(
             &pipeline_cache,
             view.target_format,
@@ -460,16 +456,16 @@ pub(super) fn queue_ui_overlay(
     queued.complete = complete;
 }
 
-pub(crate) fn retain_view_pipeline_entries(
-    entries: &mut BTreeMap<Entity, (CachedRenderPipelineId, CachedRenderPipelineId)>,
+pub(crate) fn retain_view_pipeline_entries<T>(
+    entries: &mut BTreeMap<Entity, T>,
     mut live: impl FnMut(Entity) -> bool,
 ) {
     entries.retain(|view, _| live(*view));
 }
-pub(crate) fn cache_view_pipeline_pair(
-    entries: &mut BTreeMap<Entity, (CachedRenderPipelineId, CachedRenderPipelineId)>,
+pub(crate) fn cache_view_pipeline_pair<T>(
+    entries: &mut BTreeMap<Entity, T>,
     view: Entity,
-    pair: (CachedRenderPipelineId, CachedRenderPipelineId),
+    pair: T,
 ) {
     if let Some(existing) = entries.get_mut(&view) {
         *existing = pair;
@@ -619,7 +615,8 @@ pub(crate) fn ui_overlay(
     let profile = world.get_resource::<super::profile::UiProfile>();
     // Leading inverts can draw in order on the acquired scene without an intermediate layer.
     let direct = scene.and_then(|scene| scene.hud_output(native.is_some()));
-    let postponed = if direct.is_some() {
+    let can_encode = direct.is_some() || target.supports_encoded_view(world);
+    let postponed = if direct.is_some() || !can_encode {
         None
     } else {
         super::deferred_invert::plan(
@@ -633,7 +630,7 @@ pub(crate) fn ui_overlay(
                 layer,
                 gpu,
                 cache: pipeline_cache,
-                invert: *invert,
+                invert: invert.encoded,
                 publication: publication.as_deref(),
                 full_viewport: viewport.is_none(),
                 output_extent,
@@ -783,8 +780,12 @@ pub(crate) fn ui_overlay(
         };
         frame_complete &= complete;
         frame_encoded |= nonempty;
-        // Resolve the invert first: one with no depth attachment draws into the
-        // composite's own pass, which already targets the new main texture.
+        // Only draws with compatible colour and depth attachments can share the composite.
+        let encoded_rgb = can_encode
+            && view_target.main_texture_format().has_srgb_suffix()
+            && inverted.is_some_and(|(_, batch, _)| {
+                !batch.linear_invert && batch.isolated_depth_scope.is_none()
+            });
         let invert = match inverted {
             Some(inverted) => {
                 let batch = inverted.1;
@@ -796,7 +797,11 @@ pub(crate) fn ui_overlay(
                         .get(&(view_entity, batch.depth_test != 0, batch.depth_write != 0))
                         .map(|pair| pair.1)
                 } else {
-                    Some(*invert)
+                    Some(if encoded_rgb {
+                        invert.encoded
+                    } else {
+                        invert.linear
+                    })
                 };
                 match id
                     .filter(|_| !depth || model_depth.is_some())
@@ -822,6 +827,7 @@ pub(crate) fn ui_overlay(
         }
         let shared = super::segments::invert_shares_composite(
             composited,
+            encoded_rgb,
             invert.as_ref().map(|(_, depth, _)| *depth),
         );
         if composited && !shared {
@@ -845,11 +851,20 @@ pub(crate) fn ui_overlay(
                     &composite_layout,
                 )
             } else {
-                // HUD layers and invert batches share the current resolved scene texture.
+                // An earlier composite may have swapped which scene texture is current.
+                let raw;
+                let view: &wgpu::TextureView = match (direct, encoded_rgb) {
+                    (Some(output), true) => &output.encoded,
+                    (Some(output), false) => &output.linear,
+                    (None, false) => target.main_texture_view(),
+                    (None, true) => {
+                        raw = super::target::encoded_view(target.main_texture());
+                        &raw
+                    }
+                };
                 let attachments = [Some(
                     bevy::render::render_resource::RenderPassColorAttachment {
-                        view: direct
-                            .map_or_else(|| target.main_texture_view(), |output| &output.linear),
+                        view,
                         depth_slice: None,
                         resolve_target: None,
                         ops: Operations {
@@ -904,6 +919,7 @@ pub(crate) fn ui_overlay(
                 world,
                 target.main_texture_view(),
                 &invert,
+                invert.main,
             );
         }
     }
@@ -918,11 +934,11 @@ pub(crate) fn overlay_viewport(
     Viewport::from_viewport_and_override(viewport, resolution_override)
 }
 
-/// Selects the ordinary HUD invert pipeline independently of world depth modes.
+/// Invert stored RGB values of the resolved scene, independent of world depth modes.
 pub(super) fn hud_invert_pipeline_key(format: wgpu::TextureFormat) -> UiPipelineKey {
     UiPipelineKey {
         msaa: Msaa::Off,
-        format,
+        format: format.remove_srgb_suffix(),
         invert_blend: true,
         layer: false,
         depth_test: false,

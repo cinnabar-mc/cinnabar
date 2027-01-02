@@ -13,7 +13,7 @@ use bevy::{
     render::{
         extract_component::{ComponentUniforms, DynamicUniformIndex},
         render_resource::*,
-        renderer::{RenderContext, RenderDevice},
+        renderer::{RenderAdapter, RenderContext, RenderDevice},
         view::{PostProcessWrite, ViewDisplayTarget, ViewTarget},
     },
     window::SurfaceColorSpace,
@@ -24,12 +24,22 @@ use std::sync::{
     atomic::{AtomicBool, AtomicUsize, Ordering},
 };
 
+/// Exposes the stored RGB bytes for blending without the sRGB attachment conversion.
+pub(super) fn encoded_view(texture: &wgpu::Texture) -> wgpu::TextureView {
+    texture.create_view(&TextureViewDescriptor {
+        format: Some(texture.format().remove_srgb_suffix()),
+        usage: Some(TextureUsages::RENDER_ATTACHMENT),
+        ..default()
+    })
+}
+
 /// An output-sized scene pair used only by screen-space UI on a reduced world view.
 #[derive(Component)]
 pub(crate) struct NativeUiTarget {
     device: wgpu::Device,
     textures: [Texture; 2],
     views: [TextureView; 2],
+    has_encoded_view: bool,
     current: AtomicUsize,
     ready: AtomicBool,
     available: AtomicBool,
@@ -49,13 +59,21 @@ impl NativeUiTarget {
     /// Allocates an independent scene pair, retaining the actual output's format for presentation.
     fn new(
         device: &RenderDevice,
+        adapter: Option<&RenderAdapter>,
         extent: [u32; 2],
-        formats: (TextureFormat, TextureFormat, SurfaceColorSpace),
+        formats: (&ViewTarget, TextureFormat, SurfaceColorSpace),
         pipelines: (UpscalePipelines, CachedRenderPipelineId),
         blit: &BlitPipeline,
         cache: &PipelineCache,
     ) -> Option<Self> {
-        let (scene_format, output_format, display_color_space) = formats;
+        let (target, output_format, display_color_space) = formats;
+        let scene_format = target.main_texture_format();
+        let encoded = (scene_format.has_srgb_suffix()
+            && crate::scene_target::SceneTarget::main_supports_encoded_view(
+                target.main_texture(),
+                adapter,
+            ))
+        .then(|| scene_format.remove_srgb_suffix());
         let bytes = u64::from(extent[0])
             * u64::from(extent[1])
             * u64::from(scene_format.block_copy_size(None)?);
@@ -74,7 +92,7 @@ impl NativeUiTarget {
                     format: scene_format,
                     usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING,
                     texture_binding_view_dimension: None,
-                    view_formats: &[],
+                    view_formats: encoded.as_slice(),
                 })
             })
         };
@@ -89,6 +107,7 @@ impl NativeUiTarget {
             device: device.wgpu_device().clone(),
             textures,
             views,
+            has_encoded_view: encoded.is_some(),
             current: AtomicUsize::new(0),
             ready: AtomicBool::new(false),
             available: AtomicBool::new(false),
@@ -405,6 +424,7 @@ type NativeUiView = (
 pub(crate) fn prepare_native_ui_targets(
     mut commands: Commands,
     device: Res<RenderDevice>,
+    adapter: Option<Res<RenderAdapter>>,
     cache: Res<PipelineCache>,
     blit: Option<Res<BlitPipeline>>,
     mut pipelines: Option<ResMut<SpecializedRenderPipelines<BlitPipeline>>>,
@@ -496,8 +516,9 @@ pub(crate) fn prepare_native_ui_targets(
         if let Some(native) = failed.attempt(entity, request, || {
             NativeUiTarget::new(
                 &device,
+                adapter.as_deref(),
                 extent,
-                (scene_format, output_format, display_color_space),
+                (target, output_format, display_color_space),
                 (seeds, present),
                 blit,
                 &cache,
@@ -530,6 +551,18 @@ impl<'a> UiTarget<'a> {
     /// Reports whether screen UI has its own output-sized scene.
     pub(crate) fn is_native(self) -> bool {
         self.native.is_some()
+    }
+    /// Native textures retain the view formats requested when the pair was allocated.
+    pub(super) fn supports_encoded_view(self, world: &World) -> bool {
+        self.native.map_or_else(
+            || {
+                crate::scene_target::SceneTarget::main_supports_encoded_view(
+                    self.output.main_texture(),
+                    world.get_resource(),
+                )
+            },
+            |native| native.has_encoded_view,
+        )
     }
     /// Returns the current scene storage used by UI composition.
     pub(crate) fn main_texture(self) -> &'a Texture {

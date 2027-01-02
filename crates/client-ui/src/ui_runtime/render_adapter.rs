@@ -35,14 +35,17 @@ impl fmt::Display for UiRenderAdapterError {
 
 impl std::error::Error for UiRenderAdapterError {}
 
+/// Pass the solid page used for selection rectangles, or `None` for lists without one.
 pub fn adapt_ui_draw_list(
     draw_list: &UiDrawList,
     textures: Arc<UiRenderTextureArray>,
+    solid_page: Option<u16>,
     viewport: UiRenderViewport,
 ) -> Result<UiRenderInput, UiRenderAdapterError> {
     adapt_ui_draw_list_with_models(
         draw_list,
         textures,
+        solid_page,
         viewport,
         Default::default(),
         &mut Default::default(),
@@ -50,9 +53,11 @@ pub fn adapt_ui_draw_list(
 }
 
 /// Adapts a retained draw list with its independently sampled model palettes.
+/// Inverts on the solid page preserve selection contrast. Textured inverts use displayed RGB.
 pub fn adapt_ui_draw_list_with_models(
     draw_list: &UiDrawList,
     textures: Arc<UiRenderTextureArray>,
+    solid_page: Option<u16>,
     viewport: UiRenderViewport,
     models: Arc<[render_model::UiModelPose]>,
     buffers: &mut render_model::UiVertexBuffers,
@@ -108,6 +113,9 @@ pub fn adapt_ui_draw_list_with_models(
                     ui::UiBlendMode::Backdrop => render_model::UI_BLEND_BACKDROP,
                     ui::UiBlendMode::Filter => render_model::UI_BLEND_FILTER,
                 },
+            )
+            .with_linear_invert(
+                batch.blend == ui::UiBlendMode::Invert && solid_page == Some(batch.texture_page),
             )
             .with_depth_test(batch.depth_test)
             .with_depth_write(batch.depth_write)
@@ -253,6 +261,51 @@ mod tests {
     use ui::{UiDrawBatch, UiPoint, UiVertex};
 
     #[test]
+    fn draw_list_adapters_keep_selection_contrast_and_crosshair_colors() {
+        let bounds = rect(0.0, 0.0, 16.0, 16.0);
+        let solid_page = 1;
+        let sprites = [solid_page, 0].map(|texture_page| {
+            ui::UiNode::new(ui::UiNodeId::new(u32::from(texture_page) + 1), None, bounds)
+                .with_visual(ui::UiVisual::InvertedSprite {
+                    texture_page,
+                    uv: [0, 0, 1, 1],
+                })
+        });
+        let mut tree = ui::UiTree::new(sprites.into()).unwrap();
+        tree.layout(bounds, ui::UiScale::default(), SafeArea::ZERO)
+            .unwrap();
+        let draw = tree.build_draw_list().unwrap();
+        let white = render_model::UiTexturePage::owned([1, 1], vec![255; 4].into()).unwrap();
+        let textures = Arc::new(UiRenderTextureArray::new(vec![white; 2], 2).unwrap());
+        let viewport = UiRenderViewport {
+            physical_size: [16, 16],
+            dpi_scale: DpiScale::new(1.0).unwrap(),
+            safe_area: SafeArea::ZERO,
+        };
+        let plain =
+            adapt_ui_draw_list(&draw, textures.clone(), Some(solid_page), viewport).unwrap();
+        let retained = adapt_ui_draw_list_with_models(
+            &draw,
+            textures,
+            Some(solid_page),
+            viewport,
+            Default::default(),
+            &mut Default::default(),
+        )
+        .unwrap();
+        for input in [plain, retained] {
+            assert_eq!(input.batches.len(), 2);
+            for batch in input.batches.iter() {
+                assert_eq!(batch.blend_mode, render_model::UI_BLEND_INVERT);
+                assert_eq!(
+                    batch.linear_invert,
+                    batch.texture_page == u32::from(solid_page)
+                );
+            }
+        }
+    }
+
+    #[test]
     fn patched_vertex_publications_reuse_released_storage_and_keep_readers_immutable() {
         let mut tree = ui::UiTree::new(vec![
             ui::UiNode::new(ui::UiNodeId::new(1), None, rect(0.0, 0.0, 8.0, 8.0)).with_visual(
@@ -280,6 +333,7 @@ mod tests {
                 )
                 .unwrap(),
             ),
+            Some(0),
             UiRenderViewport {
                 physical_size: [64, 64],
                 dpi_scale: dpi,
@@ -385,6 +439,7 @@ mod tests {
                 )
                 .unwrap(),
             ),
+            None,
             UiRenderViewport {
                 physical_size: [100, 100],
                 dpi_scale: DpiScale::new(1.0).unwrap(),
@@ -440,6 +495,7 @@ mod tests {
                 )
                 .unwrap(),
             ),
+            Some(0),
             UiRenderViewport {
                 physical_size: [200, 160],
                 dpi_scale: DpiScale::new(2.0).unwrap(),
@@ -516,6 +572,7 @@ mod tests {
                 )
                 .unwrap(),
             ),
+            None,
             UiRenderViewport {
                 physical_size: [200, 200],
                 dpi_scale: DpiScale::new(2.0).unwrap(),

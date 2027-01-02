@@ -37,6 +37,33 @@ enum Output {
 }
 
 impl SceneTarget {
+    /// Only Bevy's main pair has a known view configuration on WebGPU.
+    pub(crate) fn main_supports_encoded_view(
+        texture: &wgpu::Texture,
+        adapter: Option<&RenderAdapter>,
+    ) -> bool {
+        encoded_format(texture, adapter).is_some()
+    }
+
+    /// A deferred HUD draw must be able to reopen the same output as a single encoded image.
+    pub(crate) fn encoded_output(
+        target: &ViewTarget,
+        scene: TextureFormat,
+    ) -> Option<TextureFormat> {
+        let texture = target.out_texture()?.texture();
+        let format = encoded_format(texture, None)?;
+        (texture.mip_level_count() == 1
+            && texture.sample_count() == 1
+            && texture.depth_or_array_layers() == 1
+            && output_pair(
+                scene,
+                format,
+                target.out_texture_view_format(),
+                texture.usage(),
+            ))
+        .then_some(format)
+    }
+
     /// The acquired output, if the scene bypasses Bevy's main texture this frame.
     pub(crate) fn direct_output(&self) -> Option<&DirectOutput> {
         match &self.frame.output {
@@ -244,18 +271,23 @@ pub(super) fn configure_surface(
     }
 }
 
-/// Check the acquired image itself because Bevy can recreate the surface without the extra view.
-fn encoded_format(texture: &wgpu::Texture) -> Option<TextureFormat> {
+/// Prefer the actual descriptor. WebGPU doesn't expose it, so only Bevy's main pair
+/// can use its allocation rules. Acquired outputs may lack the alternate view.
+fn encoded_format(
+    texture: &wgpu::Texture,
+    main_adapter: Option<&RenderAdapter>,
+) -> Option<TextureFormat> {
     let format = texture.format();
     let raw = format.remove_srgb_suffix();
     if raw == format {
         return Some(raw);
     }
     #[cfg(not(target_arch = "wasm32"))]
-    if texture.as_core()?.descriptor().view_formats.contains(&raw) {
-        return Some(raw);
+    if let Some(core) = texture.as_core() {
+        return core.descriptor().view_formats.contains(&raw).then_some(raw);
     }
-    None
+    let flags = main_adapter?.get_downlevel_capabilities().flags;
+    reuse::main_has_encoded_view(format, texture.usage(), flags).then_some(raw)
 }
 
 /// Both the raw attachment and the output view must match the scene.
@@ -339,15 +371,8 @@ fn direct_output(
     let texture = output.texture();
     let backend = world.get_resource::<RenderAdapterInfo>()?.backend;
     let samples = scene.texture.sample_count();
+    SceneTarget::encoded_output(target, scene.format())?;
     if !direct_resolve_supported(backend, samples, texture.format())
-        || !output_pair(
-            scene.format(),
-            encoded_format(texture)?,
-            target.out_texture_view_format(),
-            texture.usage(),
-        )
-        || texture.sample_count() != 1
-        || texture.mip_level_count() != 1
         || surface_format(
             backend,
             world

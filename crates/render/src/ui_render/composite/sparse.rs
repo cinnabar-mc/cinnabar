@@ -198,14 +198,7 @@ impl DirectOutput {
         };
         Some(Self {
             linear: output.clone(),
-            encoded: output
-                .texture()
-                .create_view(&TextureViewDescriptor {
-                    format: Some(format),
-                    usage: Some(TextureUsages::RENDER_ATTACHMENT),
-                    ..default()
-                })
-                .into(),
+            encoded: super::super::target::encoded_view(output.texture()).into(),
             hud,
         })
     }

@@ -74,7 +74,7 @@ pub(crate) fn ui_present(
                 };
                 if let Some(scissor) = scissor {
                     attachment.ops.load = composite_load(attachment.ops.load, scissor);
-                    let extent = crate::render_bounds::extent(attachment.view);
+                    let destination = attachment.view;
                     // A full-output composite over a pending two-sample resolve resolves the
                     // samples itself, so the frame encodes no resolve pass.
                     let fused = scene.filter(|_| scissor.is_none()).and_then(|scene| {
@@ -87,8 +87,8 @@ pub(crate) fn ui_present(
                         let sources = (layer, samples, scene.color_view(false), table);
                         Some((fused, sources, fused.pipeline(cache, format)?))
                     });
-                    let mut pass = if let Some((fused, sources, pipeline)) = fused {
-                        fused.encode(&mut context, world, entity, sources, attachment, pipeline)
+                    if let Some((fused, sources, pipeline)) = fused {
+                        fused.encode(&mut context, world, entity, sources, attachment, pipeline);
                     } else {
                         crate::scene_target::ensure_resolved(world, entity, &mut context);
                         encode_composite(
@@ -103,14 +103,17 @@ pub(crate) fn ui_present(
                             scissor,
                             pipeline,
                             &layout,
-                        )
-                    };
+                        );
+                    }
                     if let Some(invert) = layer.deferred_invert.take()
-                        && let Some(pipeline) =
-                            invert.output.and_then(|id| cache.get_render_pipeline(id))
+                        && let Some(id) = invert.output
                     {
-                        super::super::deferred_invert::draw(
-                            &mut pass, world, &invert, pipeline, extent,
+                        super::super::deferred_invert::own_pass(
+                            &mut context,
+                            world,
+                            destination,
+                            &invert,
+                            id,
                         );
                     }
                 }
@@ -123,15 +126,16 @@ pub(crate) fn ui_present(
         }
         crate::scene_target::ensure_resolved(world, entity, &mut context);
         if let Some(pipeline) = cache.get_render_pipeline(pipelines.main) {
-            // Both ping-pong main textures share this extent.
-            let extent = crate::render_bounds::extent(target.main_texture_view());
-            let mut pass = composite(&mut context, world, target, layer, pipeline, &layout);
-            if let Some(invert) = layer.deferred_invert.take()
-                && let Some(pipeline) = cache.get_render_pipeline(invert.main)
-            {
-                super::super::deferred_invert::draw(&mut pass, world, &invert, pipeline, extent);
+            composite(&mut context, world, target, layer, pipeline, &layout);
+            if let Some(invert) = layer.deferred_invert.take() {
+                super::super::deferred_invert::own_pass(
+                    &mut context,
+                    world,
+                    target.main_texture_view(),
+                    &invert,
+                    invert.main,
+                );
             }
-            drop(pass);
             layer.composited.store(true, Ordering::Relaxed);
         }
     }

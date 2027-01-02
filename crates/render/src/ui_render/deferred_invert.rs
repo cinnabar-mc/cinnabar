@@ -1,5 +1,5 @@
-//! A leading HUD invert, such as the crosshair, drawn inside the frame's final layer composite
-//! instead of in a render pass of its own over the resolved scene.
+//! Postpone a leading HUD invert until after the final composite so that the composite
+//! can resolve the scene's samples itself.
 //!
 //! The final composite writes the layer over the scene. Wherever the layer is empty it writes
 //! the scene unchanged, so an invert whose pixels the layer never covers blends against the same
@@ -20,7 +20,7 @@ pub(crate) struct DeferredInvert {
     pub(super) skip: Option<std::ops::Range<u32>>,
     pub(super) batch: UiRenderBatch,
     pub(super) location: render_model::UiTextureLocation,
-    /// The invert pipeline for the view's main texture format.
+    /// The invert pipeline for the encoded view of the main texture.
     pub(super) main: CachedRenderPipelineId,
     /// The same invert for the camera output's format, when the composite writes it directly.
     pub(super) output: Option<CachedRenderPipelineId>,
@@ -48,6 +48,7 @@ pub(super) fn leading_invert<T: std::borrow::Borrow<UiRenderBatch>, L>(
     };
     let invert_batch = batches[invert].1.borrow();
     (plain(invert_batch)
+        && !invert_batch.linear_invert
         && !segments::invert_needs_depth(invert_batch)
         && batches[last.layered.clone()]
             .iter()
@@ -73,9 +74,8 @@ pub(super) struct PlanInputs<'a> {
     pub(super) skip: Option<&'a std::ops::Range<u32>>,
 }
 
-/// The plan position and deferred draw of a leading invert that the final composite can draw,
-/// or `None` when the invert keeps its own pass: the topology or bounds do not commute, pixels
-/// are rescaled, or a pipeline the composite would need is not compiled yet.
+/// Postpones a leading invert when the final composite leaves its pixels unchanged
+/// and the destination supports the same encoded blend.
 pub(super) fn plan(
     plan: &segments::UiPassPlan,
     batches: &[(usize, &UiRenderBatch, render_model::UiTextureLocation)],
@@ -114,14 +114,15 @@ pub(super) fn plan(
         if !blends_alike(main_format, out_format) {
             return None;
         }
+        let encoded =
+            crate::scene_target::SceneTarget::encoded_output(inputs.view_target, out_format)?;
         Some(if main_format == out_format {
             inputs.invert
         } else {
-            inputs.world.resource::<OutputInvertPipelines>().ready(
-                cache,
-                inputs.invert,
-                out_format,
-            )?
+            inputs
+                .world
+                .resource::<OutputInvertPipelines>()
+                .ready(cache, inputs.invert, encoded)?
         })
     } else {
         None
@@ -244,8 +245,7 @@ pub(super) fn disjoint<'a>(
     })
 }
 
-/// Eight-bit sRGB colour targets whose blending decodes, blends and re-encodes the same way, so
-/// an invert drawn into one matches the other byte for byte.
+/// The composite must preserve the scene's RGB bytes before a postponed invert.
 pub(super) fn blends_alike(main: TextureFormat, output: TextureFormat) -> bool {
     let srgb8 = |format| {
         matches!(
@@ -357,7 +357,7 @@ impl DeferredInvertSlot {
 }
 
 /// Draws `invert` into `pass`, whose colour target has `extent`, with `pipeline`.
-pub(super) fn draw<'w>(
+fn draw<'w>(
     pass: &mut bevy::render::render_phase::TrackedRenderPass<'w>,
     world: &'w World,
     invert: &DeferredInvert,
@@ -386,23 +386,21 @@ pub(super) fn draw<'w>(
     )
 }
 
-/// Draws a postponed invert in its own pass over the main texture, as the ordered plan does
-/// when no final composite follows it.
+/// Reopens the composite destination for blending on its encoded channels.
 pub(super) fn own_pass(
     context: &mut bevy::render::renderer::RenderContext,
     world: &World,
-    main: &bevy::render::render_resource::TextureView,
+    destination: &wgpu::TextureView,
     invert: &DeferredInvert,
+    id: CachedRenderPipelineId,
 ) -> bool {
-    let Some(pipeline) = world
-        .resource::<PipelineCache>()
-        .get_render_pipeline(invert.main)
-    else {
+    let Some(pipeline) = world.resource::<PipelineCache>().get_render_pipeline(id) else {
         return false;
     };
+    let encoded = super::target::encoded_view(destination.texture());
     let attachments = [Some(
         bevy::render::render_resource::RenderPassColorAttachment {
-            view: main,
+            view: &encoded,
             depth_slice: None,
             resolve_target: None,
             ops: bevy::render::render_resource::Operations {
@@ -431,7 +429,7 @@ pub(super) fn own_pass(
         world,
         invert,
         pipeline,
-        crate::render_bounds::extent(main),
+        crate::render_bounds::extent(destination),
     )
 }
 

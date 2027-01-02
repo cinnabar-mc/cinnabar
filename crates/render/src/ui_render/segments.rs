@@ -89,9 +89,12 @@ pub(super) fn invert_needs_depth(batch: &UiRenderBatch) -> bool {
 
 /// Whether a segment's invert draws inside the composite pass before it.
 ///
-/// The composite clears and writes the whole new main texture, which is exactly the
-/// invert's attachment, so the invert shares that pass unless it also needs depth.
+/// The composite writes linear values to its colour attachment and has no depth attachment.
 /// `invert_depth` is `None` when the segment draws no invert.
-pub(super) fn invert_shares_composite(composited: bool, invert_depth: Option<bool>) -> bool {
-    composited && invert_depth == Some(false)
+pub(super) fn invert_shares_composite(
+    composited: bool,
+    encoded_rgb: bool,
+    invert_depth: Option<bool>,
+) -> bool {
+    composited && !encoded_rgb && invert_depth == Some(false)
 }

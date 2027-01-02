@@ -216,6 +216,7 @@ fn paint(physical: [u32; 2], scale: f32, named: bool) -> ([u32; 4], [u32; 4], f3
     let input = adapt_ui_draw_list(
         &tree.build_draw_list().unwrap(),
         Arc::new(textures),
+        Some(presentation.images.solid_texture_page),
         UiRenderViewport {
             physical_size: physical,
             dpi_scale: dpi,

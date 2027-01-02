@@ -109,8 +109,13 @@ impl StandalonePainter {
         )
         .map_err(UiPresentationError::Tree)?;
         let list = tree.build_draw_list().map_err(UiPresentationError::Tree)?;
-        let mut input = adapt_ui_draw_list(&list, Arc::clone(&self.textures), viewport)
-            .map_err(UiPresentationError::Adapter)?;
+        let mut input = adapt_ui_draw_list(
+            &list,
+            Arc::clone(&self.textures),
+            Some(self.solid_page),
+            viewport,
+        )
+        .map_err(UiPresentationError::Adapter)?;
         self.revision += 1;
         input.revision = self.revision;
         Ok((input, painted))

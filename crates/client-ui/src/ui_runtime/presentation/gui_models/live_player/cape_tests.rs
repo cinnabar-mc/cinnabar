@@ -402,6 +402,7 @@ fn raster_mesh(presentation: &UiPresentationRuntime, mesh: Arc<ui::UiMesh>) -> i
     let input = adapt_ui_draw_list_with_models(
         draw.draw_list(),
         textures,
+        None,
         UiRenderViewport {
             physical_size: [192, 224],
             dpi_scale: ui::DpiScale::new(1.).unwrap(),

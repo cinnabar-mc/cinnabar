@@ -83,11 +83,10 @@ impl FusedComposite {
         cache.get_render_pipeline(id)
     }
 
-    /// Composites `layer` over the unresolved `samples` into `destination`, returning the open
-    /// pass so a deferred invert can draw into it.
-    pub(super) fn encode<'c>(
+    /// Composites `layer` over the unresolved `samples` into `destination`.
+    pub(super) fn encode(
         &self,
-        context: &'c mut RenderContext,
+        context: &mut RenderContext,
         world: &World,
         view: Entity,
         (layer, samples, linear, table): (
@@ -97,8 +96,8 @@ impl FusedComposite {
             &TextureView,
         ),
         destination: RenderPassColorAttachment<'_>,
-        pipeline: &'c RenderPipeline,
-    ) -> TrackedRenderPass<'c> {
+        pipeline: &RenderPipeline,
+    ) {
         let cache = world.resource::<PipelineCache>();
         let binding = {
             let mut bindings = self
@@ -149,10 +148,8 @@ impl FusedComposite {
             multiview_mask: None,
         });
         pass.set_render_pipeline(pipeline);
-        // The pass outlives this cached binding's local handle; wgpu keeps it alive.
         pass.wgpu_pass().set_bind_group(0, &*binding, &[]);
         pass.draw(0..3, 0..1);
-        pass
     }
 }
 

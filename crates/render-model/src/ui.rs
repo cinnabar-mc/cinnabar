@@ -144,6 +144,8 @@ pub struct UiRenderBatch {
     /// [`UI_BLEND_FILTER`]; any other value, or a backdrop or filter with depth or world
     /// projection, is rejected at publication.
     pub blend_mode: u32,
+    /// Blend against the linear scene instead of its displayed RGB channels.
+    pub linear_invert: bool,
     /// 0 for Always/no comparison, 1 for reverse-Z world-depth testing.
     pub depth_test: u32,
     pub depth_write: u32,
@@ -171,12 +173,20 @@ impl UiRenderBatch {
             first_index,
             index_count,
             blend_mode,
+            linear_invert: false,
             depth_test: 0,
             depth_write: 0,
             world_projection: 0,
             isolated_depth_scope: None,
             filter_group: None,
         }
+    }
+
+    /// Retains linear-light inversion for solid selections on mid-gray backgrounds.
+    #[must_use]
+    pub const fn with_linear_invert(mut self, linear: bool) -> Self {
+        self.linear_invert = linear;
+        self
     }
 
     /// Draws this batch into filter group `group`; world-projected batches cannot filter.
