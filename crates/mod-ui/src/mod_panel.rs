@@ -553,8 +553,10 @@ impl ModUi {
                 Palette::for_panel(&panel.panel),
                 [paint_frame.safe_area.left(), paint_frame.safe_area.top()],
             );
-            let mut items =
-                ui_engine::engine::item_renderer::ItemRenderer::new(&panel.icons, &[], None);
+            let mut items = ui_engine::engine::item_renderer::ItemRenderer {
+                icons: &panel.icons,
+                id_aux: &[],
+            };
             let mut field_slot: [&mut dyn CustomRenderer; 2] = [&mut field, &mut items];
             let mut host = RendererChain {
                 first: &mut glass,

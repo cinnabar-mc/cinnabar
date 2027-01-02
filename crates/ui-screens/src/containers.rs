@@ -387,7 +387,7 @@ impl ContainerScreen {
             edit,
             ..ScreenArt::default()
         };
-        let mut item_renderer = ItemRenderer::new(icons, id_aux, Some(&*data));
+        let mut item_renderer = ItemRenderer { icons, id_aux };
         let rollback = (frame.nodes.len(), *frame.next);
         let text = (frame.metrics.scale.get(), frame.language);
         let caller = std::mem::take(&mut frame.renderers);

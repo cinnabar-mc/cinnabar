@@ -83,11 +83,6 @@ impl Cells<'_> {
         if stack.is_some() && icon.is_some() {
             item = item.with("#item_renderer_data", Scalar::Num(index as f64));
         }
-        // Older packs show their item renderer through this.
-        item = item.with(
-            "#show_item",
-            Scalar::Bool(stack.is_some() && icon.is_some()),
-        );
         let count = stack.map_or(0, |stack| stack.count);
         let hover = stack.map_or_else(String::new, |stack| hover_text(self.names, stack));
         item.with(

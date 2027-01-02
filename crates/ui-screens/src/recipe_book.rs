@@ -231,7 +231,6 @@ pub fn book_data(
                 item = item.with("#item_renderer_data", Scalar::Num((icons.len() - 1) as f64));
             }
             with_background(item, row.background)
-                .with("#show_item", Scalar::Bool(row.icon.is_some()))
                 .with("#item_id_aux", Scalar::Int(i64::from(row.id_aux)))
                 .with(
                     "#recipe_craftable_count",

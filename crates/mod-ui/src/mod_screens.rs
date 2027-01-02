@@ -377,7 +377,7 @@ impl ModUi {
             view: None,
         };
         let lifted = layering::take_lifted(paint_frame.nodes, &frame.top);
-        let mut items = ItemRenderer::new(&[], id_aux, None);
+        let mut items = ItemRenderer { icons: &[], id_aux };
         let mut view_tooltips = None;
         if screens.view.template.is_some() {
             let view_start = paint_frame.nodes.len();

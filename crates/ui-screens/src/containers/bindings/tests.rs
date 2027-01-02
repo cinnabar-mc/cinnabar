@@ -216,13 +216,8 @@ fn hidden_book_refreshes_offhand_counts_and_armor_nbt() {
         glint: false,
         uv: [0, 0, 1, 1],
     };
-    // The cell's own art, apart from the one only the enchanted key names.
-    let worn = IconRef {
-        uv: [1, 0, 2, 1],
-        ..icon
-    };
     let items = ContainerFrame {
-        armor_icons: &[Some(worn), None, None, None],
+        armor_icons: &[Some(icon), None, None, None],
         offhand_icon: Some(icon),
         ..inputs.items()
     };
@@ -697,5 +692,4 @@ fn double_chest_retains_rows_and_replays_only_static_paint() {
 }
 
 mod hover_text;
-mod legacy_items;
 mod mount;

@@ -249,7 +249,10 @@ impl ModUi {
             modal.rows = rows;
             modal.icons = icons;
         }
-        let mut items = ItemRenderer::new(&modal.icons, id_aux, None);
+        let mut items = ItemRenderer {
+            icons: &modal.icons,
+            id_aux,
+        };
         let mut renderers: [&mut dyn CustomRenderer; 1] = [&mut items];
         if modal.screen.draw(
             &mut modal.art,

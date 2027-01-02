@@ -1,8 +1,7 @@
 //! Item icons for `inventory_item_renderer` controls, supplied by each screen's controller.
 
-use std::{cell::OnceCell, collections::BTreeMap};
+use std::collections::BTreeMap;
 
-use json_ui::{CollectionItem, DataSource};
 use serde_json::Value;
 
 use ui::IconRef;
@@ -16,45 +15,9 @@ use super::{
 #[derive(Default)]
 pub struct ItemRenderer<'a> {
     /// Icons `#item_renderer_data` indexes.
-    icons: &'a [IconRef],
+    pub icons: &'a [IconRef],
     /// Icons an `#item_id_aux` names, by that value.
-    id_aux: &'a [(i64, IconRef)],
-    /// The screen's rows, for controls naming an item by key alone, as packs from before
-    /// `#item_renderer_data` do: a row with that key lends its icon.
-    rows: Option<&'a DataSource>,
-    /// `rows` by key, gathered when a control first asks.
-    keyed: OnceCell<BTreeMap<i64, usize>>,
-}
-
-impl<'a> ItemRenderer<'a> {
-    pub fn new(
-        icons: &'a [IconRef],
-        id_aux: &'a [(i64, IconRef)],
-        rows: Option<&'a DataSource>,
-    ) -> Self {
-        Self {
-            icons,
-            id_aux,
-            rows,
-            keyed: OnceCell::new(),
-        }
-    }
-
-    /// The icon of the row holding `key`.
-    fn row_icon(&self, key: i64) -> Option<IconRef> {
-        let keyed = self.keyed.get_or_init(|| {
-            let number = |item: &CollectionItem, name: &str| item.values.get(name)?.as_number();
-            self.rows
-                .into_iter()
-                .flat_map(DataSource::items)
-                .filter_map(|item| {
-                    let icon = index(number(item, "#item_renderer_data")?, self.icons.len())?;
-                    Some((number(item, "#item_id_aux")? as i64, icon))
-                })
-                .collect()
-        });
-        self.icons.get(*keyed.get(&key)?).copied()
-    }
+    pub id_aux: &'a [(i64, IconRef)],
 }
 
 impl CustomRenderer for ItemRenderer<'_> {
@@ -64,9 +27,7 @@ impl CustomRenderer for ItemRenderer<'_> {
         canvas: &mut Canvas<'_>,
     ) -> Result<bool, PaintError> {
         paint_icon(node, canvas, || {
-            icon(node.data, self.icons, self.id_aux)
-                .copied()
-                .or_else(|| self.row_icon(unanswered_key(node.data)?))
+            icon(node.data, self.icons, self.id_aux).copied()
         })
     }
 }
@@ -119,15 +80,6 @@ fn item_id_aux(data: &BTreeMap<String, Value>) -> Option<(i32, u32)> {
     }
     let packed = value as i64 as u32;
     (packed != u32::MAX).then_some(((packed as i32) >> 16, packed & 0x7fff))
-}
-
-/// The key of a control that binds no `#item_renderer_data`; an empty cell's names no item.
-fn unanswered_key(data: &BTreeMap<String, Value>) -> Option<i64> {
-    if data.contains_key("#item_renderer_data") {
-        return None;
-    }
-    let key = data.get("#item_id_aux")?.as_f64()? as i64;
-    (key != -1).then_some(key)
 }
 
 fn icon<'a>(

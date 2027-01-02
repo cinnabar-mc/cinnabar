@@ -123,7 +123,6 @@ fn rows(
                 crate::recipe_book::RECIPE_DISABLED
             };
             crate::recipe_book::with_background(CollectionItem::default(), background)
-                .with("#show_item", Scalar::Bool(icon.is_some()))
                 .with("#item_renderer_data", renderer)
                 .with("#recipe_book_total_items", Scalar::Num(total))
                 .with("#recipe_craftable_count", Scalar::Text(String::new()))

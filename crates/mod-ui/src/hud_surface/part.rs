@@ -284,7 +284,10 @@ impl Part {
         }
         self.prepared = None;
         let (canvas, px, language) = (self.canvas, self.px, self.language);
-        let mut items = ItemRenderer::new(&self.icons, &[], None);
+        let mut items = ItemRenderer {
+            icons: &self.icons,
+            id_aux: &[],
+        };
         let mut renderers: [&mut dyn CustomRenderer; 1] = [&mut items];
         let mut nodes = Vec::new();
         let mut next = 0;

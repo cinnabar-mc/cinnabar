@@ -292,13 +292,6 @@ impl DataSource {
         self.limited_grid_collection = Some(name.into());
     }
 
-    /// Every item of every collection.
-    pub fn items(&self) -> impl Iterator<Item = &CollectionItem> {
-        self.collections
-            .values()
-            .flat_map(|items| (0..items.len()).filter_map(|index| items.get(index)))
-    }
-
     /// What the collection item `region` is in answers for `name`, read from the same list its
     /// bindings read: an enclosing item's own list before the shared one.
     pub fn region_value(&self, region: &crate::HitRegion, name: &str) -> Option<&Scalar> {

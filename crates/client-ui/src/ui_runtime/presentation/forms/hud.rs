@@ -40,8 +40,6 @@ mod crosshair_tests;
 #[cfg(test)]
 mod hunger_control_tests;
 #[cfg(test)]
-mod legacy_items_tests;
-#[cfg(test)]
 mod mob_effects_tests;
 
 /// Java's per-line chat background opacity.
