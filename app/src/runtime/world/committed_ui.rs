@@ -248,9 +248,7 @@ pub(crate) fn drain_committed_ui_before_authority(
                 }
                 let restated = ui_runtime.restates(&event);
                 #[cfg(not(target_arch = "wasm32"))]
-                let handler = chat
-                    .as_mut()
-                    .map(|f| f as &mut client_ui::ui_runtime::event_apply::ChatHandler<'_>);
+                let handler = chat.as_mut().map(|f| f.as_mut());
                 #[cfg(target_arch = "wasm32")]
                 let handler = None;
                 let applied = ui_runtime.bypass_change_detection().apply_with_chat(

@@ -163,6 +163,7 @@ fn admitted_effects_publish_from_raw_messages() {
                 kind: protocol::TextKind::Raw,
                 needs_translation: false,
                 source: None,
+                author_name: None,
                 message: Arc::from(trigger),
                 parameters: Arc::from([]),
                 xuid: Arc::from(""),

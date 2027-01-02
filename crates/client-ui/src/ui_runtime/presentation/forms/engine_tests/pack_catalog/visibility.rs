@@ -281,6 +281,7 @@ fn admitted_chat_pack_filters_open_chat_without_losing_translated_glyphs() {
                         kind,
                         needs_translation,
                         source: None,
+                        author_name: None,
                         message: Arc::from(message),
                         parameters: Arc::from([]),
                         xuid: Arc::from(""),

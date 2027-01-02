@@ -339,6 +339,10 @@ impl UiPresentationRuntime {
             let main = VanillaElement::Health.index()..=VanillaElement::Actionbar.index();
             self.hud.hud_elements.states[main.clone()]
                 .copy_from_slice(&self.screens.hud.elements[main]);
+            // Chat paints with the HUD like the ranged elements but sits after the container
+            // and touch entries those observers own, so it copies on its own.
+            self.hud.hud_elements.states[VanillaElement::Chat.index()] =
+                self.screens.hud.elements[VanillaElement::Chat.index()];
             let effects = self.screens.hud.effect_bounds();
             self.hud.hud_elements.observe_hud(
                 self.screens.hud.hud.nodes(),

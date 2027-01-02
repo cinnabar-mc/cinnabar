@@ -146,9 +146,10 @@ fn command_output_filters_resolved_rows_before_assigning_identities() {
         data: None,
     });
     let mut seen = Vec::new();
-    let mut handler = |kind, source: Option<&str>, text: &str| {
+    let mut handler = |kind, source: Option<&str>, sender: Option<&_>, text: &str| {
         assert_eq!(kind, ui::ChatMessageKind::Translation);
         assert_eq!(source, None);
+        assert!(sender.is_none());
         seen.push(text.to_owned());
         if text == "result hide" {
             ChatDecision::Cancel
@@ -188,9 +189,10 @@ fn client_warning_is_outside_the_rewrite_and_observations_keep_the_original() {
         .apply_with_chat(
             &mut player,
             envelope(1, 1, UiEvent::Text(event)),
-            Some(&mut |kind, source, line| {
+            Some(&mut |kind, source, sender, line| {
                 assert_eq!(kind, ui::ChatMessageKind::Chat);
                 assert_eq!(source, None);
+                assert!(sender.is_none());
                 assert_eq!(line, "<Sam> first\nsecond");
                 ChatDecision::Replace("§e[mod]\nnew".into())
             }),
@@ -215,7 +217,8 @@ fn cancelled_raw_text_advances_fifo_and_no_handler_keeps_normal_chat() {
         .apply_with_chat(
             &mut player,
             envelope(1, 1, raw),
-            Some(&mut |_, _, line| {
+            Some(&mut |_, _, sender, line| {
+                assert!(sender.is_none());
                 assert_eq!(line, "raw");
                 ChatDecision::Cancel
             }),

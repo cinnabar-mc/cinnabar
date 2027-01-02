@@ -25,6 +25,7 @@ Use these exact names:
 - `health`, `armor`, `air-bubbles`, `experience` (bar and level), `mount-health`
 - `hotbar` (including the offhand slot), `selected-item-name`, `paper-doll`
 - `item-tooltips` (inventory item hover text, including a pack's own), `boss-bars`, `title` (including subtitle), `actionbar`, `touch-controls`
+- `chat` (the gameplay chat HUD's rows; the open chat screen keeps its own layout)
 
 `hud.set-hidden-element-names` replaces your named set when the callback succeeds.
 Pass an empty list to clear it. It combines with `hud.set-hidden-elements` and with
@@ -220,7 +221,13 @@ With the same `chat` grant,
 receives each chat row from the server before it is shown, including whispers and every line
 of command output. Tips, popups and lines the client adds itself bypass it.
 
-Read `kind` and `source` to choose rows. Return a new `text` to rewrite one, for example with
+Read `kind` and `source` to choose rows. `sender` names the claimed author of a `chat` or
+`whisper` row — the signed message's own claim for signed chat, which the server has not
+verified — and its `head` is the `client-raster:` key of that player's finished roster head
+when one exists. An `image` control binds the key through `#texture`. Every listed player's
+finished head is published under `client-raster:player-heads/<name>` with the roster name
+verbatim — a bounded prefix of the roster when it outgrows the shared raster budget — so a
+mod can draw a sender's head even before `sender.head` reports it. Return a new `text` to rewrite one, for example with
 `§a[Team] §r` in front; line breaks and style codes are allowed. Set `cancelled` to keep the
 row out of the HUD, chat history and `player-state.read-chat`.
 

@@ -160,6 +160,7 @@ fn chat_event(message: &str) -> UiEvent {
         kind: TextKind::Chat,
         needs_translation: false,
         source: None,
+        author_name: None,
         message: Arc::from(message),
         parameters: Arc::from([]),
         xuid: Arc::from(""),

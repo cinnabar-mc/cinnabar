@@ -225,6 +225,7 @@ mod tests {
             received_millis: 0,
             kind,
             source: source.map(Arc::from),
+            author_name: None,
             message: Arc::from(text),
             parameters: parameters.iter().map(|value| Arc::from(*value)).collect(),
         }

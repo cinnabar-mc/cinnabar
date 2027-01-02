@@ -103,6 +103,7 @@ fn check_message_tooltip(expected_caption: &str, color: i32) {
         received_millis: 0,
         kind: ui::ChatMessageKind::System,
         source: None,
+        author_name: None,
         message: crate::test_support::hover_chat::message_with_caption(expected_caption).into(),
         parameters: Arc::from([]),
     }]

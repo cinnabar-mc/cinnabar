@@ -369,6 +369,10 @@ impl UiPresentationRuntime {
             "server resource-pack UI applied to the form engine"
         );
         engine.set_server_atlas(atlas, first as u16);
+        // The replacement atlas drops every client raster; heads republish next build.
+        self.player_heads_signature = None;
+        self.player_heads_admitted = false;
+        self.player_heads_rasters_revision = 0;
         // A texture-only pack may retain the catalog while changing sprite
         // dimensions, UV metadata, or nine-slice borders used during layout.
         self.screens.hud.invalidate_textures();

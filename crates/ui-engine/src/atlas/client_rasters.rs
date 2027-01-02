@@ -68,11 +68,12 @@ impl ServerAtlas {
     /// Replaces one namespace of client rasters while preserving other painters' artwork. Keys use the reserved `client-raster:` prefix;
     /// images must fit an atlas page and the shared decoded-image budget. Unchanged
     /// content does no work; changed residents keep their slot when dimensions match.
+    /// Returns whether the batch was admitted; a rejected batch leaves the namespace as it was.
     pub fn set_client_rasters(
         &mut self,
         namespace: &str,
         images: &BTreeMap<String, UiTexturePage>,
-    ) {
+    ) -> bool {
         if images.keys().any(|key| !key.starts_with(namespace))
             || !self.admits_client_rasters(
                 namespace,
@@ -83,7 +84,7 @@ impl ServerAtlas {
                 .iter()
                 .any(|(key, image)| !key.starts_with("client-raster:") || !fits_page(image))
         {
-            return;
+            return false;
         }
         let same = |a: &UiTexturePage, b: &UiTexturePage| {
             a.identity() == b.identity() && a.dimensions() == b.dimensions()
@@ -100,9 +101,10 @@ impl ServerAtlas {
                     .is_some_and(|old| same(old, image))
             })
         {
-            return;
+            return true;
         }
         self.revision.bump();
+        self.client_rasters_revision = self.client_rasters_revision.wrapping_add(1);
         // A binding names each surface portrait only while it is installed, so one arriving or
         // leaving lays out again just the controls that draw it.
         let arrivals_change_layout = namespace != SURFACE_HEADS;
@@ -169,6 +171,7 @@ impl ServerAtlas {
             self.metadata.revision = self.metadata.revision.wrapping_add(1);
             self.metadata.dirty = true;
         }
+        true
     }
 }
 

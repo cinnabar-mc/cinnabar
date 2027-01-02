@@ -7,6 +7,7 @@ fn chat_event(message: &str) -> UiEvent {
         kind: protocol::TextKind::Raw,
         needs_translation: false,
         source: None,
+        author_name: None,
         message: message.into(),
         parameters: Arc::from([]),
         xuid: "".into(),

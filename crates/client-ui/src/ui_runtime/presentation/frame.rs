@@ -99,6 +99,8 @@ impl UiPresentationRuntime {
             .trim_icons
             .observe_session_items(runtime.session_items());
         self.observe_server_ui(runtime.server_ui());
+        // Runs after the server pack replaces the atlas, which drops every client raster.
+        player_heads::observe(self, &runtime.session.player_roster);
         if let Some(engine) = self.engine.as_deref() {
             engine
                 .animator()

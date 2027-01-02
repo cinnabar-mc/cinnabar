@@ -89,6 +89,7 @@ fn chat() -> WorldEvent {
         kind: protocol::TextKind::Chat,
         needs_translation: false,
         source: Some(text.clone()),
+        author_name: None,
         message: text.clone(),
         parameters: std::sync::Arc::from([]),
         xuid: text.clone(),

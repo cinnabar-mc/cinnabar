@@ -258,6 +258,9 @@ struct Metadata {
 pub struct ServerAtlas {
     /// Prepared client artwork, owned by the screen rather than the pack stack.
     client_rasters: BTreeMap<String, UiTexturePage>,
+    /// Changes whenever admitted client rasters change; rejected batches leave it untouched,
+    /// so a painter holding a rejected batch can retry when the shared budget's contents move.
+    client_rasters_revision: u64,
     /// Images read up front, by path stem.
     sources: BTreeMap<String, Source>,
     /// Sidecars read up front, by path stem, whether or not the pack has the image.
@@ -536,6 +539,12 @@ impl ServerAtlas {
     /// Changes to image dimensions must rebuild normalized UVs, aspect ratios and slice geometry.
     pub fn metadata_revision(&self) -> u64 {
         self.metadata.revision
+    }
+
+    /// Changes whenever the client-raster map changes; a batch the shared budget rejected does
+    /// not move it, so comparing it detects admission changes worth retrying.
+    pub fn client_rasters_revision(&self) -> u64 {
+        self.client_rasters_revision
     }
 
     /// The current residency, readiness and source state that painted sprites resolve against.

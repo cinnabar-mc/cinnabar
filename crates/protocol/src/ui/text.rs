@@ -41,6 +41,9 @@ pub struct TextEvent {
     pub kind: TextKind,
     pub needs_translation: bool,
     pub source: Option<Arc<str>>,
+    /// The author a signed chat message claims, which the server has not verified; `None` for
+    /// every other packet shape, whose author already arrives as `source`.
+    pub author_name: Option<Arc<str>>,
     pub message: Arc<str>,
     pub parameters: Arc<[Arc<str>]>,
     pub xuid: Arc<str>,
@@ -136,6 +139,7 @@ pub(crate) fn normalize_text(packet: Text) -> Result<UiEvent, UiPacketError> {
         kind,
         needs_translation: packet.localize,
         source,
+        author_name: None,
         message,
         parameters,
         xuid: bounded_text(packet.sender_xuid)?,
@@ -177,6 +181,7 @@ pub(crate) fn normalize_chat(packet: Chat) -> Result<UiEvent, UiPacketError> {
         kind: TextKind::Chat,
         needs_translation: false,
         source: None,
+        author_name: (!author.is_empty()).then(|| Arc::clone(&author)),
         message: decorate(&scanned),
         parameters: Arc::from([]),
         xuid: Arc::from(""),

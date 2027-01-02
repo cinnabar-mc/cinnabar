@@ -41,6 +41,7 @@ fn popup_packets_do_not_replace_or_clear_the_action_bar() {
                         kind,
                         needs_translation: false,
                         source: None,
+                        author_name: None,
                         message: message.into(),
                         parameters: Arc::from([]),
                         xuid: "".into(),

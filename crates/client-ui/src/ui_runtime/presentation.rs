@@ -44,6 +44,7 @@ mod runtime_assets;
 pub mod nametag_atlas;
 pub mod nametags;
 pub mod paper_doll;
+pub mod player_heads;
 pub mod player_preview;
 pub mod primitive_shapes;
 pub mod primitives;
@@ -170,6 +171,14 @@ pub struct UiPresentationRuntime {
     engine: Option<Box<ui_engine::engine::FormEngine>>,
     /// The server UI pack last applied to the engine, compared by identity.
     engine_pack: Option<Arc<ServerUiPack>>,
+    /// The roster-head signature last attempted against the atlas, its admission and the
+    /// atlas's client-raster revision then; skips per-frame rebuilds and bounds retries.
+    player_heads_signature: Option<Vec<crate::ui_runtime::player_roster::HeadSignatureEntry>>,
+    /// Whether that attempt's rasters were admitted; a rejected batch retries only when the
+    /// roster or the admitted rasters change.
+    player_heads_admitted: bool,
+    /// The atlas's client-raster revision recorded at the last attempt.
+    player_heads_rasters_revision: u64,
     /// The live catalog's screen settings, published to the runtime.
     screen_settings: Arc<super::scene_stack::ScreenSettingsTable>,
     /// Each screen family's own state, carried across builds.

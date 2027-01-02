@@ -116,6 +116,7 @@ impl Fixture {
             received_millis,
             kind: ChatMessageKind::System,
             source: None,
+            author_name: None,
             message: Arc::from(text),
             parameters: Arc::from([]),
         });
@@ -962,6 +963,7 @@ fn long_multiline_chat_hud_preserves_raw_and_translated_message_tails() {
             received_millis: 0,
             kind,
             source: None,
+            author_name: None,
             message: if kind == ChatMessageKind::Translation {
                 "test.guide".into()
             } else {
@@ -1007,6 +1009,7 @@ fn chat_translation_and_duration_refresh_without_rebuilding_hotbar() {
         received_millis: 0,
         kind: ChatMessageKind::Translation,
         source: None,
+        author_name: None,
         message: Arc::from("message.key"),
         parameters: Arc::from([]),
     });

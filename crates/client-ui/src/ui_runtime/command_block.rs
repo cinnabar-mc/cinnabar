@@ -178,6 +178,7 @@ fn last_output_text(actor: &NbtCompound, translate: impl Fn(&str) -> Option<Arc<
         received_millis: 0,
         kind: ChatMessageKind::Translation,
         source: None,
+        author_name: None,
         message: Arc::from(key),
         parameters,
     };

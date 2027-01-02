@@ -114,6 +114,7 @@ fn chat_position_switch_repositions_retained_hud_and_focused_history() {
                     kind: TextKind::Chat,
                     needs_translation: false,
                     source: None,
+                    author_name: None,
                     message: Arc::from("placement proof"),
                     parameters: Arc::from([]),
                     xuid: Arc::from(""),

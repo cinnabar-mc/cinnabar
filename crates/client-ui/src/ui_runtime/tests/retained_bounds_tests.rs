@@ -44,6 +44,7 @@ fn saturated_runtime(player_runtime: &mut player_state::PlayerState) -> UiRuntim
             received_millis: index as u64,
             kind: ChatMessageKind::Chat,
             source: Some(Arc::from("bench")),
+            author_name: None,
             message: Arc::from(format!("retained chat line {index} §a§lwith codes")),
             parameters: Arc::from([]),
         });

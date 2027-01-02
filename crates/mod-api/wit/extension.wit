@@ -881,12 +881,31 @@ interface chat-handling {
         /// A line the client translated, including each line of command output.
         translation,
     }
+    /// The player a `chat` or `whisper` row claims authored it.
+    record chat-sender {
+        /// The claimed author name: the server-supplied `source` for ordinary rows, or the
+        /// signed message's own author claim, which the server has not verified.
+        name: string,
+        /// The `client-raster:player-heads/<name>` key of the sender's finished roster head
+        /// portrait, present when the sender is a listed player whose head has finished
+        /// drawing and falls inside the published prefix of a large roster; the name matches
+        /// the roster name exactly, then ASCII-case-insensitively, and keys keep the roster
+        /// spelling verbatim. An `image` control binds it through `#texture`. The value is
+        /// fixed when the handler runs: a portrait still drawing reports none for that row
+        /// even though its key would resolve on later frames once published, while a
+        /// reported key keeps resolving. Absent senders, unlisted names, unfinished
+        /// portraits and names past the published prefix report none.
+        head: option<string>,
+    }
     /// One received row before the HUD and chat history show it. Only `text` and `cancelled` are
     /// changeable.
     record chat-message-context {
         kind: chat-line-kind,
         /// The sender name the server supplied, if any.
         source: option<string>,
+        /// The claimed author of a `chat` or `whisper` row, if one is known; absent for every
+        /// other kind. `text` already carries the author's name where vanilla shows it.
+        sender: option<chat-sender>,
         /// The resolved line, without the client's own `[Unverified]` warning. A replacement may
         /// use line breaks and style codes, and holds at most `MAX_CHAT_MESSAGE_BYTES`.
         text: string,

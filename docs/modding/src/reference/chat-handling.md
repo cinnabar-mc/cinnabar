@@ -56,6 +56,24 @@ enum chat-line-kind {
 | `announcement` |  | A server announcement. |
 | `translation` |  | A line the client translated, including each line of command output. |
 
+<a id="type-chat-sender"></a>
+
+### `chat-sender`
+
+The player a `chat` or `whisper` row claims authored it.
+
+```wit
+record chat-sender {
+    name: string,
+    head: option<string>,
+}
+```
+
+| Member | Type | Description |
+| --- | --- | --- |
+| `name` | `string` | The claimed author name: the server-supplied `source` for ordinary rows, or the<br>signed message's own author claim, which the server has not verified. |
+| `head` | `option<string>` | The `client-raster:player-heads/<name>` key of the sender's finished roster head<br>portrait, present when the sender is a listed player whose head has finished<br>drawing and falls inside the published prefix of a large roster; the name matches<br>the roster name exactly, then ASCII-case-insensitively, and keys keep the roster<br>spelling verbatim. An `image` control binds it through `#texture`. The value is<br>fixed when the handler runs: a portrait still drawing reports none for that row<br>even though its key would resolve on later frames once published, while a<br>reported key keeps resolving. Absent senders, unlisted names, unfinished<br>portraits and names past the published prefix report none. |
+
 <a id="type-chat-message-context"></a>
 
 ### `chat-message-context`
@@ -67,6 +85,7 @@ changeable.
 record chat-message-context {
     kind: chat-line-kind,
     source: option<string>,
+    sender: option<chat-sender>,
     text: string,
     cancelled: bool,
 }
@@ -76,10 +95,11 @@ record chat-message-context {
 | --- | --- | --- |
 | `kind` | `chat-line-kind` |  |
 | `source` | `option<string>` | The sender name the server supplied, if any. |
+| `sender` | `option<chat-sender>` | The claimed author of a `chat` or `whisper` row, if one is known; absent for every<br>other kind. `text` already carries the author's name where vanilla shows it. |
 | `text` | `string` | The resolved line, without the client's own `[Unverified]` warning. A replacement may<br>use line breaks and style codes, and holds at most `MAX_CHAT_MESSAGE_BYTES`. |
 | `cancelled` | `bool` | Whether the row is kept out of the HUD and chat history; false unless an earlier<br>handler cancelled it. |
 
-Types: [`chat-line-kind`](chat-handling.md#type-chat-line-kind).
+Types: [`chat-line-kind`](chat-handling.md#type-chat-line-kind), [`chat-sender`](chat-handling.md#type-chat-sender).
 
 ## Functions
 

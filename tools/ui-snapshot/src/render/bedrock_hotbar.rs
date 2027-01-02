@@ -81,6 +81,7 @@ pub(super) fn png(state: &State, dir: &Path, raised: bool, touch: bool) -> Resul
                     kind: TextKind::Chat,
                     needs_translation: false,
                     source: None,
+                    author_name: None,
                     message: Arc::from("Chat rises with the hotbar"),
                     parameters: Arc::from([]),
                     xuid: Arc::from(""),

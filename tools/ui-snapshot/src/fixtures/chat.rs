@@ -36,6 +36,7 @@ pub(super) fn managed_chat() -> Fixture {
             received_millis: 0,
             kind: ui::ChatMessageKind::Chat,
             source: None,
+            author_name: None,
             message: "[Unverified] <[VIP] Steve§r> §7hello from a managed server!".into(),
             parameters: Arc::from([]),
         },
@@ -45,6 +46,7 @@ pub(super) fn managed_chat() -> Fixture {
             received_millis: 0,
             kind: ui::ChatMessageKind::Chat,
             source: None,
+            author_name: None,
             message: "[Unverified] <Alex> a **** hello".into(),
             parameters: Arc::from([]),
         },
@@ -77,6 +79,7 @@ pub(super) fn background(percent: i32) -> Fixture {
         received_millis: 0,
         kind: ui::ChatMessageKind::System,
         source: None,
+        author_name: None,
         message: message.into(),
         parameters: Arc::from([]),
     })
@@ -106,6 +109,7 @@ pub(super) fn history_width() -> Fixture {
             received_millis: 0,
             kind: ui::ChatMessageKind::System,
             source: None,
+            author_name: None,
             message: "A longer chat message wraps inside the history box while every visible line keeps the same background width.".into(),
             parameters: Arc::from([]),
         });
@@ -167,6 +171,7 @@ pub(super) fn server_content(hover: bool) -> Fixture {
             received_millis: 0,
             kind: ui::ChatMessageKind::System,
             source: None,
+            author_name: None,
             message: ui_screens::test_support::hover_chat::message().into(),
             parameters: Arc::from([]),
         }]
@@ -197,6 +202,7 @@ pub(super) fn incoming_while_scrolled() -> Fixture {
                 received_millis: 0,
                 kind: ui::ChatMessageKind::System,
                 source: None,
+                author_name: None,
                 message: format!("Older message {index}: continuing the conversation").into(),
                 parameters: Arc::from([]),
             });
@@ -237,6 +243,7 @@ pub(super) fn colored_mentions() -> Fixture {
             received_millis: 0,
             kind: ui::ChatMessageKind::System,
             source: None,
+            author_name: None,
             message: text.into(),
             parameters: Arc::from([]),
         })

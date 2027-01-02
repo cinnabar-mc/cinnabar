@@ -737,6 +737,7 @@ fn png_fixture(
                             received_millis: 0,
                             kind: ui::ChatMessageKind::System,
                             source: None,
+                            author_name: None,
                             message: "NEW incoming message: this longer row wraps while the reader is looking at older messages.".into(),
                             parameters: Arc::from([]),
                         });

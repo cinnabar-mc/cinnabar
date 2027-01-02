@@ -360,11 +360,15 @@ fn chat_message_handler(body: &str, chat: bool) -> (tempfile::TempDir, ModHost) 
     )
 }
 
-/// A multiline whisper exercises both string fields of the component ABI.
+/// A multiline whisper exercises every string field of the component ABI.
 fn whisper() -> ChatMessageContext {
     ChatMessageContext {
         kind: ChatLineKind::Whisper,
         source: Some("Alex".into()),
+        sender: Some(ChatSender {
+            name: "Alex".into(),
+            head: Some("client-raster:player-heads/Alex".into()),
+        }),
         text: "first\nsecond §a✓".into(),
         cancelled: false,
     }
@@ -391,7 +395,21 @@ fn multiline_chat_preserves_facts_and_rejected_input_costs_no_fuel() {
             ..whisper()
         },
         ChatMessageContext {
-            source: Some(oversized),
+            source: Some(oversized.clone()),
+            ..whisper()
+        },
+        ChatMessageContext {
+            sender: Some(ChatSender {
+                name: oversized.clone(),
+                head: None,
+            }),
+            ..whisper()
+        },
+        ChatMessageContext {
+            sender: Some(ChatSender {
+                name: "Alex".into(),
+                head: Some(oversized),
+            }),
             ..whisper()
         },
     ] {
@@ -416,12 +434,33 @@ fn the_largest_chat_row_can_be_scanned_and_returned_whole() {
     let (_dir, mut host) = chat_message_handler(scan_and_return_sender, true);
     let row = ChatMessageContext {
         source: Some("a".repeat(mod_api::MAX_CHAT_MESSAGE_BYTES)),
+        sender: Some(ChatSender {
+            name: "b".repeat(mod_api::MAX_CHAT_MESSAGE_BYTES),
+            head: Some("c".repeat(mod_api::MAX_CHAT_MESSAGE_BYTES)),
+        }),
         text: "é".repeat(mod_api::MAX_CHAT_MESSAGE_BYTES / 2),
         ..whisper()
     };
     assert_eq!(host.handle_chat_message(row.clone()).unwrap(), row);
     assert!(host.last_fuel_used() > mod_api::HANDLER_CALL_FUEL);
     assert!(host.has_chat_message_handler());
+}
+
+/// Non-BMP sender fields at the byte cap round-trip through the component ABI unchanged.
+#[test]
+fn a_max_size_utf16_sender_round_trips() {
+    let (_dir, mut host) = chat_message_handler("", true);
+    // Each character is a UTF-16 surrogate pair and four UTF-8 bytes.
+    let fill = "🦀".repeat(mod_api::MAX_CHAT_MESSAGE_BYTES / "🦀".len());
+    assert_eq!(fill.len(), mod_api::MAX_CHAT_MESSAGE_BYTES);
+    let row = ChatMessageContext {
+        sender: Some(ChatSender {
+            name: fill.clone(),
+            head: Some(fill),
+        }),
+        ..whisper()
+    };
+    assert_eq!(host.handle_chat_message(row.clone()).unwrap(), row);
 }
 
 #[test]
