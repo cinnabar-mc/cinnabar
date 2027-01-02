@@ -70,7 +70,7 @@ pub use runtime::input_bindings::InputBindingWrite;
 pub use runtime::legacy_input::{
     MovementSnapshot as GameplayMovementSnapshot, Snapshot as GameplaySnapshot,
 };
-pub use runtime::observations::FrameObservations;
+pub use runtime::observations::{FrameObservations, ValidatedHudPresentation};
 pub use runtime::player_mod::ScreenCells;
 pub use screens::{DataSource, KeyModifiers, LoadedPackage, ModEvent, ModScreens};
 

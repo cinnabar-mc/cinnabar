@@ -18,6 +18,58 @@ type Row = Option<(String, u32)>;
 type KeyParams = (String, Option<player_mod::GuestStack>, Row);
 const INIT: &str = "init";
 const FRAME: &str = "frame";
+const FILTER: &str = "filter-actions";
+const SOUND: &str = "handle-sound";
+const TELEPORT: &str = "handle-teleport";
+const CHAT_SEND: &str = "handle-chat-send";
+const CHAT_MESSAGE: &str = "handle-chat-message";
+
+/// Only top-level decision exports pin a guest to uninterrupted execution. Wasmtime still
+/// validates the component and the linker checks these signatures before instantiation.
+pub(crate) fn has_decision_export(binary: &[u8]) -> Result<bool> {
+    use wasmparser::{Parser, Payload};
+    let mut depth = 0usize;
+    for payload in Parser::new(0).parse_all(binary) {
+        match payload? {
+            Payload::ModuleSection { .. } | Payload::ComponentSection { .. } => depth += 1,
+            Payload::End(_) => depth = depth.saturating_sub(1),
+            Payload::ComponentExportSection(exports) if depth == 0 => {
+                for export in exports {
+                    if matches!(
+                        export?.name.0,
+                        FILTER | SOUND | TELEPORT | CHAT_SEND | CHAT_MESSAGE
+                    ) {
+                        return Ok(true);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(false)
+}
+
+/// Completes both canonical ABI entries on the store's own execution interface. A trap in
+/// post-return invalidates the result just as a trap in the callback does.
+pub(super) fn call_finished<P, R>(
+    func: &TypedFunc<P, R>,
+    store: &mut Store<State>,
+    params: P,
+) -> Result<R>
+where
+    P: ComponentNamedList + Lower,
+    R: ComponentNamedList + Lift + 'static,
+{
+    if store.engine().is_async() {
+        let result = crate::execution::complete(func.call_async(&mut *store, params))?;
+        crate::execution::complete(func.post_return_async(store))?;
+        Ok(result)
+    } else {
+        let result = func.call(&mut *store, params)?;
+        func.post_return(store)?;
+        Ok(result)
+    }
+}
 
 /// Whether `component` exports `init` and `frame` with the signatures every ordinary mod has, read
 /// from its types without linking it.
@@ -93,23 +145,17 @@ impl Exports {
         check::<()>(pre, INIT, true)?;
         check::<()>(pre, FRAME, true)?;
         Events::check(pre)?;
-        check_result::<(crate::SoundContext,), (crate::SoundContext,)>(pre, "handle-sound", false)?;
-        check_result::<(crate::TeleportContext,), (crate::TeleportContext,)>(
-            pre,
-            "handle-teleport",
-            false,
-        )?;
+        check_result::<(crate::SoundContext,), (crate::SoundContext,)>(pre, SOUND, false)?;
+        check_result::<(crate::TeleportContext,), (crate::TeleportContext,)>(pre, TELEPORT, false)?;
         check_result::<(crate::ChatSendContext,), (crate::ChatSendContext,)>(
-            pre,
-            "handle-chat-send",
-            false,
+            pre, CHAT_SEND, false,
         )?;
         check_result::<(crate::ChatMessageContext,), (crate::ChatMessageContext,)>(
             pre,
-            "handle-chat-message",
+            CHAT_MESSAGE,
             false,
         )?;
-        check_result::<(super::ActionFrame,), (super::ActionVerdict,)>(pre, "filter-actions", false)
+        check_result::<(super::ActionFrame,), (super::ActionVerdict,)>(pre, FILTER, false)
     }
 
     /// Finds the callbacks after admission has checked their signatures.
@@ -129,11 +175,11 @@ impl Exports {
             Self {
                 frame: frame.typed(&*store)?,
                 events,
-                filter: typed(store, instance, "filter-actions")?,
-                sound_handler: typed(store, instance, "handle-sound")?,
-                teleport_handler: typed(store, instance, "handle-teleport")?,
-                chat_send_handler: typed(store, instance, "handle-chat-send")?,
-                chat_message_handler: typed(store, instance, "handle-chat-message")?,
+                filter: typed(store, instance, FILTER)?,
+                sound_handler: typed(store, instance, SOUND)?,
+                teleport_handler: typed(store, instance, TELEPORT)?,
+                chat_send_handler: typed(store, instance, CHAT_SEND)?,
+                chat_message_handler: typed(store, instance, CHAT_MESSAGE)?,
             },
         ))
     }
@@ -164,7 +210,7 @@ impl Exports {
         store: &mut Store<State>,
         ctx: crate::SoundContext,
     ) -> Result<crate::SoundContext> {
-        call_handler(self.sound_handler.as_ref(), store, ctx, "handle-sound")
+        call_handler(self.sound_handler.as_ref(), store, ctx, SOUND)
     }
 
     /// Calls `handle-teleport` without publishing ordinary frame output.
@@ -173,12 +219,7 @@ impl Exports {
         store: &mut Store<State>,
         ctx: crate::TeleportContext,
     ) -> Result<crate::TeleportContext> {
-        call_handler(
-            self.teleport_handler.as_ref(),
-            store,
-            ctx,
-            "handle-teleport",
-        )
+        call_handler(self.teleport_handler.as_ref(), store, ctx, TELEPORT)
     }
 
     /// Calls `handle-chat-send` without publishing ordinary frame output.
@@ -187,12 +228,7 @@ impl Exports {
         store: &mut Store<State>,
         ctx: crate::ChatSendContext,
     ) -> Result<crate::ChatSendContext> {
-        call_handler(
-            self.chat_send_handler.as_ref(),
-            store,
-            ctx,
-            "handle-chat-send",
-        )
+        call_handler(self.chat_send_handler.as_ref(), store, ctx, CHAT_SEND)
     }
 
     /// Calls `handle-chat-message` without publishing ordinary frame output.
@@ -201,12 +237,7 @@ impl Exports {
         store: &mut Store<State>,
         ctx: crate::ChatMessageContext,
     ) -> Result<crate::ChatMessageContext> {
-        call_handler(
-            self.chat_message_handler.as_ref(),
-            store,
-            ctx,
-            "handle-chat-message",
-        )
+        call_handler(self.chat_message_handler.as_ref(), store, ctx, CHAT_MESSAGE)
     }
 
     /// Whether this component explicitly opts into action filtering.
@@ -224,8 +255,7 @@ impl Exports {
             .filter
             .as_ref()
             .context("component lacks filter-actions")?;
-        let (verdict,) = crate::execution::complete(filter.call_async(&mut *store, (frame,)))?;
-        crate::execution::complete(filter.post_return_async(store))?;
+        let (verdict,) = call_finished(filter, store, (frame,))?;
         Ok(verdict)
     }
 
@@ -247,13 +277,22 @@ impl Exports {
 
     /// Keeps decision-handler instances synchronous at the host boundary.
     pub(super) fn frame(&self, store: &mut Store<State>) -> Result<()> {
-        crate::execution::complete(self.frame_async(store))
+        call_finished(&self.frame, store, ())
     }
 
-    /// Finishes post-return on the same continuation before allowing publication.
-    pub(super) async fn frame_async(&self, store: &mut Store<State>) -> Result<()> {
-        self.frame.call_async(&mut *store, ()).await?;
-        self.frame.post_return_async(store).await
+    /// A suspended frame needs only its typed export, independent of the event handlers.
+    pub(super) fn frame_export(&self) -> TypedFunc<(), ()> {
+        self.frame
+    }
+
+    /// Wasmtime 36 requires both async entries on an async store. Post-return may itself
+    /// suspend or trap, so publication must wait for its successful completion.
+    pub(super) async fn frame_async(
+        frame: TypedFunc<(), ()>,
+        store: &mut Store<State>,
+    ) -> Result<()> {
+        frame.call_async(&mut *store, ()).await?;
+        frame.post_return_async(store).await
     }
 
     /// A shared decision store must remain available for immediate native decisions.
@@ -274,8 +313,7 @@ impl Exports {
             let Some(func) = func else {
                 return Ok(());
             };
-            crate::execution::complete(func.call_async(&mut *store, params))?;
-            crate::execution::complete(func.post_return_async(store))
+            call_finished(func, store, params)
         }
         let events = &self.events;
         match event {
@@ -383,8 +421,6 @@ fn call_handler<
 ) -> Result<C> {
     let handler = handler.with_context(|| format!("component lacks {name}"))?;
     let failed = || format!("{name} failed");
-    let (returned,) =
-        crate::execution::complete(handler.call_async(&mut *store, (ctx,))).with_context(failed)?;
-    crate::execution::complete(handler.post_return_async(store)).with_context(failed)?;
+    let (returned,) = call_finished(handler, store, (ctx,)).with_context(failed)?;
     Ok(returned)
 }

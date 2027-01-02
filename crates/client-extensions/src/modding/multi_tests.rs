@@ -61,10 +61,16 @@ fn chat_clicks_go_to_the_chat_action_owner() {
     let both = claim_controls(&frame, &[], true, std::slice::from_ref(&click));
     assert_eq!(both.events, [frame.events[0].clone(), click.clone()]);
     let flood = vec![click; ui::mod_panel::MAX_PANEL_EVENTS + 4];
-    assert_eq!(
-        claim_controls(&frame, &[], true, &flood).events.len(),
-        ui::mod_panel::MAX_PANEL_EVENTS
-    );
+    frame.keys_held.push("KeyQ".into());
+    frame.panel_open = true;
+    let held = frame.keys_held.as_ptr();
+    let shared = claim_controls(&frame, &[], true, &flood);
+    let sole = sole_host_controls(frame, false, &flood);
+    assert!(!sole.panel_open);
+    assert_eq!(sole.keys_held, shared.keys_held);
+    assert_eq!(sole.keys_held.as_ptr(), held);
+    assert_eq!(sole.events, shared.events);
+    assert_eq!(sole.events.len(), ui::mod_panel::MAX_PANEL_EVENTS);
 }
 
 /// Writes a presentation probe that sets a body hurt colour and one chat action.
@@ -109,15 +115,11 @@ fn merged_presentation_follows_load_order_and_caches_unchanged_output() {
             runtime,
             FrameInput {
                 native_editing: None,
-                modules: None,
                 pressed: false,
-                controls: &controls,
+                controls: controls.clone(),
                 previous_cues: &[],
                 player_state: None,
-                world_observation: None,
-                fps: None,
-                sidebar: None,
-                chat: &[],
+                observations: Ok(Default::default()),
                 chat_events: &[],
                 gameplay_facts: Default::default(),
             },
@@ -381,15 +383,11 @@ fn run(probes: &[Probe<'_>], frames: usize) -> (ModHosts, Merged, Vec<usize>) {
             &mut runtime,
             FrameInput {
                 native_editing: None,
-                modules: None,
                 pressed: false,
-                controls: &controls,
+                controls: controls.clone(),
                 previous_cues: &previous,
                 player_state: None,
-                world_observation: None,
-                fps: None,
-                sidebar: None,
-                chat: &[],
+                observations: Ok(Default::default()),
                 chat_events: &[],
                 gameplay_facts: Default::default(),
             },
@@ -526,15 +524,11 @@ fn grants_stay_per_mod() {
         &mut runtime,
         FrameInput {
             native_editing: None,
-            modules: None,
             pressed: false,
-            controls: &controls,
+            controls: controls.clone(),
             previous_cues: &[],
             player_state: None,
-            world_observation: None,
-            fps: None,
-            sidebar: None,
-            chat: &[],
+            observations: Ok(Default::default()),
             chat_events: &[],
             gameplay_facts: Default::default(),
         },
@@ -577,15 +571,11 @@ fn inactive_hosts_do_not_capture_world_state() {
         &mut runtime,
         FrameInput {
             native_editing: None,
-            modules: None,
             pressed: false,
-            controls: &controls,
+            controls: controls.clone(),
             previous_cues: &[],
             player_state: None,
-            world_observation: None,
-            fps: None,
-            sidebar: None,
-            chat: &[],
+            observations: Ok(Default::default()),
             chat_events: &[],
             gameplay_facts: Default::default(),
         },
@@ -630,14 +620,10 @@ fn aggregate_frame_fuel_stops_later_callbacks_without_quarantining_skipped_mods(
         FrameInput {
             native_editing: None,
             pressed: false,
-            controls: &controls,
+            controls: controls.clone(),
             previous_cues: &[],
             player_state: None,
-            world_observation: None,
-            modules: None,
-            fps: None,
-            sidebar: None,
-            chat: &[],
+            observations: Ok(Default::default()),
             chat_events: &[],
             gameplay_facts: Default::default(),
         },
@@ -918,15 +904,11 @@ fn control_modes_combine_across_mods_and_drop_a_trapped_mod() {
             runtime,
             FrameInput {
                 native_editing: None,
-                modules: None,
                 pressed: false,
-                controls: &controls,
+                controls: controls.clone(),
                 previous_cues: &[],
                 player_state: None,
-                world_observation: None,
-                fps: None,
-                sidebar: None,
-                chat: &[],
+                observations: Ok(Default::default()),
                 chat_events: &[],
                 gameplay_facts: Default::default(),
             },
@@ -997,15 +979,11 @@ fn inventory_only_mods_can_stage_offhand_swaps_through_the_dispatcher() {
         &mut runtime,
         FrameInput {
             native_editing: None,
-            modules: None,
             pressed: false,
-            controls: &controls,
+            controls: controls.clone(),
             previous_cues: &[],
             player_state: None,
-            world_observation: None,
-            fps: None,
-            sidebar: None,
-            chat: &[],
+            observations: Ok(Default::default()),
             chat_events: &[],
             gameplay_facts: Default::default(),
         },

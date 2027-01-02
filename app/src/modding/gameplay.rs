@@ -382,27 +382,6 @@ impl GameplayContext<'_> {
         })
     }
 
-    /// Local facts stay readable while a screen owns input, but never without a live session.
-    pub(super) fn player_state(
-        &self,
-        enabled: bool,
-        player: &player_state::PlayerState,
-        ui: &client_ui::ui_runtime::UiRuntime,
-    ) -> Option<mod_host::PlayerStateSnapshot> {
-        if !enabled || self.world.as_ref()?.dimension_transfer_active() {
-            return None;
-        }
-        let authority = self.world.as_ref()?.stream()?.authority();
-        let session = self.clock.as_ref()?.session_generation();
-        // Effect event anchors use real elapsed time; virtual time may pause or clamp long frames.
-        let now_millis = self.real_time.as_ref().map_or(0, |time| {
-            u64::try_from(time.elapsed().as_millis()).unwrap_or(u64::MAX)
-        });
-        client_extensions::modding::player_state::snapshot(
-            authority, session, player, ui, now_millis,
-        )
-    }
-
     /// Returns walking ownership independently of temporary server input permissions.
     pub(super) fn walking_scope(
         &self,

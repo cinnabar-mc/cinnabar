@@ -42,6 +42,51 @@ fn frame() -> ActionFrame {
         }],
     }
 }
+/// A decision export keeps the same guest memory available for frames and input, including
+/// after a reload switches between the resumable and synchronous execution interfaces.
+#[test]
+fn reload_selects_the_store_for_the_new_exports() {
+    let (dir, mut host) = host("", "local.get $count", true);
+    let path = dir.path().join("filter.wat");
+    assert!(!host.compiled.engine.is_async());
+    host.frame(false).unwrap();
+    assert!(host.last_fuel_used() > 0);
+    assert_eq!(host.filter_actions(frame()).unwrap().accepted, [true]);
+
+    // A similarly named export of a nested component cannot make the outer frame synchronous.
+    let ordinary = fixture("", "Hello").replacen(
+        "(component",
+        r#"(component (component
+            (core module $m (func (export "decision")))
+            (core instance $i (instantiate $m))
+            (func (export "filter-actions") (canon lift (core func $i "decision"))))"#,
+        1,
+    );
+    std::fs::write(&path, wat::parse_str(&ordinary).unwrap()).unwrap();
+    assert!(host.reload_if_changed().unwrap());
+    assert!(host.compiled.engine.is_async());
+    host.frame(false).unwrap();
+    assert!(host.is_active());
+
+    let trapping = include_str!("action_filter.wat")
+        .replace("$BODY", "")
+        .replace("$COUNT", "local.get $count")
+        .replace(
+            r#"(func (export "frame"))"#,
+            r#"(func (export "frame")) (func (export "post") unreachable)"#,
+        )
+        .replace(
+            r#"(canon lift (core func $i "frame"))"#,
+            r#"(canon lift (core func $i "frame") (post-return (core func $i "post")))"#,
+        );
+    std::fs::write(path, wat::parse_str(trapping).unwrap()).unwrap();
+    assert!(host.reload_if_changed().unwrap());
+    assert!(!host.compiled.engine.is_async());
+    assert!(host.frame(false).is_err());
+    assert!(!host.is_active());
+    assert!(host.action_filter_identity().is_none());
+}
+
 #[test]
 fn filter_returns_a_verdict_even_when_ordinary_frame_fuel_is_empty() {
     let (_dir, mut host) = host("", "local.get $count", true);
@@ -54,6 +99,7 @@ fn filter_returns_a_verdict_even_when_ordinary_frame_fuel_is_empty() {
 #[test]
 fn action_filters_keep_their_independent_fuel_limit() {
     let (_dir, mut host) = host("(loop $forever br $forever)", "local.get $count", true);
+    assert!(!host.compiled.engine.is_async());
     let error = host.filter_actions(frame()).unwrap_err();
     assert_eq!(
         error.downcast_ref::<wasmtime::Trap>(),

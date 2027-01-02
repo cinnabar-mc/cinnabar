@@ -106,15 +106,24 @@ fn collection_preserves_committed_lives_and_evicts_them_with_events() {
             .collect::<Vec<_>>(),
         [Some(before), Some(after), Some(after)]
     );
+    let first = observer.combat_snapshot();
     let old_sequence = observer.history.front().unwrap().event.sequence;
     observer.collect_combat(&authority, &world);
     assert_eq!(observer.history.len(), 3, "each event is collected once");
+    let (same, allocations) = test_alloc::count(|| observer.combat_snapshot());
+    assert_eq!(allocations, 0);
+    assert!(std::sync::Arc::ptr_eq(&first, &same));
     for sequence in 5..5 + mod_api::MAX_OBSERVED_COMBAT_EVENTS as u64 {
         // UI delivery drains independently of the retained combat history.
         drop(authority.take_committed_ui());
         status(&mut authority, sequence, ActorStatusKind::TotemActivate);
     }
     observer.collect_combat(&authority, &world);
+    assert_eq!(first.len(), 3);
+    assert_eq!(
+        observer.combat_snapshot().len(),
+        mod_api::MAX_OBSERVED_COMBAT_EVENTS
+    );
     assert_eq!(observer.history.len(), mod_api::MAX_OBSERVED_COMBAT_EVENTS);
     assert!(
         observer
@@ -133,6 +142,7 @@ fn scope_changes_fence_event_lives_and_do_not_replay_old_authority_evidence() {
     observer.bind_scope((7, 0), 0, 0);
     status(&mut authority, 1, ActorStatusKind::TotemActivate);
     observer.collect_combat(&authority, &world);
+    assert_eq!(observer.combat_snapshot().len(), 1);
     let old_sequence = observer.history.back().unwrap().event.sequence;
     for scope in [(8, 0), (8, 1)] {
         observer.bind_scope(
@@ -141,6 +151,7 @@ fn scope_changes_fence_event_lives_and_do_not_replay_old_authority_evidence() {
             0,
         );
         assert!(observer.history.is_empty());
+        assert!(observer.combat_snapshot().is_empty());
         world.session = scope.0;
         world.dimension = scope.1;
         observer.collect_combat(&authority, &world);

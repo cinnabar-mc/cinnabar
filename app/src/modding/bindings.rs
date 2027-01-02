@@ -16,13 +16,33 @@ const _: () = assert!(semantic_input::MAX_BINDINGS == mod_api::MAX_INPUT_BINDING
 
 #[derive(Default)]
 pub(super) struct Bindings {
+    sampled: Option<(bevy::ecs::change_detection::Tick, u64)>,
     source: Option<Vec<ActionBinding>>,
     current: Option<Arc<InputBindings>>,
 }
 
 impl Bindings {
+    /// A replaced settings resource can restart its controls generation.
+    pub(super) fn sample_runtime(
+        &mut self,
+        settings: &bevy::prelude::Res<client_state::RuntimeSettings>,
+    ) -> Arc<InputBindings> {
+        use bevy::prelude::DetectChanges;
+        let (generation, controls) = settings.controls_update();
+        let stamp = (settings.last_changed(), generation);
+        if self.sampled == Some(stamp)
+            && let Some(current) = &self.current
+        {
+            return Arc::clone(current);
+        }
+        let current = self.sample(controls);
+        self.sampled = Some(stamp);
+        current
+    }
+
     /// Reuses the immutable projection until player chords change; no per-frame string work.
     pub(super) fn sample(&mut self, settings: &ControlSettings) -> Arc<InputBindings> {
+        self.sampled = None;
         if self.source.as_deref() != Some(settings.bindings()) {
             let entries: Vec<_> = settings.bindings().iter().filter_map(project).collect();
             let revision = self

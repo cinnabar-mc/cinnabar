@@ -7,7 +7,7 @@ use mod_api::{
     MAX_ITEM_IDENTIFIER_BYTES, MAX_PLAYER_STATE_EFFECTS, PLAYER_STATE_ARMOR_SLOTS,
     PLAYER_STATE_INVENTORY_SLOTS,
 };
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 #[path = "player_state/bones.rs"]
 mod bones;
@@ -20,6 +20,8 @@ mod split;
 pub(super) struct PlayerState {
     pub snapshot: Option<Arc<PlayerStateSnapshot>>,
     comparison_snapshot: Option<Arc<PlayerStateSnapshot>>,
+    /// Immutable snapshot already checked by [`validate`], skipping repeat scans when shared.
+    last_validated: Option<Weak<PlayerStateSnapshot>>,
     comparison_revision: u64,
     current_revision: Option<u64>,
     revision: u64,
@@ -42,6 +44,7 @@ impl PlayerState {
         Self {
             snapshot: self.snapshot.clone(),
             comparison_snapshot: None,
+            last_validated: None,
             comparison_revision: 0,
             current_revision: self.current_revision,
             revision: 0,
@@ -85,8 +88,34 @@ impl PlayerState {
         self.display_reads = 0;
     }
 
+    /// A weak reference keeps the allocation's identity unique without retaining its contents.
+    pub(super) fn validate_shared(
+        &mut self,
+        snapshot: Option<&Arc<PlayerStateSnapshot>>,
+    ) -> Result<()> {
+        if let Some(value) = snapshot
+            && self
+                .last_validated
+                .as_ref()
+                .is_none_or(|last| last.as_ptr() != Arc::as_ptr(value))
+        {
+            validate(Some(value))?;
+            self.last_validated = Some(Arc::downgrade(value));
+        }
+        Ok(())
+    }
+
+    #[cfg(test)]
     /// Compares validated callback facts with the last snapshot imported by the guest.
     pub fn set_snapshot(&mut self, snapshot: Option<PlayerStateSnapshot>) -> Result<()> {
+        self.set_shared_snapshot(snapshot.map(Arc::new))
+    }
+
+    /// Compares validated shared callback facts without cloning or deep-comparing unchanged arcs.
+    pub fn set_shared_snapshot(
+        &mut self,
+        snapshot: Option<Arc<PlayerStateSnapshot>>,
+    ) -> Result<()> {
         // Deferred screen events finish before observe_frame installs this snapshot.
         // Only the live frame scope can authorize display reads from here onward.
         self.event_display = None;
@@ -96,13 +125,17 @@ impl PlayerState {
             self.current_revision = None;
             return Ok(());
         };
-        if self.comparison_snapshot.as_deref() == Some(&snapshot) {
+        if self
+            .comparison_snapshot
+            .as_ref()
+            .is_some_and(|previous| Arc::ptr_eq(previous, &snapshot) || **previous == *snapshot)
+        {
             self.current_revision = Some(self.comparison_revision);
             self.snapshot.clone_from(&self.comparison_snapshot);
         } else {
             self.advance_revision()?;
             self.current_revision = Some(self.revision);
-            self.snapshot = Some(Arc::new(snapshot));
+            self.snapshot = Some(snapshot);
         }
         Ok(())
     }
@@ -111,6 +144,7 @@ impl PlayerState {
     pub fn revoke(&mut self) {
         self.begin_frame();
         self.comparison_snapshot = None;
+        self.last_validated = None;
         self.split.equipment = None;
         self.split.effects = None;
         self.clear_presentation();

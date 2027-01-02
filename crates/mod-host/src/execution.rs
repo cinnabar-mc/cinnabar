@@ -180,13 +180,14 @@ pub(crate) fn engine() -> Result<(Engine, EpochTicker)> {
     Ok((engine, ticker))
 }
 
-/// Builds a fuel-metered asynchronous personal-mod engine with epoch checks and a bounded guest
+/// Builds a fuel-metered personal-mod engine with epoch checks and a bounded guest
 /// stack, in exactly the configuration captured in a personal component cache key. Its one
 /// compile runs on the returned workers.
 pub(crate) fn engine_with_policy(
     policy: EnginePolicy,
+    asynchronous: bool,
 ) -> Result<(Engine, EpochTicker, CompileWorkers)> {
-    metered_engine(policy, true, available_compile_threads())
+    metered_engine(policy, asynchronous, available_compile_threads())
 }
 
 /// Keeps server bundles on their synchronous callback contract. They compile inside the
@@ -513,7 +514,7 @@ pub(crate) mod tests {
     fn a_core_cap_makes_mods_compile_serially() {
         const CAP: &str = "4";
         if std::env::var(cpu_cores::CORES_ENV).as_deref() == Ok(CAP) {
-            let (_, _ticker, personal) = engine_with_policy(EnginePolicy::current()).unwrap();
+            let (_, _ticker, personal) = engine_with_policy(EnginePolicy::current(), true).unwrap();
             let (_, _ticker, packet) = trusted_engine().unwrap();
             assert!(personal.pool.is_none() && packet.pool.is_none());
             return;
