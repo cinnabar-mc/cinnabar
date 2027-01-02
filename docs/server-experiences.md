@@ -22,8 +22,9 @@ digests, HTTPS origins, permission/budget scope and ordinary-client fallback.
 Servers must retain ordinary gameplay when client parts are declined or fail.
 The client currently cannot independently check the pack's optional provenance.
 
-A part starts without a question, as a web page's code does. The join shows "Downloading mod" while its bundles download, for at most 60
-seconds; if they don't arrive, the player enters without it. A remembered Never still
+A part starts without a question, as a web page's code does. The join shows
+"Downloading mod" while its bundles download, for at most 60 seconds; if they don't
+arrive, the player enters without it. A remembered Never still
 refuses the server. Like a resource pack, a running part has no control that stops it: it
 ends when the player leaves, or after repeated errors. It shows no status of its own unless
 it draws text labels or stops because of an error.
