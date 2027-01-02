@@ -439,15 +439,65 @@ fn located_visuals_match_a_full_key_search_across_registry_and_pack_changes() {
     }
 }
 
+#[test]
+fn legacy_color_aux_selects_the_flattened_sibling_visual() {
+    let white = "minecraft:white_stained_glass_pane";
+    let magenta = "minecraft:magenta_stained_glass_pane";
+    let mut store = ItemStateStore::with_assets(catalog_assets(
+        &[(magenta, 0, block(1)), (white, 0, block(0))],
+        &[],
+    ));
+    assert_eq!(
+        store.resolve_visual(white, 0, 0),
+        ItemVisualRoute::BlockItem(BlockVisualId(0))
+    );
+    assert_eq!(
+        store.resolve_visual(white, 2, 0),
+        ItemVisualRoute::BlockItem(BlockVisualId(1))
+    );
+    assert!(store.apply_registry(protocol::ItemRegistryEvent {
+        entries: protocol::vanilla_item_registry(),
+    }));
+    assert_eq!(
+        store
+            .canonicalize(&plain_stack(retail_id(white), 2, 0))
+            .unwrap()
+            .visual,
+        ItemVisualRoute::BlockItem(BlockVisualId(1))
+    );
+    assert_eq!(
+        store
+            .canonicalize(&plain_stack(retail_id(white), 2, 7))
+            .unwrap()
+            .visual,
+        ItemVisualRoute::RetainedBlock {
+            block_runtime_id: 7
+        }
+    );
+}
+
 /// The UI canonicalizes its stacks every frame, so that must not search by identifier again.
 #[test]
 fn canonicalizing_a_stack_never_searches_the_tables_by_identifier() {
+    let white = "minecraft:white_stained_glass_pane";
+    let magenta = "minecraft:magenta_stained_glass_pane";
     let mut store = ItemStateStore::with_assets(catalog_assets(
-        &[(ARROW, 0, SPRITE), (TERRACOTTA, 0, block(0))],
+        &[
+            (ARROW, 0, SPRITE),
+            (TERRACOTTA, 0, block(0)),
+            (magenta, 0, block(1)),
+            (white, 0, block(0)),
+        ],
         &[(ARROW, 5, 0)],
     ));
-    let stacks = [(ARROW, 0), (ARROW, 5), (ARROW, 65), (TERRACOTTA, 11)]
-        .map(|(identifier, metadata)| plain_stack(retail_id(identifier), metadata, 0));
+    let stacks = [
+        (ARROW, 0),
+        (ARROW, 5),
+        (ARROW, 65),
+        (TERRACOTTA, 11),
+        (white, 2),
+    ]
+    .map(|(identifier, metadata)| plain_stack(retail_id(identifier), metadata, 0));
     let admitted = TABLE_SEARCHES.get();
     for _ in 0..100 {
         for stack in &stacks {

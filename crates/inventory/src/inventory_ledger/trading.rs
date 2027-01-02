@@ -329,7 +329,10 @@ impl PlayerInventoryLedger {
             modern: event.modern,
         };
         let same = self.storage.as_ref().is_some_and(|window| {
-            Some(window.window_id) == event.container.window_id
+            event
+                .container
+                .window_id
+                .is_some_and(|id| super::helpers::same_window_id(id, window.window_id))
                 && window.kind == kind
                 && window.actor_unique_id == event.actor_unique_id
         });
@@ -354,7 +357,10 @@ impl PlayerInventoryLedger {
             });
         }
         if !self.storage.as_ref().is_some_and(|window| {
-            Some(window.window_id) == event.container.window_id
+            event
+                .container
+                .window_id
+                .is_some_and(|id| super::helpers::same_window_id(id, window.window_id))
                 && window.actor_unique_id == event.actor_unique_id
         }) {
             return;

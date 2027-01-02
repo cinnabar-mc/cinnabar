@@ -405,3 +405,87 @@ fn subtitle_binding_survives_the_native_title_fade_and_waits_for_a_title() {
         );
     }
 }
+
+/// A zero-duration title still feeds the title factory, as vanilla does, so pack
+/// controls reading `$subtitle_text` draw while the native title stays hidden.
+#[test]
+fn zero_duration_title_feeds_pack_title_factory_without_drawing_native_title() {
+    if vanilla("zero_duration_title_feeds_pack_title_factory_without_drawing_native_title")
+        .is_none()
+    {
+        return;
+    }
+    let pack = layer(br##"{
+        "namespace":"hud",
+        "root_panel":{"modifications":[{"array_name":"controls","operation":"insert_front","value":[
+            {"hud_center_factory@hud.hud_center_factory": {}}
+        ]}]},
+        "hud_center_factory":{"type":"panel","factory":{
+            "name":"hud_title_text_factory","control_ids":{"hud_title_text":"hud_center@hud.hud_center"}
+        }},
+        "hud_center":{"type":"panel","size":[100,100],"controls":[
+            {"hud_cooldown":{"type":"label","size":[100,12],
+                "$subtitle_text":"$subtitle_text",
+                "visible":"(('%.9s' * $subtitle_text) = 'java_pvp.') && ((('%.12s' * $subtitle_text) - ('%.11s' * $subtitle_text)) = 'd')",
+                "text":"(('%.15s' * $subtitle_text) - ('%.12s' * $subtitle_text))"
+            }}
+        ]}
+    }"##);
+    let mut presentation =
+        crate::test_support::engine_presentation_with(pack_harness::font()).unwrap();
+    let player = player_state::PlayerState::new(1);
+    let mut runtime = UiRuntime::new(1);
+    runtime.set_server_ui(Some(Arc::new(ServerUiPack {
+        ui_layers: vec![pack],
+        ..Default::default()
+    })));
+    runtime
+        .session
+        .hud
+        .set_durations(ui::TitleDurations::from_wire(0, 0, 0).unwrap());
+    runtime.session.hud.set_title(Arc::from(" "), 1, 0);
+    runtime
+        .session
+        .hud
+        .set_subtitle(Arc::from("java_pvp.lddXYZ"), 2, 0);
+    runtime.session.hud.expire(50);
+    presentation
+        .build(
+            &player,
+            &runtime,
+            50,
+            [1280, 720],
+            ui::DpiScale::new(1.0).unwrap(),
+        )
+        .unwrap();
+    let texts =
+        pack_harness::drawn_texts(&presentation.publication.last_frame.as_ref().unwrap().nodes);
+    assert!(
+        texts.contains(&"XYZ".to_owned()),
+        "pack title factory control must draw: {texts:?}"
+    );
+    assert!(
+        !texts.contains(&"java_pvp.lddXYZ".to_owned()),
+        "native subtitle must stay hidden: {texts:?}"
+    );
+    runtime
+        .session
+        .hud
+        .set_subtitle(Arc::from("java_pvp.ldhXYZ"), 3, 50);
+    runtime.session.hud.expire(100);
+    presentation
+        .build(
+            &player,
+            &runtime,
+            100,
+            [1280, 720],
+            ui::DpiScale::new(1.0).unwrap(),
+        )
+        .unwrap();
+    let texts =
+        pack_harness::drawn_texts(&presentation.publication.last_frame.as_ref().unwrap().nodes);
+    assert!(
+        !texts.contains(&"XYZ".to_owned()),
+        "cooldown predicate must follow the subtitle mode: {texts:?}"
+    );
+}

@@ -26,6 +26,9 @@ mod cursor_return_tests;
 
 mod immediate_hotbar_tests;
 
+#[path = "container_windows_tests.rs"]
+mod container_windows_tests;
+
 fn stack(stack_network_id: i32, count: u16) -> NetworkItemStack {
     NetworkItemStack {
         network_id: 6,

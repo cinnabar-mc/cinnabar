@@ -63,8 +63,11 @@ impl EquipmentRuntime {
                 Some(*self.artwork.placements.get(*index)?.as_ref()?)
             }
             Some((MeshKey::Session(index), _)) => {
-                let (selected, placement, selected_location) =
-                    self.session_sprite(&item.identifier, item.metadata)?;
+                let (selected, placement, selected_location) = self.session_sprite(
+                    &item.identifier,
+                    item.metadata,
+                    item.variant.block_runtime_id,
+                )?;
                 if selected != *index || selected_location != location {
                     return None;
                 }

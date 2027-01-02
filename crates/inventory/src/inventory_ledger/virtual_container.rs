@@ -15,7 +15,7 @@ use super::{
 
 /// Whether `window_id` is a valid non-fixed container window for a virtual container.
 const fn valid_virtual_window_id(window_id: i32) -> bool {
-    matches!(window_id, 1..=255)
+    matches!(window_id, -128..=-1 | 1..=255)
         && !matches!(
             window_id,
             protocol::OFFHAND_WINDOW_ID
@@ -59,7 +59,8 @@ impl PlayerInventoryLedger {
         }
         // Re-receiving the active session refreshes its title and slots without closing it.
         let active = self.controls.storage.confirmed.filter(|window| {
-            window.window_id == window_id && window.virtual_session_id == Some(open.session_id)
+            super::helpers::same_window_id(window.window_id, window_id)
+                && window.virtual_session_id == Some(open.session_id)
         });
         if let Some(storage) = self.storage.as_mut().filter(|storage| {
             !storage.closing && active.is_some_and(|window| window.generation == storage.generation)

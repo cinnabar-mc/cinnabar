@@ -234,8 +234,8 @@ pub(super) fn tokenize(source: &str) -> Option<Vec<Token>> {
 /// bool word, operator, else bare string.
 pub(super) fn parse_word(word: &str) -> Token {
     match word {
-        "or" => return Token::Operator(OR),
-        "and" => return Token::Operator(AND),
+        "or" | "||" => return Token::Operator(OR),
+        "and" | "&&" => return Token::Operator(AND),
         "not" => return Token::Operator(NOT),
         _ => {}
     }

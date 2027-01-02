@@ -559,6 +559,32 @@ fn a_server_menu_hides_the_centered_controls_and_hotbar() {
 }
 
 #[test]
+fn a_server_menu_hides_the_hud_chat_until_it_closes() {
+    let mut fixture = Fixture::default();
+    fixture.chat("while playing", 0);
+    let mut cache = SemanticHud::default();
+    fixture.check(&mut cache);
+    assert!(cache.model.chat_visible && !cache.model.chat.is_empty());
+    crate::ui_runtime::presentation::forms::pack_harness::admit_action_form(
+        &mut fixture.runtime,
+        &mut fixture.player,
+        "Shop",
+        &["Buy"],
+    );
+    let changes = fixture.check(&mut cache);
+    assert!(changes.chat && changes.status && changes.hotbar);
+    assert!(!cache.model.chat_visible);
+    assert!(cache.model.chat.is_empty());
+    assert_eq!(fixture.check(&mut cache), HudChanges::default());
+    fixture.runtime.server_forms_mut().clear();
+    let changes = fixture.check(&mut cache);
+    assert!(changes.chat && changes.status && changes.hotbar);
+    assert!(cache.model.chat_visible);
+    assert_eq!(cache.model.chat.len(), 1);
+    assert_eq!(fixture.check(&mut cache), HudChanges::default());
+}
+
+#[test]
 fn action_menu_dismissal_restores_hotbar_while_the_reply_waits() {
     use crate::ui_runtime::{FormTransportError, LocalFormAction, flush_form_response};
 
@@ -689,8 +715,10 @@ fn timed_text_preserves_requests_and_reacts_to_expiry_and_time_jumps() {
     let title = cache.model.title.as_ref().unwrap();
     assert_eq!((title.creation_id, title.born, title.stay), (5, 0.15, 0.4));
     fixture.now = 650;
+    fixture.runtime.session.hud.expire(650);
     fixture.check(&mut cache);
-    assert!(cache.model.title.is_none());
+    assert!(fixture.runtime.session.hud.title().is_none());
+    assert_eq!(cache.model.title.as_ref().unwrap().creation_id, 5);
 }
 
 #[test]
@@ -1035,8 +1063,12 @@ fn title_controller_inputs_survive_native_title_expiry_without_truncation() {
     assert_eq!(cache.model.title.as_ref().unwrap().title, text);
     assert_eq!(cache.model.actionbar.as_ref().unwrap().text, text);
     fixture.now = 60_000;
+    fixture.runtime.session.hud.expire(60_000);
     fixture.check(&mut cache);
-    assert!(cache.model.title.is_none());
+    assert!(fixture.runtime.session.hud.title().is_none());
+    let title = cache.model.title.as_ref().unwrap();
+    assert_eq!(title.title, text);
+    assert_eq!(title.subtitle, "retained subtitle");
     assert_eq!(cache.model.title_text.as_deref(), Some(text.as_str()));
     assert_eq!(
         cache.model.subtitle_text.as_deref(),

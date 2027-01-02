@@ -382,8 +382,10 @@ impl SemanticHud {
         }
         let visible = |text: &&TimedText| clock.before(text.expires_millis);
         let [popup, jukebox] = popups(player, runtime);
-        let title = runtime.hud().title().filter(visible);
-        let subtitle = runtime.hud().subtitle().filter(visible);
+        // The title factory feeds resource-pack controls as well as the native title,
+        // and pack controls own their display lifetime after the native fade.
+        let title = runtime.hud().title_request();
+        let subtitle = runtime.hud().subtitle_request();
         let mut changed = refresh_title(&mut self.model.title, title, subtitle);
         changed |= refresh_controller_text(&mut self.model.title_text, runtime.hud().title_text());
         changed |=
@@ -435,7 +437,9 @@ impl SemanticHud {
         settings: &SettingsOptions,
         reset: bool,
     ) -> bool {
-        let hidden = settings.value(SettingId::HideChat) != 0;
+        // Scrolling chat under a server form shows through its translucent panels.
+        let hidden =
+            settings.value(SettingId::HideChat) != 0 || runtime.server_forms().active().is_some();
         let mention_code = settings.mentions_color_code();
         let options = (
             settings.chat_lifetime(),

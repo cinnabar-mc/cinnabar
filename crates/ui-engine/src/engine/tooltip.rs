@@ -67,6 +67,9 @@ impl Canvas<'_> {
         dest: [f32; 4],
         alpha: &impl Fn([u8; 4]) -> [u8; 4],
     ) -> Result<(), PaintError> {
+        if !ui::has_visible_text(text, |character| !character.is_whitespace()) {
+            return Ok(());
+        }
         let Some(meta) = self.textures.texture(BACKGROUND_TEXTURE) else {
             // No fabricated flat background when an optional pack source is absent.
             return Ok(());

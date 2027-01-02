@@ -61,14 +61,16 @@ pub(super) fn hud_model(
         )
     });
     let experience = runtime.hud().experience();
-    let title = visible(runtime.hud().title(), now).map(|title| {
+    let title = runtime.hud().title_request().map(|title| {
         let fade_in = title.fade_in_millis;
         let fade_out = title.fade_out_millis;
         let total = title.expires_millis.saturating_sub(title.started_millis);
         HudTitle {
             creation_id: title.fifo_sequence,
             title: bounded_text(&title.text, protocol::MAX_UI_TEXT_BYTES).to_owned(),
-            subtitle: visible(runtime.hud().subtitle(), now)
+            subtitle: runtime
+                .hud()
+                .subtitle_request()
                 .map(|subtitle| {
                     bounded_text(&subtitle.text, protocol::MAX_UI_TEXT_BYTES).to_owned()
                 })
@@ -101,13 +103,13 @@ pub(super) fn hud_model(
                 .is_none_or(|changed| text.started_millis >= changed)
         })
         .map(timed);
-    let chat_visible = !runtime.chat_focused() && !runtime.inventory_open();
+    let chat_visible = !hide_centered && !runtime.chat_focused() && !runtime.inventory_open();
     let horizon = seconds(now) - settings.chat_lifetime() - 1.0;
     let messages = runtime.chat().messages();
     let chat = messages
         .iter()
         .skip(messages.len().saturating_sub(MAX_CHAT_LINES))
-        .filter(|line| seconds(line.received_millis) > horizon)
+        .filter(|line| !hide_centered && seconds(line.received_millis) > horizon)
         .map(|line| {
             let text = resolve_chat_line(line, |key| runtime.translation(key));
             Timed {

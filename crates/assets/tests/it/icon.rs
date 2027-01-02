@@ -67,6 +67,37 @@ fn catalog_round_trips_sprites_and_resolves_alias_and_metadata_lookups() {
 }
 
 #[test]
+fn legacy_color_aux_resolves_the_colored_sibling_sprite() {
+    let sprites = [sprite(16, 16, 10), sprite(16, 16, 20), sprite(16, 16, 30)];
+    let entries = [
+        entry("minecraft:magenta_stained_glass_pane", 0, 1),
+        entry("minecraft:purple_stained_glass_pane", 0, 2),
+        entry("minecraft:white_stained_glass_pane", 0, 0),
+    ];
+    let bytes = encode_icon_catalog([7; 32], &sprites, &entries).unwrap();
+    let catalog = RuntimeIconCatalog::decode(&bytes).unwrap();
+    assert_eq!(
+        catalog.lookup_index("minecraft:white_stained_glass_pane", 0),
+        Some(0)
+    );
+    assert_eq!(
+        catalog.lookup_index("minecraft:white_stained_glass_pane", 2),
+        Some(1)
+    );
+    assert_eq!(
+        catalog.lookup_index("minecraft:white_stained_glass_pane", 10),
+        Some(2)
+    );
+    assert_eq!(
+        catalog
+            .lookup("minecraft:white_stained_glass_pane", 2)
+            .unwrap()
+            .rgba8[0],
+        20
+    );
+}
+
+#[test]
 fn unsorted_dangling_and_oversized_inputs_fail_closed_at_encode_time() {
     let sprites = [sprite(16, 16, 1)];
     // Unsorted keys.

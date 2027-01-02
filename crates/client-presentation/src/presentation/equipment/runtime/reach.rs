@@ -498,9 +498,14 @@ impl EquipmentRuntime {
                 .fold(BLOCK_BOUNDS, join)
         };
         let session = self
-            .session_held_block(&item.identifier)
+            .session_held_block(
+                &item.identifier,
+                item.metadata,
+                item.variant.block_runtime_id,
+            )
             .map(|(index, ..)| model(self.session_block_model(index)));
-        let entity = HeldBlockEntity::from_item(&item.identifier)
+        let (identifier, _) = super::session::worn_visual_identity(item);
+        let entity = HeldBlockEntity::from_item(identifier)
             .and_then(|kind| self.block_entities.held.models.get(&kind))
             .and_then(|(rig, ..)| {
                 let mut models = self.block_entities.held.geometries.iter();

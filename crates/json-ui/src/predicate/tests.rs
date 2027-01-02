@@ -399,3 +399,22 @@ fn review_oversized_expression_is_never_retained_in_the_parse_cache() {
     assert!(super::parsed(&expression).is_none());
     super::CACHE.with(|cache| assert!(!cache.borrow().contains_key(&expression)));
 }
+
+/// Packs written against JavaScript-style logical operators use `&&` and `||`
+/// for the same `and` and `or` tokens.
+#[test]
+fn symbolic_logical_operators_alias_and_or() {
+    assert_eq!(value("(true && false)"), Some(Scalar::Bool(false)));
+    assert_eq!(value("(false || true)"), Some(Scalar::Bool(true)));
+    assert_eq!(value("(true && true)"), Some(Scalar::Bool(true)));
+    assert_eq!(value("(false || false)"), Some(Scalar::Bool(false)));
+    assert_eq!(value("true || false && false"), Some(Scalar::Bool(false)));
+    let scope = bindings(&[("#s", Scalar::Text("java_pvp.lddXYZ".into()))]);
+    let cooldown = "(('%.9s' * #s) = 'java_pvp.') && ((('%.12s' * #s) - ('%.11s' * #s)) = 'd')";
+    assert_eq!(eval_bool(cooldown, &env(), &scope), Some(true));
+    let wrong_mode = bindings(&[("#s", Scalar::Text("java_pvp.ldhXYZ".into()))]);
+    assert_eq!(eval_bool(cooldown, &env(), &wrong_mode), Some(false));
+    let other_prefix = bindings(&[("#s", Scalar::Text("other.lddXYZ".into()))]);
+    assert_eq!(eval_bool(cooldown, &env(), &other_prefix), Some(false));
+    assert_eq!(value("(true & false)"), Some(Scalar::Json(json!(null))));
+}

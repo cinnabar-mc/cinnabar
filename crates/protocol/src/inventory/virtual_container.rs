@@ -79,7 +79,7 @@ pub(crate) fn normalize_virtual_container_open(
         .map(normalize_item_descriptor)
         .collect::<Result<Vec<_>, _>>()?;
     Ok(InventoryEvent::VirtualOpen(VirtualContainerOpenEvent {
-        container: ContainerIdentity::window(i32::from(packet.container_id.0)),
+        container: ContainerIdentity::window(super::raw_window_id(packet.container_id.0)?),
         session_id: packet.session_id.0,
         title: Arc::from(packet.title.to_string_lossy()),
         slots: Arc::from(slots),

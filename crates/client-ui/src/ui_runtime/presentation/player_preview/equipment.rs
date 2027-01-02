@@ -169,6 +169,14 @@ impl PreviewWornModel {
     }
 }
 
+/// Resolves a preview item identity to its flattened colour sibling when legacy aux selects one.
+pub(super) fn preview_identity(identifier: &Arc<str>, metadata: u32) -> (Arc<str>, u32) {
+    match assets::facts::legacy_color_variant(identifier, metadata) {
+        Some(variant) => (Arc::from(variant), 0),
+        None => (Arc::clone(identifier), metadata),
+    }
+}
+
 /// Identity and authoritative item state used to select each hand's native model.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PreviewHandItem {
