@@ -539,6 +539,14 @@ summary = "Pack cursors hide the crosshair only when text switches them and by s
 closes_when = "Every pack cursor matches retail."
 
 [[gap]]
+id = "ui-older-pack-renderers"
+kind = "unverified"
+gate = "P5.2-HUD"
+paths = ["crates/json-ui/src/bind/apply.rs", "crates/ui-screens/src/hud_renderers.rs"]
+summary = "`#show_item` over an empty cell, and standalone crosshair art on opaque black with Invert Crosshair off, lack a retail comparison."
+closes_when = "Both match retail with a pack that uses them."
+
+[[gap]]
 id = "ui-hud-pack-touches"
 kind = "defect"
 gate = "P5.2-HUD"

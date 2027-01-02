@@ -136,7 +136,9 @@ impl Binder<'_> {
                         return item
                             .values
                             .get(name)
-                            .map(|v| (v.clone(), Inputs::collection(collection, index as usize)));
+                            .cloned()
+                            .or_else(|| shows_item(name, item))
+                            .map(|v| (v, Inputs::collection(collection, index as usize)));
                     }
                     self.data
                         .collection_defaults
@@ -144,6 +146,12 @@ impl Binder<'_> {
                         .get(name)
                         .map(|v| (v.clone(), Inputs::default()))
                 });
+                // The host draws a cell's own icon, which a stack key alone cannot name.
+                if let Some(icon) = item.and_then(|item| item.values.get(ITEM_RENDERER_DATA))
+                    && names_item_icon(control, source, rename)
+                {
+                    own.insert(ITEM_RENDERER_DATA.to_owned(), icon.clone());
+                }
             }
             Kind::Details { collection, prefix } => details(collection, prefix, scope, own),
             Kind::View { .. } => {}
@@ -194,6 +202,24 @@ impl Binder<'_> {
             native::apply(target, &value, control, own, native);
         }
     }
+}
+
+const ITEM_ID_AUX: &str = crate::vanilla::Binding::ItemIdAux.as_str();
+const ITEM_RENDERER_DATA: &str = crate::vanilla::Binding::ItemRendererData.as_str();
+
+/// The flag vanilla's item renderer bound to its visibility until it read `#item_renderer_data`.
+/// An item cell always shows it: an empty one draws nothing, and hiding it would leave a binding
+/// that runs only while visible unable to show the next item.
+fn shows_item(name: &str, item: &super::CollectionItem) -> Option<Scalar> {
+    (name == "#show_item" && item.values.contains_key(ITEM_ID_AUX)).then_some(Scalar::Bool(true))
+}
+
+/// Whether a binding tells an item renderer which stack to draw by its older key.
+fn names_item_icon(control: &ResolvedControl, source: &Source, rename: &str) -> bool {
+    matches!(source, Source::Simple(name) if name == ITEM_ID_AUX)
+        && (rename.is_empty() || rename == ITEM_ID_AUX)
+        && control.properties.get("renderer").and_then(Value::as_str)
+            == Some(crate::vanilla::Renderer::InventoryItemRenderer.as_str())
 }
 
 /// A bag read as an expression's property scope.

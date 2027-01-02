@@ -652,6 +652,49 @@ impl ServerAtlas {
         self.residency.resident.get(key).copied()
     }
 
+    /// Whether the resident image at `key` is opaque throughout with pure black corners, as art
+    /// made only for the invert blend is: black inverts nothing, so such art needs no alpha.
+    pub(crate) fn opaque_on_black(&self, key: &str) -> bool {
+        let native = self
+            .is_native_sheet(key)
+            .then(|| self.native_sprite(key))
+            .flatten();
+        let (page, [x, y, width, height]) = if let Some((index, rect)) = native {
+            (
+                self.native_pages().get(index).cloned(),
+                rect.map(|side| side as usize),
+            )
+        } else if let Some(placed) = self.placement(key) {
+            let index = usize::from(placed.page);
+            let page = self
+                .images()
+                .get(index)
+                .cloned()
+                .or_else(|| self.slot_page(index));
+            (page, placed.rect.map(usize::from))
+        } else {
+            return false;
+        };
+        let Some(page) = page.filter(|_| width > 0 && height > 0) else {
+            return false;
+        };
+        let stride = page.dimensions()[0] as usize * 4;
+        let row = |at: usize| {
+            let start = (y + at) * stride + x * 4;
+            page.pixels().get(start..start + width * 4)
+        };
+        let black_ends = |at| {
+            row(at).is_some_and(|row| {
+                row.starts_with(&[0, 0, 0, 255]) && row.ends_with(&[0, 0, 0, 255])
+            })
+        };
+        black_ends(0)
+            && black_ends(height - 1)
+            && (0..height).all(|at| {
+                row(at).is_some_and(|row| row.iter().skip(3).step_by(4).all(|alpha| *alpha == 255))
+            })
+    }
+
     /// Page images in order, for the reserved dynamic pages.
     pub fn images(&self) -> &[UiTexturePage] {
         &self.residency.images

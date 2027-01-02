@@ -309,6 +309,12 @@ impl<'a> Textures<'a> {
         }
     }
 
+    /// Whether the pack art `path` draws from is a shape on an opaque black background, which only
+    /// the invert blend hides.
+    pub fn opaque_on_black(&self, path: &str) -> bool {
+        self.atlas.opaque_on_black(&self.canonical(path))
+    }
+
     /// Looks up [`Self::sprite`], given whether `path` draws from a native sheet.
     fn find_sprite(&self, path: &str, native: bool) -> Option<(u16, [f32; 4])> {
         if !self.admits(path) {

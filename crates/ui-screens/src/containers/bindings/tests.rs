@@ -216,6 +216,10 @@ fn hidden_book_refreshes_offhand_counts_and_armor_nbt() {
         glint: false,
         uv: [0, 0, 1, 1],
     };
+    let enchanted_icon = IconRef {
+        glint: true,
+        ..icon
+    };
     let items = ContainerFrame {
         armor_icons: &[Some(icon), None, None, None],
         offhand_icon: Some(icon),
@@ -240,11 +244,7 @@ fn hidden_book_refreshes_offhand_counts_and_armor_nbt() {
         .unwrap(),
         ..helmet.clone()
     };
-    let key = i64::from(protocol::item_id_aux(&enchanted, true));
-    let input = ContainerInput {
-        id_aux: &[(key, icon)],
-        ..inputs.input(ScreenLayout::Personal { book: false })
-    };
+    let input = inputs.input(ScreenLayout::Personal { book: false });
     let equip = |source: &mut LoomSource, window, stack| {
         source
             .player
@@ -261,7 +261,7 @@ fn hidden_book_refreshes_offhand_counts_and_armor_nbt() {
             matches!(node.visual(), ui::UiVisual::Text { layout, .. } if layout.lays_out(text))
         })
     };
-    let shows_icon = |nodes: &[ui::UiNode]| {
+    let shows_icon = |nodes: &[ui::UiNode], icon: IconRef| {
         nodes
             .iter()
             .any(|node| node.visual() == &icon.visual([255; 4]))
@@ -280,15 +280,92 @@ fn hidden_book_refreshes_offhand_counts_and_armor_nbt() {
         );
         let (nodes, _) = paint(&mut screen, &source, &items, input);
         assert!(shows(&nodes, &count.to_string()), "offhand count {count}");
-        assert!(!shows_icon(&nodes));
+        assert!(shows_icon(&nodes, icon));
     }
     equip(&mut source, protocol::ARMOR_WINDOW_ID, enchanted);
+    let items = ContainerFrame {
+        armor_icons: &[Some(enchanted_icon), None, None, None],
+        ..items
+    };
     let (nodes, _) = paint(&mut screen, &source, &items, input);
     assert!(shows(&nodes, "§o§bGuard§r§r§r"));
     assert!(
-        shows_icon(&nodes),
-        "the renderer received the enchanted #item_id_aux"
+        shows_icon(&nodes, enchanted_icon) && !shows_icon(&nodes, icon),
+        "the #item_id_aux renderer follows the cell's icon"
     );
+}
+
+/// Packs replace the shared item renderer with one bound to the older collection names.
+#[test]
+fn an_older_item_renderer_draws_a_container_cells_own_icon() {
+    for condition in ["none", "visible"] {
+        let mut source = source();
+        let mut screen = ContainerScreen::default();
+        let mut paint = painter_of(engine_with(|catalog| {
+            catalog.overlay_text(
+                "ui/legacy.json",
+                &r##"{"namespace":"crafting","inventory_screen":{"type":"screen","controls":[
+                    {"armor":{"type":"panel","collection_name":"armor_items","controls":[
+                        {"icon":{"type":"custom","renderer":"inventory_item_renderer","size":[16,16],
+                            "collection_index":0,"bindings":[
+                                {"binding_type":"collection","binding_collection_name":"armor_items",
+                                    "binding_name":"#item_id_aux","binding_condition":"CONDITION"},
+                                {"binding_type":"collection","binding_collection_name":"armor_items",
+                                    "binding_name":"#show_item","binding_name_override":"#visible",
+                                    "binding_condition":"CONDITION"}]}}
+                    ]}}
+                ]}}"##
+                    .replace("CONDITION", condition),
+            );
+        }));
+        let inputs = Inputs::default();
+        let icon = |x| IconRef {
+            page: 1,
+            color_mask: None,
+            glint: false,
+            uv: [x, 0, x + 1, 1],
+        };
+        for (id, artwork) in [
+            (0, None),
+            (1, Some(1)),
+            (1, Some(2)),
+            (0, None),
+            (2, Some(3)),
+        ] {
+            source
+                .player
+                .inventory
+                .ledger_mut()
+                .apply(&InventoryEvent::Content(protocol::InventoryContentEvent {
+                    container: ContainerIdentity::window(protocol::ARMOR_WINDOW_ID),
+                    slots: Arc::from([if id == 0 {
+                        NetworkItemStack::empty()
+                    } else {
+                        NetworkItemStack {
+                            network_id: id,
+                            count: 1,
+                            stack_network_id: 7,
+                            ..NetworkItemStack::empty()
+                        }
+                    }]),
+                    storage_item: NetworkItemStack::empty(),
+                }));
+            let items = ContainerFrame {
+                armor_icons: &[artwork.map(icon), None, None, None],
+                ..inputs.items()
+            };
+            let input = inputs.input(ScreenLayout::Personal { book: false });
+            let (nodes, _) = paint(&mut screen, &source, &items, input, 0.0);
+            let drawn: Vec<u16> = (1..4)
+                .filter(|x| {
+                    nodes
+                        .iter()
+                        .any(|node| node.visual() == &icon(*x).visual([255; 4]))
+                })
+                .collect();
+            assert_eq!(drawn, Vec::from_iter(artwork), "{condition}: item {id}");
+        }
+    }
 }
 
 /// The tooltip follows the pointer without another layout, stays on the screen and draws icons.

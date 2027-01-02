@@ -549,12 +549,15 @@ fn standalone_sprite(canvas: &Canvas<'_>, path: &str) -> Option<SheetSprite> {
     })
 }
 
-/// Centers the pack crosshair or built-in art with the selected color blending.
+/// Centers the pack crosshair or built-in art with the selected color blending. Icons-sheet art,
+/// and standalone art drawn on opaque black, leave their black background out of the plain blend;
+/// other standalone art keeps its own alpha and colours, dark outlines included.
 fn crosshair(canvas: &mut Canvas<'_>, sprite: SheetSprite, dest: [f32; 4], blend: ui::UiBlendMode) {
     let role = assets::HudTextureRole::Crosshair;
     let standalone =
         standalone_sprite(canvas, CROSSHAIR_TEXTURE).map(|sprite| (sprite, CROSSHAIR_SIDE));
-    let from_icons = standalone.is_none();
+    let black_background =
+        standalone.is_none() || canvas.textures().opaque_on_black(CROSSHAIR_TEXTURE);
     let (sprite, gui_side) = standalone
         .or_else(|| {
             let (page, [x, y, width, height]) = canvas.textures().sprite(role.source_path())?;
@@ -586,7 +589,7 @@ fn crosshair(canvas: &mut Canvas<'_>, sprite: SheetSprite, dest: [f32; 4], blend
             uv: sprite.uv,
         },
         ui::UiBlendMode::Alpha | ui::UiBlendMode::Backdrop | ui::UiBlendMode::Filter => {
-            if from_icons {
+            if black_background {
                 UiVisual::RgbCoverageSprite {
                     texture_page: sprite.page,
                     uv: sprite.uv,
