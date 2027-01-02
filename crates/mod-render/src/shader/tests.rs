@@ -131,6 +131,24 @@ fn deepest_admitted_statement_validates_from_a_small_stack() {
     result.unwrap();
 }
 
+/// An effect whose branches nest one level per `else if`, which braces alone don't show.
+fn else_chain(links: usize) -> String {
+    let chain = "else if uv.x < 0.5 { r = 0.5; } ".repeat(links);
+    format!(
+        "fn effect(uv: vec2<f32>) -> vec3<f32> {{ var r = 0.0; if uv.x < 0.1 {{ r = 1.0; }} {chain} return vec3<f32>(r); }}"
+    )
+}
+
+/// A level per link would exhaust the stack of whichever thread compiles the shader.
+#[test]
+fn long_else_if_chains_are_rejected() {
+    compose(&else_chain(MAX_BLOCK_DEPTH - 2), false).unwrap();
+    let error = compose(&else_chain(MAX_BLOCK_DEPTH), false).unwrap_err();
+    assert!(error.contains("nest"), "{error}");
+    let error = compose(&else_chain(450), false).unwrap_err();
+    assert!(error.contains("else branches"), "{error}");
+}
+
 #[test]
 fn oversized_values_are_rejected() {
     for case in [
