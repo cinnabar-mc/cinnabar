@@ -59,7 +59,7 @@ fn replacing_a_mount_window_refreshes_chest_limits_during_inventory_drain() {
     world.insert_resource(ClientWorld::with_stream(stream));
     world.insert_resource(PlayerRuntime(player_state::PlayerState::new(1)));
     world.insert_resource(UiRuntimeResource(client_ui::ui_runtime::UiRuntime::new(1)));
-    for (sequence, actor_id, chest) in [(4, 2, 15), (5, 3, 0)] {
+    for (sequence, actor_id, window_id, chest) in [(4, 2, 4, 15), (5, 3, 5, 0)] {
         world
             .run_system_once(
                 move |mut player: ResMut<PlayerRuntime>,
@@ -69,7 +69,7 @@ fn replacing_a_mount_window_refreshes_chest_limits_during_inventory_drain() {
                         session_generation: simulation_clock::identity::SessionGeneration::new(1),
                         sequence: protocol::identity::FifoSequence::new(sequence),
                         event: WorldEvent::Inventory(protocol::InventoryEvent::Equip {
-                            container: protocol::ContainerIdentity::window(sequence as u8),
+                            container: protocol::ContainerIdentity::window(window_id),
                             actor_unique_id: actor_id,
                             equipment: protocol::HorseEquipment::One { role: 0 },
                         }),
