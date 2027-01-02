@@ -304,5 +304,25 @@ fn only_intersected_actors_need_live_admission_and_rejected_hits_do_not_occlude(
         assert_eq!(hit, reference);
         assert_eq!(hit.map(|hit| hit.runtime_id), winner);
         assert_eq!(checks.get(), count);
+        let lookups = std::cell::Cell::new(0);
+        let retained = pick_observed_geometry(
+            world.remote_actors().map(|actor| {
+                (
+                    actor.runtime_id,
+                    actor.entity_fact.pick_radius,
+                    world.pick_hit_boxes(actor),
+                )
+            }),
+            |id| {
+                lookups.set(lookups.get() + 1);
+                world.actor(id)
+            },
+            |actor| actor.runtime_id != 1,
+            origin,
+            direction,
+            5.0,
+        );
+        assert_eq!(retained, reference);
+        assert_eq!(lookups.get(), count);
     }
 }

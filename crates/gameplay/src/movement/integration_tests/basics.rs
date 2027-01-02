@@ -547,6 +547,18 @@ fn local_physics_runs_exactly_twenty_fixed_ticks_and_interpolates_the_eye() {
     let eye = physics.render_eye_position().expect("interpolated eye");
     assert!(eye.iter().all(|component| component.is_finite()));
     assert!(eye[2] <= 0.0);
+    let dt = Duration::from_millis(17);
+    let preview = physics.exact_render_eye_position_after(dt);
+    let rounded = physics.render_eye_position_after(dt);
+    let aim = physics.frame_aim_after([173.0, -42.0], dt);
+    let alpha = physics.partial_tick_after(dt);
+    assert_eq!(physics.state().unwrap().tick, 20);
+    assert_eq!(physics.render_eye_position(), Some(eye));
+    physics.advance(dt, forward_physics_input(), &Floor);
+    assert_eq!(physics.exact_render_eye_position(), preview);
+    assert_eq!(physics.render_eye_position(), rounded);
+    assert_eq!(physics.frame_aim([173.0, -42.0]), aim);
+    assert_eq!(physics.tick_alpha(), alpha);
 }
 
 #[test]

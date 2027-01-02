@@ -100,10 +100,58 @@ pub struct MountFacts {
     pub server_owns_dismount: bool,
 }
 
+/// Retaining the decoder's input prevents address reuse and forces edits to copy the bytes.
+#[derive(Default)]
+pub struct EquipmentEnchantments {
+    boots: CachedLevels<2>,
+    leggings: CachedLevels<1>,
+}
+
+type CachedLevels<const N: usize> = Option<(std::sync::Arc<[u8]>, [u8; N])>;
+
+/// Uses the protocol decoder's first-match and malformed-data rules on a cache miss.
+fn levels<const N: usize>(
+    cached: &mut CachedLevels<N>,
+    stack: Option<&protocol::NetworkItemStack>,
+    enchantments: [Enchantment; N],
+) -> [u8; N] {
+    let Some(stack) = stack else {
+        *cached = None;
+        return [0; N];
+    };
+    if let Some((bytes, values)) = cached
+        && std::sync::Arc::ptr_eq(bytes, &stack.extra_data)
+    {
+        return *values;
+    }
+    let values = enchantments.map(|enchantment| {
+        protocol::item_enchantment_level(&stack.extra_data, i16::from(enchantment.wire_value()))
+            .unwrap_or(0)
+    });
+    *cached = Some((stack.extra_data.clone(), values));
+    values
+}
+
+/// Reads movement facts without retaining equipment between calls.
 pub fn read(
     player: Option<&PlayerState>,
     stream: &impl crate::GameplayWorld,
     item_in_use: bool,
+) -> LocalMovementFacts {
+    read_cached(
+        player,
+        stream,
+        item_in_use,
+        &mut EquipmentEnchantments::default(),
+    )
+}
+
+/// Reads current movement state, reusing decoded levels for unchanged armor bytes.
+pub fn read_cached(
+    player: Option<&PlayerState>,
+    stream: &impl crate::GameplayWorld,
+    item_in_use: bool,
+    equipment: &mut EquipmentEnchantments,
 ) -> LocalMovementFacts {
     let Some(player) = player else {
         return LocalMovementFacts::default();
@@ -150,12 +198,12 @@ pub fn read(
     let hunger_below_floor = player.facts.hunger().map(|hunger| {
         u32::from(hunger.current()) <= u32::from(SPRINT_HUNGER_FLOOR) * u32::from(hunger.scale())
     });
-    let level = |item: Option<&protocol::NetworkItemStack>, enchantment: Enchantment| {
-        item.and_then(|item| {
-            protocol::item_enchantment_level(&item.extra_data, i16::from(enchantment.wire_value()))
-        })
-        .unwrap_or(0)
-    };
+    let [depth_strider, soul_speed] = levels(
+        &mut equipment.boots,
+        boots,
+        [Enchantment::DepthStrider, Enchantment::SoulSpeed],
+    );
+    let [swift_sneak] = levels(&mut equipment.leggings, armor(2), [Enchantment::SwiftSneak]);
     // A mount the player got off on the client is left until the server's links change.
     let mount_unique_id = player
         .facts
@@ -218,9 +266,9 @@ pub fn read(
         elytra_ready,
         instabuild: player.facts.instabuild().unwrap_or(false),
         can_stand_on_snow,
-        depth_strider: level(boots, Enchantment::DepthStrider),
-        soul_speed: level(boots, Enchantment::SoulSpeed),
-        swift_sneak: level(armor(2), Enchantment::SwiftSneak),
+        depth_strider,
+        soul_speed,
+        swift_sneak,
         swim_hunger_blocked: !can_fly && hunger_below_floor.unwrap_or(true),
         sprint_blocked: if ride.is_some() {
             !stream.local_rider_can_sprint()
@@ -358,6 +406,37 @@ mod tests {
     use super::*;
 
     mod reboarding;
+
+    #[test]
+    fn equipment_levels_follow_replaced_bytes_and_malformed_tags() {
+        let mut cache = None;
+        let boots = protocol::NetworkItemStack {
+            extra_data: protocol::edit_item_extra(
+                &[0; 10],
+                &protocol::ItemNbtEdit {
+                    enchantments: Some(vec![(i16::from(Enchantment::SoulSpeed.wire_value()), 3)]),
+                    ..Default::default()
+                },
+            )
+            .unwrap(),
+            ..Default::default()
+        };
+        let malformed = protocol::NetworkItemStack {
+            extra_data: [255, 255, 1].into(),
+            ..Default::default()
+        };
+        let mut read = |stack| {
+            levels(
+                &mut cache,
+                stack,
+                [Enchantment::DepthStrider, Enchantment::SoulSpeed],
+            )
+        };
+        assert_eq!(read(Some(&boots)), [0, 3]);
+        assert_eq!(read(Some(&boots)), [0, 3]);
+        assert_eq!(read(Some(&malformed)), [0, 0]);
+        assert_eq!(read(None), [0, 0]);
+    }
 
     /// Resolves the fixture's movement traits from the pinned carrier.
     fn flies(stack: &client_world::CanonicalItemStack, corrected_damage: Option<u32>) -> bool {

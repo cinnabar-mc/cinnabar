@@ -152,18 +152,32 @@ pub(crate) fn can_destroy_in_creative(
         })
 }
 
+/// Verifies a present inventory stack against its recorded NBT digest.
+fn verified_item(stack: &protocol::NetworkItemStack) -> Option<VerifiedNetworkItemStack> {
+    VerifiedNetworkItemStack::try_new(stack.clone(), stack.nbt_digest).ok()
+}
+
+/// Bare hands share one validated empty value across inventory and hand actions.
+fn empty_hand() -> Option<VerifiedNetworkItemStack> {
+    static EMPTY: std::sync::LazyLock<Option<VerifiedNetworkItemStack>> =
+        std::sync::LazyLock::new(|| {
+            let stack = protocol::NetworkItemStack::empty();
+            let digest = stack.nbt_digest;
+            VerifiedNetworkItemStack::try_new(stack, digest).ok()
+        });
+    EMPTY.clone()
+}
+
 /// Freezes selected player backing when its inventory slot is known.
 pub fn verified_selection(player: &player_state::PlayerState) -> Option<FrozenMiningSelection> {
     let selected = player
         .inventory
         .selected_backing_stack_snapshot(player.facts.player_game_mode())?;
-    let stack = match selected.state {
+    let item = match selected.state {
         PlayerInventorySlot::Unknown => return None,
-        PlayerInventorySlot::Empty => protocol::NetworkItemStack::empty(),
-        PlayerInventorySlot::Present(stack) => stack.clone(),
+        PlayerInventorySlot::Empty => empty_hand()?,
+        PlayerInventorySlot::Present(stack) => verified_item(stack)?,
     };
-    let digest = stack.nbt_digest;
-    let item = VerifiedNetworkItemStack::try_new(stack, digest).ok()?;
     Some(FrozenMiningSelection {
         slot: selected.slot,
         item,
@@ -189,14 +203,10 @@ pub fn hand_interaction_selection(
     {
         return None;
     }
-    let stack = match selected.state {
-        PlayerInventorySlot::Unknown | PlayerInventorySlot::Empty => {
-            protocol::NetworkItemStack::empty()
-        }
-        PlayerInventorySlot::Present(stack) => stack.clone(),
+    let item = match selected.state {
+        PlayerInventorySlot::Unknown | PlayerInventorySlot::Empty => empty_hand()?,
+        PlayerInventorySlot::Present(stack) => verified_item(stack)?,
     };
-    let digest = stack.nbt_digest;
-    let item = VerifiedNetworkItemStack::try_new(stack, digest).ok()?;
     Some(FrozenMiningSelection {
         slot: selected.slot,
         item,
