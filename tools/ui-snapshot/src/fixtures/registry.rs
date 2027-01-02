@@ -240,7 +240,7 @@ pub(super) const STATES: &[State] = &[
         size: SIZE,
         gui_scale: GUI_SCALE,
         fixture: || Fixture::BundleTooltip {
-            stacks: 14,
+            stacks: 15,
             selected: false,
         },
     },

@@ -483,6 +483,43 @@ fn a_bundle_tooltip_drops_what_its_animations_destroy() {
     assert_eq!(shown, [true, true, true, false]);
 }
 
+#[test]
+fn a_bundle_is_full_only_at_its_limit() {
+    let engine = engine_with(|catalog| {
+        catalog.overlay_text(
+            "ui/gameplay_common.json",
+            r##"{"namespace":"gameplay","bundle_slot":{"type":"panel","size":[20,20],"controls":[
+                {"icon":{"type":"custom","renderer":"inventory_item_renderer","size":[20,20],"bindings":[
+                    {"binding_type":"collection","binding_collection_name":"bundle_items",
+                        "binding_name":"#item_renderer_data"},
+                    {"binding_name":"#is_selected_bundle_full","binding_name_override":"#visible"}]}}
+            ]}}"##,
+        );
+    });
+    let icon = IconRef {
+        page: 1,
+        color_mask: None,
+        glint: false,
+        uv: [1, 0, 2, 1],
+    };
+    let mut tooltip = one_icon_tooltip(icon);
+    let (source, inputs) = (source(), Inputs::default());
+    let (mut screen, mut paint) = (ContainerScreen::default(), painter_of(engine));
+    let full = [63, 64, 105].map(|held| {
+        tooltip.fill = (held, 64);
+        let input = ContainerInput {
+            pointer: Some([100.0, 50.0]),
+            bundle: Some(&tooltip),
+            ..inputs.input(ScreenLayout::Personal { book: false })
+        };
+        let (nodes, _) = paint(&mut screen, &source, &inputs.items(), input, 0.0);
+        nodes
+            .iter()
+            .any(|node| node.visual() == &icon.visual([255; 4]))
+    });
+    assert_eq!(full, [false, true, false]);
+}
+
 /// Stationary and pointer-only frames rebuild no rows. A server correction replaces just one.
 #[test]
 fn double_chest_retains_rows_and_replays_only_static_paint() {

@@ -56,7 +56,7 @@ impl BundleTooltip {
             ("#show_bundle_tooltip_hover", true),
             ("#bundle_has_selected_item", !self.caption.is_empty()),
             ("#is_selected_bundle_empty", held == 0),
-            ("#is_selected_bundle_full", held > 0 && held >= limit),
+            ("#is_selected_bundle_full", held == limit),
         ] {
             data.set_global(name, Scalar::Bool(value));
         }
@@ -75,7 +75,7 @@ impl BundleTooltip {
         };
         data.set_global("#more_hidden_items_text", Scalar::Text(more));
         // The bar clips away the share of the bundle that is still free.
-        let free = 1.0 - f64::from(held.min(limit)) / f64::from(limit.max(1));
+        let free = 1.0 - f64::from(held) / f64::from(limit.max(1));
         data.set_global("#bundle_weight_bar_ratio", Scalar::Num(free));
         data.set_grid_dimensions(
             "#bundle_tooltip_grid_dimensions",

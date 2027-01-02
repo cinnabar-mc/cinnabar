@@ -524,14 +524,6 @@ summary = "A pack's `once` bindings in the bundle tooltip run again when its dat
 closes_when = "They keep their value as long as native."
 
 [[gap]]
-id = "gameplay-bundle-overfull"
-kind = "defect"
-gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
-paths = ["crates/ui-screens/src/containers/bundle_tooltip.rs"]
-summary = "A bundle holding more than its limit reads as full, where native requires the held weight to equal the limit."
-closes_when = "An overfull bundle shows its tooltip as native."
-
-[[gap]]
 id = "gameplay-bundle-open-slot"
 kind = "defect"
 gate = "P5.5-INTERACTION-COMBAT-INVENTORY"

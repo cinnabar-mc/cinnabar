@@ -175,7 +175,7 @@ pub fn player(block_identity: i32) -> Result<PlayerState, String> {
     Ok(player)
 }
 
-/// [`player`] with a bundle in [`BUNDLE_SLOT`] that holds `stacks` stacks, one item bigger each.
+/// [`player`] with a bundle in [`BUNDLE_SLOT`] that holds `stacks` stacks of one to eight items; 15 fill it.
 pub fn bundle_player(stacks: u16) -> Result<PlayerState, String> {
     let mut player = player(0)?;
     let mut extra_data = vec![255, 255, 1, 10, 0, 0, 3, 9, 0];
@@ -193,7 +193,7 @@ pub fn bundle_player(stacks: u16) -> Result<PlayerState, String> {
         .map(|index| NetworkItemStack {
             network_id: ITEMS[usize::from(index) % 4].id,
             stack_network_id: 300 + i32::from(index),
-            count: index + 1,
+            count: index % 8 + 1,
             ..NetworkItemStack::empty()
         })
         .collect();

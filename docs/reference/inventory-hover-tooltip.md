@@ -78,9 +78,13 @@ below were read from the native 1.26.70 controller.
 | `#is_hidden_items_label` | Stacks are hidden and the cell is the last (columns × rows − 1) |
 | `#more_hidden_items_text` | `+` and the hidden count, empty when none is hidden |
 | `#bundle_weight_bar_ratio` | The free share, (limit − held) / limit, which the bar clips away |
-| `#is_selected_bundle_full` | The held weight equals the limit |
+| `#is_selected_bundle_full` | The held weight equals the limit; an overfull bundle is not full |
 | `#is_selected_bundle_empty` | Nothing is held, or the bundle has no contents |
 | `#bundle_empty_description` | `item.<name>.empty.description`, else `item.bundle.empty.description` |
+
+The selected cell belongs to the hovered slot, not to the bundle in it. Native forgets it when the
+pointer leaves the slot or the slot stops holding a bundle, so a hotbar key that swaps in another
+bundle keeps the cell.
 
 `bundle_tooltip_renderer` places the control at the pointer in GUI pixels, with none of the hover
 text's offset. Cinnabar draws it there and moves it back inside the screen where it would leave it;
