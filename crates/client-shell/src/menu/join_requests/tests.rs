@@ -70,8 +70,10 @@ fn answers_go_out_in_order_and_the_next_request_takes_the_popup() {
     // Back on the popup declines, as vanilla's modal escape presses its second button.
     menu.go_back();
     assert_eq!(menu.view().join_request, None);
+    assert!(menu.has_join_request_work());
     assert_eq!(menu.take_join_reply(), Some((1, true)));
     assert_eq!(menu.take_join_reply(), Some((2, false)));
+    assert!(!menu.has_join_request_work());
     assert_eq!(menu.take_join_reply(), None);
     assert_eq!(menu.screen(), MenuScreen::Home);
 }

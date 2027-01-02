@@ -113,7 +113,7 @@ fn update(
         world.players,
         presence_settings,
     );
-    if !presence_settings.allow_joins {
+    if !presence_settings.allow_joins && menu.has_join_request_work() {
         menu.clear_join_requests();
     }
     relay_join_requests(presence, &mut menu, now);
@@ -140,9 +140,12 @@ fn join_invite(menu: &mut MenuRuntime, address: String) {
 }
 
 /// Moves Discord's new join requests into the menu and sends the host's answers back.
-fn relay_join_requests(presence: &Presence, menu: &mut MenuRuntime, now: Duration) {
+fn relay_join_requests(presence: &Presence, menu: &mut ResMut<MenuRuntime>, now: Duration) {
     while let Some(request) = presence.take_join_request() {
         menu.push_join_request(request.user_id, request.name, now);
+    }
+    if !menu.has_join_request_work() {
+        return;
     }
     menu.expire_join_requests(now);
     while let Some((user_id, accept)) = menu.take_join_reply() {

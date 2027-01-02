@@ -45,6 +45,35 @@ fn focus_tracks_menu_and_ui_changes_without_retaining_stale_ownership() {
 }
 
 #[test]
+fn settled_focus_rechecks_chat_and_removed_owners() {
+    let mut app = App::new();
+    app.init_resource::<ScreenFocus>()
+        .insert_resource(PlayerRuntime(player_state::PlayerState::new(1)))
+        .insert_resource(UiRuntimeResource(UiRuntime::new(1)))
+        .insert_resource(UiPresentationResource(Box::new(
+            client_ui::test_support::mini_engine_presentation(),
+        )))
+        .insert_resource(MenuRuntime::new(false, 2, "Focus".into()))
+        .add_systems(Update, publish_screen_focus);
+    app.update();
+    app.update();
+    app.world_mut()
+        .resource_scope(|world, mut player: Mut<PlayerRuntime>| {
+            world
+                .resource_mut::<UiRuntimeResource>()
+                .open_chat(&mut player);
+        });
+    app.update();
+    assert!(app.world().resource::<ScreenFocus>().ui_focused);
+    app.update();
+    app.world_mut().remove_resource::<UiRuntimeResource>();
+    app.update();
+    let focus = app.world().resource::<ScreenFocus>();
+    assert!(!focus.ui_focused && !focus.absorbs_input);
+    assert_eq!(focus.steals_mouse, None);
+}
+
+#[test]
 fn shell_controls_publish_pick_binding_and_clear_the_next_frame() {
     let mut app = App::new();
     app.init_resource::<GameplayScreenControls>()

@@ -26,6 +26,23 @@ pub struct MenuInputContext<'w, 's> {
     pub(super) owner: Option<Res<'w, crate::ui_resources::FrameInputOwner>>,
 }
 
+/// Retires hidden-menu input without allocating a list or replaying it when the menu opens.
+pub(super) fn menu_events<M: bevy::prelude::Message, T>(
+    visible: bool,
+    messages: Option<&Messages<M>>,
+    cursor: &mut MessageCursor<M>,
+    project: impl FnMut(&M) -> Option<T>,
+) -> Vec<T> {
+    let Some(messages) = messages else {
+        return Vec::new();
+    };
+    if !visible {
+        cursor.clear(messages);
+        return Vec::new();
+    }
+    cursor.read(messages).filter_map(project).collect()
+}
+
 /// Tracks modifiers and native input without consuming menu navigation's messages.
 #[derive(Default)]
 pub(crate) struct KeyLabelInput {
