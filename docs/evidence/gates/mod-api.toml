@@ -266,10 +266,10 @@ closes_when = "Native ranges replace it."
 
 [[gap]]
 id = "mod-api-helper-sandbox"
-kind = "defect"
-paths = ["crates/mod-host/src/helper/restricted.rs"]
-summary = "The helper sandbox, and so server mods, runs only on Linux with delegated controllers; it leaves CPU unbounded without the cpu controller, leaks metadata and robust lists, and awaits security review."
-closes_when = "A reviewed sandbox runs on each platform."
+kind = "provisional"
+paths = ["crates/mod-host/src/helper.rs"]
+summary = "Server mods have the same containment as personal mods, WebAssembly without WASI: no OS sandbox holds a server that breaks out of Wasmtime."
+closes_when = "The maintainers accept that, or a reviewed OS sandbox runs on each platform."
 
 [[gap]]
 id = "mod-api-paired-projects"

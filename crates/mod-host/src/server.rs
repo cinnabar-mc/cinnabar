@@ -1,4 +1,4 @@
-//! Transactional server-bundle host. Production callers must use a restricted helper.
+//! Transactional server-bundle host. Production callers must run it in the helper process.
 
 use crate::{helper::Event, runtime::cinnabar::session::items};
 use anyhow::{Result, ensure};
@@ -451,7 +451,8 @@ pub struct BundleHost {
 }
 
 impl BundleHost {
-    /// Unsafe for production remote code: this explicit developer path has no OS sandbox.
+    /// Not for production remote code: this explicit developer path has no helper process, which a
+    /// missed deadline kills.
     pub fn developer_in_process(
         bytes: &[u8],
         owner: Principal,

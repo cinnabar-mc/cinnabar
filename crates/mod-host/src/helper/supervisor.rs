@@ -15,20 +15,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// How a helper process starts.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Launch {
-    /// The developer helper: a cleared environment carrying only the developer switch.
-    Developer,
-    /// The restricted helper: contained before `exec` and locked down before it serves.
-    Restricted,
-}
-
 #[derive(Default)]
 struct State {
     child: Option<Child>,
-    /// The restricted child's containment, released only once the child has been reaped.
-    containment: Option<super::restricted::Containment>,
     revoked: bool,
 }
 
@@ -40,7 +29,6 @@ impl Process {
     /// The helper's stderr goes to `log`, cut and rate-limited.
     pub(super) fn start(
         executable: PathBuf,
-        launch: Launch,
         prepare: impl FnOnce() -> Result<Start> + Send + 'static,
         requests: mpsc::Receiver<Dispatch>,
         responses: mpsc::SyncSender<(Instant, Result<Reply>)>,
@@ -52,7 +40,7 @@ impl Process {
             .name("experience-ipc".into())
             .spawn(move || {
                 let startup = prepare().and_then(|startup| {
-                    let (mut input, mut output, stderr) = worker.launch(executable, launch)?;
+                    let (mut input, mut output, stderr) = worker.launch(executable)?;
                     std::thread::Builder::new()
                         .name("experience-stderr".into())
                         .spawn(move || forward_stderr(stderr, &log))?;
@@ -85,11 +73,7 @@ impl Process {
     }
 
     /// Publishes a launched child only if cancellation has not revoked the pending helper.
-    fn launch(
-        &self,
-        executable: PathBuf,
-        launch: Launch,
-    ) -> Result<(ChildStdin, ChildStdout, ChildStderr)> {
+    fn launch(&self, executable: PathBuf) -> Result<(ChildStdin, ChildStdout, ChildStderr)> {
         ensure!(!self.0.lock().unwrap().revoked, "helper startup revoked");
         let mut command = Command::new(executable);
         #[cfg(all(windows, not(debug_assertions)))]
@@ -99,23 +83,13 @@ impl Process {
 
             command.creation_flags(CREATE_NO_WINDOW);
         }
-        let mut containment = None;
-        match launch {
-            Launch::Developer => {
-                command
-                    .arg("server-helper")
-                    .env_clear()
-                    .env(DEVELOPER_ENV, "1");
-                // The granted scope may name the developer loopback media origin, which
-                // validates only with its CA variable present.
-                if let Some(ca) = std::env::var_os(server_experience::fetch::DEVELOPER_MEDIA_CA_ENV)
-                {
-                    command.env(server_experience::fetch::DEVELOPER_MEDIA_CA_ENV, ca);
-                }
-            }
-            Launch::Restricted => {
-                command.arg(super::restricted::RESTRICTED_COMMAND);
-                containment = Some(super::restricted::contain(&mut command)?);
+        command.arg("server-helper").env_clear();
+        if super::developer_mode() {
+            command.env(DEVELOPER_ENV, "1");
+            // The granted scope may name the developer loopback media origin, which validates
+            // only with its CA variable present.
+            if let Some(ca) = std::env::var_os(server_experience::fetch::DEVELOPER_MEDIA_CA_ENV) {
+                command.env(server_experience::fetch::DEVELOPER_MEDIA_CA_ENV, ca);
             }
         }
         let mut child = command
@@ -138,7 +112,6 @@ impl Process {
             bail!("helper startup revoked");
         }
         state.child = Some(child);
-        state.containment = containment;
         Ok((input, output, stderr))
     }
 
@@ -151,18 +124,13 @@ impl Process {
         }
     }
 
-    /// Takes the child under a short lock and waits for its exit on a separate thread, then
-    /// releases its containment.
+    /// Takes the child under a short lock and waits for its exit on a separate thread.
     pub(super) fn reap(&self) {
         let process = self.clone();
         let _ = std::thread::Builder::new()
             .name("experience-reap".into())
             .spawn(move || {
-                // The containment drops at the end of this closure, after the child is reaped.
-                let (child, _containment) = {
-                    let mut state = process.0.lock().unwrap();
-                    (state.child.take(), state.containment.take())
-                };
+                let child = process.0.lock().unwrap().child.take();
                 if let Some(mut child) = child {
                     let _ = child.wait();
                 }

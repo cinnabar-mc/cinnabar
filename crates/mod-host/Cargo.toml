@@ -65,11 +65,6 @@ windows-sys = { version = "0.61", features = ["Win32_System_Threading", "Win32_S
 [target.'cfg(unix)'.dependencies]
 rustix = { version = "=1.1.4", features = ["fs"] }
 
-[target.'cfg(target_os = "linux")'.dev-dependencies]
-rustix = { version = "=1.1.4", features = ["mm"] }
-[target.'cfg(target_os = "linux")'.dependencies]
-libc = "0.2"
-
 [dev-dependencies]
 brotli = "=9.0.0"
 toml = "0.9"
