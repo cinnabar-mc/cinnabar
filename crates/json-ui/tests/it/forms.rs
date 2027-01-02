@@ -973,3 +973,34 @@ fn vanilla_forms_bind_over_kept_templates_as_over_fresh_ones() {
         );
     }
 }
+
+/// A pack can use the built-in toggle template without a controller for its tab states.
+#[test]
+fn server_form_toggles_show_only_the_initial_page() {
+    let Some(mut catalog) = catalog() else {
+        return;
+    };
+    catalog.overlay_text("ui/server_form.json", r##"{
+        "namespace": "server_form",
+        "third_party_server_screen": { "$screen_content": "server_form.menu" },
+        "menu": { "type": "panel", "controls": [
+            { "server_form_factory": { "type": "factory", "control_ids": { "long_form": "server_form.tabs" } } }
+        ] },
+        "tab@common_toggles.light_text_toggle": { "$toggle_name": "tabs", "$radio_toggle_group": true },
+        "page": { "type": "label", "text": "$caption", "size": [100,20], "bindings": [
+            { "binding_type": "view", "source_control_name": "$source",
+              "source_property_name": "#toggle_state", "target_property_name": "#visible" }
+        ] },
+        "tabs": { "type": "panel", "controls": [
+            { "first@server_form.tab": { "$toggle_view_binding_name": "buy", "$toggle_group_forced_index": 0 } },
+            { "second@server_form.tab": { "$toggle_view_binding_name": "prize", "$toggle_group_forced_index": 1 } },
+            { "extra@common_toggles.light_text_toggle": { "$toggle_view_binding_name": "popup" } },
+            { "purchase@server_form.page": { "$source": "buy", "$caption": "Purchase" } },
+            { "prizes@server_form.page": { "$source": "prize", "$caption": "Prizes" } },
+            { "money@server_form.page": { "$source": "popup", "$caption": "Get Money" } }
+        ] }
+    }"##);
+    let model = FormModel::Action(ActionForm::default());
+    let frame = render_form(&model, &catalog, &Context::desktop(), ROOT, &env()).unwrap();
+    assert_eq!(texts(&frame.nodes), ["Purchase"]);
+}

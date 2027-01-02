@@ -27,19 +27,26 @@ pub struct ToggleMeta {
     pub checked: bool,
 }
 
+/// Group indices must be integral, including when supplied as numeric strings.
+fn group_index(control: &ResolvedControl, key: &str, fallback: i64) -> i64 {
+    bound_number(control, key)
+        .filter(|value| value.fract() == 0.0)
+        .map_or(fallback, |value| value as i64)
+}
+
 impl ToggleMeta {
+    /// The member selected both at creation and when the group is reset.
+    pub(crate) fn default_selected(control: &ResolvedControl) -> i64 {
+        group_index(control, "toggle_group_default_selected", 0)
+    }
+
     pub(crate) fn read(control: &ResolvedControl) -> Self {
-        let int = |key: &str, fallback: i64| {
-            bound_number(control, key)
-                .filter(|value| value.fract() == 0.0)
-                .map_or(fallback, |value| value as i64)
-        };
         ToggleMeta {
             name: text_of(control, "toggle_name"),
             radio: bound_bool(control, "radio_toggle_group").unwrap_or(false),
             default_state: bound_bool(control, "toggle_default_state").unwrap_or(false),
-            forced_index: int("toggle_group_forced_index", -1),
-            default_selected: int("toggle_group_default_selected", 0),
+            forced_index: group_index(control, "toggle_group_forced_index", -1),
+            default_selected: Self::default_selected(control),
             // The factory writes the literal into `#toggle_on_hover`, which a binding may replace.
             on_hover: bound_bool(control, "#toggle_on_hover")
                 .or_else(|| bound_bool(control, "toggle_on_hover"))
