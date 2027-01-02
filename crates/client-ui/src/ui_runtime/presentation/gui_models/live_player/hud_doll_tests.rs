@@ -449,6 +449,100 @@ fn ground_companion_preserves_native_hud_player() {
     }
 }
 
+/// Where a server pack's HUD `control` draws the player, in GUI pixels at GUI scale 3.
+fn hud_control_frame(ui: &mut UiPresentationRuntime) -> [f32; 4] {
+    let mut player = player_state::PlayerState::new(1);
+    player
+        .facts
+        .publish_player_game_mode(protocol::PlayerGameMode::Survival);
+    let size = [2560, 1440];
+    let metrics = ui_engine::text_metrics::TextMetrics::for_viewport(
+        size,
+        ui::DpiScale::new(1.0).unwrap(),
+        Some(3),
+    );
+    let mut nodes = vec![];
+    ui.append_engine_hud(
+        &player,
+        &crate::ui_runtime::UiRuntime::new(1),
+        &mut nodes,
+        &mut 1,
+        metrics,
+        size.map(|side| side as f32),
+        false,
+    )
+    .unwrap();
+    let preview = ui.hud.hud_frame.player_preview.unwrap();
+    let drawn = nodes
+        .iter()
+        .filter(|node| {
+            matches!(node.visual(), UiVisual::Sprite { texture_page, uv, .. }
+                if *texture_page == preview.page && *uv == preview.uv)
+        })
+        .collect::<Vec<_>>();
+    let [node] = drawn[..] else {
+        panic!("one player model, not {}", drawn.len());
+    };
+    let (min, max) = (node.bounds().min(), node.bounds().max());
+    [min.x(), min.y(), max.x(), max.y()].map(|edge| edge / 3.)
+}
+
+/// A server draws a HUD compass as a player model layer 1033 model pixels beside a 39-pixel paper
+/// doll left of the screen, so the doll's own scale and origin decide where the compass lands.
+#[test]
+fn ground_companion_keeps_a_server_hud_doll_at_its_native_size() {
+    use super::super::super::player_preview::{PREVIEW_PIXELS_PER_BLOCK, PREVIEW_WIDTH};
+    let stream = moving_player();
+    for renderer in [
+        r#""renderer":"paper_doll_renderer""#,
+        r#""renderer":"paper_doll_renderer","rotation":"gesture_x","camera_tilt_degrees":-10"#,
+        r#""renderer":"live_player_renderer""#,
+        r#""renderer":"hud_player_renderer""#,
+    ] {
+        let mut ui = with_companion();
+        super::ui_context_tests::enable_hud_screen(
+            &mut ui,
+            &format!(
+                r#"{{"namespace":"hud","hud_screen":{{"type":"screen","controls":[
+                {{"compass":{{"type":"panel","size":[200,20],"offset":[0,-20],
+                    "anchor_from":"top_middle","anchor_to":"top_middle","controls":[
+                    {{"doll":{{"type":"custom",{renderer},"size":[39,39],"offset":[-990.5,-5],
+                        "anchor_from":"top_middle","anchor_to":"top_middle"}}}}]}}}}]}}}}"#
+            ),
+        );
+        let pet = render_model::hats::fixture::ground_companion();
+        let mut frames = Vec::new();
+        // The same session takes the pet off and puts it back on, over a retained HUD.
+        for cosmetics in [&[pet][..], &[], &[pet]] {
+            ui.set_preview_cosmetics(cosmetics);
+            ui.capture_hud_player(Some(stream.authority().local_player_ui()), false);
+            assert_eq!(ui.live_pair_bounds().is_some(), !cosmetics.is_empty());
+            frames.push(hud_control_frame(&mut ui));
+        }
+        assert_eq!(frames, [frames[1]; 3], "{renderer}: a pet moved the doll");
+        if !renderer.contains("paper_doll_renderer") {
+            continue;
+        }
+        let [left, _, right, _] = frames[0];
+        // One model pixel of a 39-pixel doll is one GUI pixel, before the player's own scale.
+        let scale = (right - left) / (PREVIEW_WIDTH as f32 / PREVIEW_PIXELS_PER_BLOCK * 16.0);
+        assert!((scale - 1.0).abs() < 1e-3, "{renderer}: scale {scale}");
+        // The compass spans model pixels 980.0167..1131.4834 from the doll's centre line.
+        let edge = |x: f32| (left + right) * 0.5 + x * 0.9375 * scale;
+        let (start, end) = (edge(980.0167), edge(1131.4834));
+        let middle = 2560.0 / 3.0 * 0.5;
+        assert!(
+            (end - start - 142.0).abs() < 0.1,
+            "{renderer}: compass size"
+        );
+        assert!(
+            ((start + end) * 0.5 - middle).abs() < 1.0,
+            "{renderer}: compass centre {} on a screen centred at {middle}",
+            (start + end) * 0.5
+        );
+    }
+}
+
 #[test]
 fn ground_companion_uses_the_full_inventory_panel() {
     let mut ui = with_companion();

@@ -22,11 +22,7 @@ impl UiPresentationRuntime {
             .gui_models
             .screen_model_drawn
             .load(std::sync::atomic::Ordering::Relaxed);
-        if on_screen
-            || !self.doll_draws_captured_actor(view, true)
-            || (view != PreviewView::Hud
-                && self.hud.hud_renderers[0].pair != self.live_pair_bounds())
-        {
+        if on_screen || !self.doll_draws_captured_actor(view, true) {
             return None;
         }
         // The controls around the doll did not change, so the build's admission still stands.

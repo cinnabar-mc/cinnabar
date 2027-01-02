@@ -548,22 +548,12 @@ fn live_ui_draws_alternate_controller_geometry_in_order_with_its_ui_pose_and_mas
     );
 }
 
-#[test]
-fn json_hud_live_player_control_publishes_the_captured_item_palette() {
-    let pack = pack();
-    let mut stream = tests::player_stream(Arc::clone(&pack.assets), Arc::clone(&pack.assets));
-    equip(&mut stream, Some("minecraft:stone"));
-    let mut ui = presentation(pack);
+/// Loads a session whose only UI file is `hud_screen`, with the player preview ready to draw.
+pub(super) fn enable_hud_screen(ui: &mut UiPresentationRuntime, hud_screen: &str) {
     let mut files = [
         ("ui/_global_variables.json", "{}"),
         ("ui/_ui_defs.json", r#"{"ui_defs":["ui/hud_screen.json"]}"#),
-        (
-            "ui/hud_screen.json",
-            r#"{"namespace":"hud","hud_screen":{"type":"screen","controls":[
-            {"actor":{"type":"custom","renderer":"live_player_renderer","size":[96,112],
-                "anchor_from":"bottom_right","anchor_to":"bottom_right"}}
-        ]}}"#,
-        ),
+        ("ui/hud_screen.json", hud_screen),
     ]
     .map(|(path, text)| assets::UiFile {
         path: path.into(),
@@ -585,6 +575,21 @@ fn json_hud_live_player_control_publishes_the_captured_item_palette() {
     ui.enable_json_ui_inline(Arc::new(assets::RuntimeUiAssets::decode(&encoded).unwrap()))
         .unwrap();
     ui.hud.hud_frame.player_preview = ui.player_preview_icon();
+}
+
+#[test]
+fn json_hud_live_player_control_publishes_the_captured_item_palette() {
+    let pack = pack();
+    let mut stream = tests::player_stream(Arc::clone(&pack.assets), Arc::clone(&pack.assets));
+    equip(&mut stream, Some("minecraft:stone"));
+    let mut ui = presentation(pack);
+    enable_hud_screen(
+        &mut ui,
+        r#"{"namespace":"hud","hud_screen":{"type":"screen","controls":[
+            {"actor":{"type":"custom","renderer":"live_player_renderer","size":[96,112],
+                "anchor_from":"bottom_right","anchor_to":"bottom_right"}}
+        ]}}"#,
+    );
     let mut player = player_state::PlayerState::new(1);
     player
         .facts
