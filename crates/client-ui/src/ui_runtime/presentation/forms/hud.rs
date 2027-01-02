@@ -156,7 +156,6 @@ impl UiPresentationRuntime {
         content: [f32; 2],
         crosshair: bool,
     ) -> Result<bool, UiPresentationError> {
-        let pair = self.live_pair_bounds();
         let Some(renderer) = self.engine.as_deref() else {
             return Ok(false);
         };
@@ -268,14 +267,13 @@ impl UiPresentationRuntime {
         let hide_crosshair = crosshair && hidden.contains(VanillaElement::Crosshair);
         let rollback = (nodes.len(), *next);
         let drew = &self.hud.hud_renderers[usize::from(crosshair)];
-        let renderers_unchanged = drew.preview == player_preview
-            && (drew.view == Some(super::super::player_preview::PreviewView::Hud)
-                || drew.pair == pair);
+        let renderers_unchanged = drew.preview == player_preview;
         let translate = |key: &str| runtime.translation(key);
         let preview_view = std::cell::Cell::new(None);
         let time = self.time.clock.engine();
+        // No `pair`: a HUD control, a server pack's too, draws the player at its native size, and a
+        // ground pet stands beside it.
         let mut preview = PreviewRenderer {
-            pair,
             preview: player_preview,
             view: Some(&preview_view),
             ..PreviewRenderer::default()
@@ -360,7 +358,6 @@ impl UiPresentationRuntime {
             drew.view = preview_view.get();
         }
         drew.preview = player_preview;
-        drew.pair = pair;
         if let Some(view) = drew.view {
             self.preview.hud_preview_view = view;
             self.preview.player_preview_view = view;
@@ -461,8 +458,6 @@ impl UiPresentationRuntime {
 #[derive(Default)]
 pub(in crate::ui_runtime::presentation) struct HudRendererInputs {
     preview: Option<ui::IconRef>,
-    pub(in crate::ui_runtime::presentation) pair:
-        Option<super::super::player_preview::fitting::OrbitBounds>,
     view: Option<super::super::player_preview::PreviewView>,
 }
 

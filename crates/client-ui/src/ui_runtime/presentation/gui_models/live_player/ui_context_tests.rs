@@ -118,6 +118,11 @@ fn pack_with_overlay(
         files.push(("textures/entity/overlay.png".into(), png.into_inner()));
     }
     files.extend(extra);
+    compile_pack(files)
+}
+
+/// Compiles a server pack's actor files.
+fn compile_pack(files: Vec<(Box<str>, Vec<u8>)>) -> Arc<assets::SessionEntityPack> {
     let compiled = pack_entity_compiler::compile_actor_pack(files)
         .unwrap()
         .unwrap();
@@ -548,22 +553,12 @@ fn live_ui_draws_alternate_controller_geometry_in_order_with_its_ui_pose_and_mas
     );
 }
 
-#[test]
-fn json_hud_live_player_control_publishes_the_captured_item_palette() {
-    let pack = pack();
-    let mut stream = tests::player_stream(Arc::clone(&pack.assets), Arc::clone(&pack.assets));
-    equip(&mut stream, Some("minecraft:stone"));
-    let mut ui = presentation(pack);
+/// Loads a session whose only UI file is `hud_screen`, with the player preview ready to draw.
+pub(super) fn enable_hud_screen(ui: &mut UiPresentationRuntime, hud_screen: &str) {
     let mut files = [
         ("ui/_global_variables.json", "{}"),
         ("ui/_ui_defs.json", r#"{"ui_defs":["ui/hud_screen.json"]}"#),
-        (
-            "ui/hud_screen.json",
-            r#"{"namespace":"hud","hud_screen":{"type":"screen","controls":[
-            {"actor":{"type":"custom","renderer":"live_player_renderer","size":[96,112],
-                "anchor_from":"bottom_right","anchor_to":"bottom_right"}}
-        ]}}"#,
-        ),
+        ("ui/hud_screen.json", hud_screen),
     ]
     .map(|(path, text)| assets::UiFile {
         path: path.into(),
@@ -585,6 +580,21 @@ fn json_hud_live_player_control_publishes_the_captured_item_palette() {
     ui.enable_json_ui_inline(Arc::new(assets::RuntimeUiAssets::decode(&encoded).unwrap()))
         .unwrap();
     ui.hud.hud_frame.player_preview = ui.player_preview_icon();
+}
+
+#[test]
+fn json_hud_live_player_control_publishes_the_captured_item_palette() {
+    let pack = pack();
+    let mut stream = tests::player_stream(Arc::clone(&pack.assets), Arc::clone(&pack.assets));
+    equip(&mut stream, Some("minecraft:stone"));
+    let mut ui = presentation(pack);
+    enable_hud_screen(
+        &mut ui,
+        r#"{"namespace":"hud","hud_screen":{"type":"screen","controls":[
+            {"actor":{"type":"custom","renderer":"live_player_renderer","size":[96,112],
+                "anchor_from":"bottom_right","anchor_to":"bottom_right"}}
+        ]}}"#,
+    );
     let mut player = player_state::PlayerState::new(1);
     player
         .facts
@@ -610,6 +620,145 @@ fn json_hud_live_player_control_publishes_the_captured_item_palette() {
         frame.batches.iter().any(|batch| batch.index_count == 36),
         "the held cube is part of the HUD draw"
     );
+}
+
+/// A server draws its compass as a player layer a thousand model pixels beside an off-screen doll,
+/// so a ground pet must neither move nor resize that doll.
+#[test]
+fn a_server_hud_compass_stays_centred_at_its_size_beside_a_ground_pet() {
+    let layer = |geometry: &str| {
+        serde_json::json!({"geometry":geometry,
+        "materials":[{"*":"Material.default"}],"textures":["Texture.default"]})
+    };
+    let mut png = std::io::Cursor::new(Vec::new());
+    image::RgbaImage::from_pixel(16, 16, image::Rgba([0, 0, 0, 255]))
+        .write_to(&mut png, image::ImageFormat::Png)
+        .unwrap();
+    let json = |value: serde_json::Value| serde_json::to_vec(&value).unwrap();
+    let pack = compile_pack(vec![
+        (
+            "entity/player.json".into(),
+            json(
+                serde_json::json!({"format_version":"1.10.0","minecraft:client_entity":{"description":{
+                    "identifier":"minecraft:player","materials":{"default":"entity_alphatest"},
+                    "textures":{"default":"textures/entity/fixture"},
+                    "geometry":{"default":"geometry.fixture","compass":"geometry.compass"},
+                    "scripts":{"scale":"0.9375"},
+                    "render_controllers":["controller.render.body",
+                        {"controller.render.compass":"variable.is_paperdoll && !query.is_in_ui"}]
+                }}}),
+            ),
+        ),
+        (
+            "models/entity/fixture.geo.json".into(),
+            json(
+                serde_json::json!({"format_version":"1.12.0","minecraft:geometry":[
+                    {"description":{"identifier":"geometry.fixture","texture_width":16,"texture_height":16},"bones":[
+                        {"name":"body","pivot":[0,16,0],"cubes":[{"origin":[-4,8,-2],"size":[8,8,4],"uv":[0,0]}]}]},
+                    {"description":{"identifier":"geometry.compass","texture_width":16,"texture_height":16},"bones":[
+                        {"name":"compass","pivot":[0,0,0],"cubes":[{"origin":[980,0,1],"size":[152,10,0],"uv":[0,0]}]}]}
+                ]}),
+            ),
+        ),
+        (
+            "render_controllers/fixture.json".into(),
+            json(
+                serde_json::json!({"format_version":"1.8.0","render_controllers":{
+            "controller.render.body":layer("Geometry.default"),
+            "controller.render.compass":layer("Geometry.compass")}}),
+            ),
+        ),
+        ("textures/entity/fixture.png".into(), png.into_inner()),
+    ]);
+    let mut stream = tests::player_stream(Arc::clone(&pack.assets), Arc::clone(&pack.assets));
+    stream.advance_actor_interpolation_ticks(1);
+    let mut ui = presentation(pack);
+    ui.set_player_preview_gear([None; 4], None);
+    enable_hud_screen(
+        &mut ui,
+        &super::hud_doll_tests::compass_screen(r#""renderer":"paper_doll_renderer""#),
+    );
+    let pet = render_model::hats::fixture::ground_companion();
+    let mut without_pet = None;
+    for cosmetics in [&[][..], &[pet], &[]] {
+        ui.set_preview_cosmetics(cosmetics);
+        ui.capture_hud_player(Some(stream.authority().local_player_ui()), false);
+        super::hud_doll_tests::place_companion_artwork(&mut ui);
+        let mut nodes = super::hud_doll_tests::hud_nodes(&mut ui);
+        let drawn = 0..nodes.len();
+        let screen = crate::ui_runtime::presentation::rect(0., 0., 2560., 1440.).unwrap();
+        ui.apply_gui_models_in(
+            &mut nodes,
+            screen,
+            ui::SafeArea::ZERO,
+            ui::TextEffects::default(),
+            drawn,
+        );
+        let (mesh, bounds) = nodes
+            .iter()
+            .find_map(|node| match node.visual() {
+                UiVisual::TintedMesh { mesh, .. } => Some((mesh, node.bounds())),
+                _ => None,
+            })
+            .expect("the doll is drawn as a model");
+        let vertices = ui
+            .gui_models
+            .hud_model
+            .lock()
+            .unwrap()
+            .reference_vertices(mesh);
+        let (min, max) = (bounds.min(), bounds.max());
+        // On-screen GUI pixels; the doll's own body and its pet lie left of the screen.
+        let along = |axis: usize, low: f32, high: f32| {
+            let on_screen = vertices
+                .iter()
+                .filter(|vertex| min.x() + vertex.position[0] * (max.x() - min.x()) > 0.);
+            let edges = on_screen.map(|vertex| (low + vertex.position[axis] * (high - low)) / 3.);
+            edges.fold([f32::INFINITY, f32::NEG_INFINITY], |[low, high], edge| {
+                [low.min(edge), high.max(edge)]
+            })
+        };
+        let [left, right] = along(0, min.x(), max.x());
+        let [top, bottom] = along(1, min.y(), max.y());
+        let pet = !cosmetics.is_empty();
+        let solo = *without_pet.get_or_insert(vertices.len());
+        assert_eq!(vertices.len() > solo, pet, "the pet shares the doll's mesh");
+        // 152 by 10 model pixels at the player's 0.9375 scale.
+        assert!(
+            (right - left - 142.5).abs() < 0.01,
+            "pet {pet}: width {left}..{right}"
+        );
+        assert!(
+            (bottom - top - 9.375).abs() < 0.01,
+            "pet {pet}: height {top}..{bottom}"
+        );
+        let centre = (left + right) * 0.5 - 2560. / 3. * 0.5;
+        assert!(
+            centre.abs() < 1.,
+            "pet {pet}: {centre} from the screen's centre"
+        );
+        let draw = ui::RetainedDraw::build(
+            &nodes,
+            screen,
+            ui::UiScale::default(),
+            ui::SafeArea::ZERO,
+            ui::TextEffects::default(),
+        )
+        .unwrap();
+        let batches = &draw.draw_list().batches;
+        assert!(!batches.is_empty());
+        for batch in batches {
+            let (min, max) = (batch.clip.min(), batch.clip.max());
+            assert!(
+                min.x() <= left * 3.
+                    && min.y() <= top * 3.
+                    && max.x() >= right * 3.
+                    && max.y() >= bottom * 3.,
+                "pet {pet}: {:?} crops the compass",
+                batch.clip
+            );
+        }
+    }
 }
 
 #[test]

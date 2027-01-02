@@ -22,6 +22,7 @@ use ui_engine::engine::{
 #[derive(Default)]
 pub(in crate::ui_runtime::presentation) struct PreviewRenderer<'a> {
     pub(super) preview: Option<IconRef>,
+    /// The player's and a ground pet's shared bounds, where the control must hold both.
     pub(super) pair: Option<super::super::player_preview::fitting::OrbitBounds>,
     /// Where a drawn player renderer records how it wants the model posed.
     pub(super) view: Option<&'a Cell<Option<PreviewView>>>,

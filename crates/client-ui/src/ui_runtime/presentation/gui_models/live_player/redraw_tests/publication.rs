@@ -120,7 +120,7 @@ impl Session {
     fn settle(&mut self) {
         test_time::eventually("the HUD settles", || {
             self.now += 16;
-            !self.publish().0
+            !self.publish().0 && self.presentation.menu.menu_artwork_loader.settled()
         });
     }
 

@@ -246,8 +246,14 @@ fn with_companion() -> UiPresentationRuntime {
     ui.set_player_preview_skin(Some(&[255; 64 * 64 * 4]), Default::default());
     let pet = render_model::hats::fixture::ground_companion();
     ui.set_preview_cosmetics(&[pet]);
+    place_companion_artwork(&mut ui);
+    ui
+}
+
+/// Gives the fixture pet its texture place, without which a doll leaves it out.
+pub(super) fn place_companion_artwork(ui: &mut UiPresentationRuntime) {
     ui.menu.menu_artwork.refs.insert(
-        pet.texture_key(),
+        render_model::hats::fixture::ground_companion().texture_key(),
         IconRef {
             color_mask: None,
             page: 3,
@@ -255,7 +261,6 @@ fn with_companion() -> UiPresentationRuntime {
             glint: false,
         },
     );
-    ui
 }
 
 /// Measures both projected silhouettes in the control's pixel coordinates.
@@ -446,6 +451,94 @@ fn ground_companion_preserves_native_hud_player() {
     assert_eq!(split, solo.len());
     for (a, b) in vertices[..split].iter().zip(&solo) {
         assert_eq!(a.position, b.position);
+    }
+}
+
+/// Lays out the gameplay HUD on a 2560x1440 screen at GUI scale 3.
+pub(super) fn hud_nodes(ui: &mut UiPresentationRuntime) -> Vec<UiNode> {
+    let mut player = player_state::PlayerState::new(1);
+    player
+        .facts
+        .publish_player_game_mode(protocol::PlayerGameMode::Survival);
+    let size = [2560, 1440];
+    let metrics = ui_engine::text_metrics::TextMetrics::for_viewport(
+        size,
+        ui::DpiScale::new(1.0).unwrap(),
+        Some(3),
+    );
+    let mut nodes = vec![];
+    ui.append_engine_hud(
+        &player,
+        &crate::ui_runtime::UiRuntime::new(1),
+        &mut nodes,
+        &mut 1,
+        metrics,
+        size.map(|side| side as f32),
+        false,
+    )
+    .unwrap();
+    nodes
+}
+
+/// Where a server pack's HUD control draws the player, in GUI pixels.
+fn hud_control_frame(ui: &mut UiPresentationRuntime) -> [f32; 4] {
+    let nodes = hud_nodes(ui);
+    let preview = ui.hud.hud_frame.player_preview.unwrap();
+    let drawn = nodes
+        .iter()
+        .filter(|node| {
+            matches!(node.visual(), UiVisual::Sprite { texture_page, uv, .. }
+                if *texture_page == preview.page && *uv == preview.uv)
+        })
+        .collect::<Vec<_>>();
+    let [node] = drawn[..] else {
+        panic!("one player model, not {}", drawn.len());
+    };
+    let (min, max) = (node.bounds().min(), node.bounds().max());
+    [min.x(), min.y(), max.x(), max.y()].map(|edge| edge / 3.)
+}
+
+/// A HUD screen whose `renderer` sits in a server compass's control: a 39-pixel doll left of the
+/// screen.
+pub(super) fn compass_screen(renderer: &str) -> String {
+    format!(
+        r#"{{"namespace":"hud","hud_screen":{{"type":"screen","controls":[
+        {{"compass":{{"type":"panel","size":[200,20],"offset":[0,-20],
+            "anchor_from":"top_middle","anchor_to":"top_middle","controls":[
+            {{"doll":{{"type":"custom",{renderer},"size":[39,39],"offset":[-990.5,-5],
+                "anchor_from":"top_middle","anchor_to":"top_middle"}}}}]}}}}]}}}}"#
+    )
+}
+
+#[test]
+fn ground_companion_keeps_a_server_hud_doll_at_its_native_size() {
+    use super::super::super::player_preview::{PREVIEW_PIXELS_PER_BLOCK, PREVIEW_WIDTH};
+    let stream = moving_player();
+    for renderer in [
+        r#""renderer":"paper_doll_renderer""#,
+        r#""renderer":"paper_doll_renderer","rotation":"gesture_x","camera_tilt_degrees":-10"#,
+        r#""renderer":"live_player_renderer""#,
+        r#""renderer":"hud_player_renderer""#,
+    ] {
+        let mut ui = with_companion();
+        super::ui_context_tests::enable_hud_screen(&mut ui, &compass_screen(renderer));
+        let pet = render_model::hats::fixture::ground_companion();
+        let mut frames = Vec::new();
+        // The same session takes the pet off and puts it back on, over a retained HUD.
+        for cosmetics in [&[pet][..], &[], &[pet]] {
+            ui.set_preview_cosmetics(cosmetics);
+            ui.capture_hud_player(Some(stream.authority().local_player_ui()), false);
+            assert_eq!(ui.live_pair_bounds().is_some(), !cosmetics.is_empty());
+            frames.push(hud_control_frame(&mut ui));
+        }
+        assert_eq!(frames, [frames[1]; 3], "{renderer}: a pet moved the doll");
+        if !renderer.contains("paper_doll_renderer") {
+            continue;
+        }
+        let [left, _, right, _] = frames[0];
+        // One model pixel of a 39-pixel doll is one GUI pixel, before the player's own scale.
+        let scale = (right - left) / (PREVIEW_WIDTH as f32 / PREVIEW_PIXELS_PER_BLOCK * 16.0);
+        assert!((scale - 1.0).abs() < 1e-3, "{renderer}: scale {scale}");
     }
 }
 
