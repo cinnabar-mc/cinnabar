@@ -124,7 +124,7 @@ pub(super) fn uploaded_skin_feed(animated: bool) -> client_world::LocalPlayerFee
 }
 
 #[test]
-fn third_person_keeps_authored_pack_poses_and_accepts_uploaded_skin_geometry() {
+fn third_person_keeps_native_postures_and_accepts_uploaded_skin_geometry() {
     let mut stream = head_stream();
     stream.sync_local_player_pose(&uploaded_skin_feed(false));
     stream.prepare_actor_appearance_fixture();
@@ -150,26 +150,20 @@ fn third_person_keeps_authored_pack_poses_and_accepts_uploaded_skin_geometry() {
         )
         .is_some()
     );
-    let authored = ActorRigSnapshot {
-        rig: actor_animation::EntityRigId(assets::PACK_RIG_ID_BASE),
-        ..rig
-    };
     let mut native_posture = rig;
     native_posture.java.vanilla_posture = true;
-    for fallback in [authored, native_posture] {
-        assert!(
-            third_person(
-                &stream,
-                &fallback,
-                actor,
-                None,
-                true,
-                0.5,
-                &mut PoseScratch::default()
-            )
-            .is_none()
-        );
-    }
+    assert!(
+        third_person(
+            &stream,
+            &native_posture,
+            actor,
+            None,
+            true,
+            0.5,
+            &mut PoseScratch::default()
+        )
+        .is_none()
+    );
 }
 
 #[test]

@@ -440,9 +440,9 @@ impl<'a> ActorRenderFrame<'a> {
     /// A full sample already taken during admission also supplies these values.
     pub fn java_layers(&mut self, runtime_id: u64) -> Option<SharedRenderLayers<'a>> {
         if let Some(layers) = self
-            .sampled_layers
+            .java_layers
             .get(&runtime_id)
-            .or_else(|| self.java_layers.get(&runtime_id))
+            .or_else(|| self.sampled_layers.get(&runtime_id))
         {
             return layers.clone();
         }
@@ -457,6 +457,49 @@ impl<'a> ActorRenderFrame<'a> {
         );
         self.java_layers.insert(runtime_id, layers.clone());
         layers
+    }
+
+    /// Poses the models a Java player's controllers draw beside its body, such as hats and wings,
+    /// by the targets `targets` writes from each one's biped indices and rest pose. One it
+    /// declines keeps its authored pose. The frame's later [`Self::java_layers`] share the result,
+    /// and native samples keep the authored poses.
+    pub fn retarget_java_models(
+        &mut self,
+        runtime_id: u64,
+        targets: impl FnMut(
+            &render_model::BipedBones,
+            &[BoneTransform],
+            &mut Vec<Option<BoneTransform>>,
+        ) -> Option<()>,
+        cache: &mut JavaRetargetCache,
+    ) {
+        let Some(layers) = self.java_layers(runtime_id) else {
+            return;
+        };
+        if layers.render.iter().all(|layer| layer.geometry.is_none()) {
+            return;
+        }
+        let Some(state) = self.body_state(runtime_id) else {
+            return;
+        };
+        let mut render = layers.render.to_vec();
+        let skeletons = &state.layer_models.skeletons;
+        cache.retarget_models(
+            runtime_id,
+            skeletons,
+            &layers.render,
+            &mut render,
+            self.alpha,
+            targets,
+        );
+        let layers = SharedRenderLayers::from(ActorRenderLayers {
+            render: Cow::Owned(render),
+            skin: layers.skin.clone(),
+            visibility: layers.visibility,
+            held_item_scale: layers.held_item_scale,
+            head_rotation: layers.head_rotation,
+        });
+        self.java_layers.insert(runtime_id, Some(layers));
     }
 
     /// Borrows a completed body sample without evaluating it or reserving more frame budget.

@@ -23,6 +23,8 @@ pub struct Request {
 struct Definition {
     request: Arc<Request>,
     symbol: u32,
+    /// Whether the clip moves or turns the body, so Java's pose would replace it.
+    poses_biped: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -108,13 +110,11 @@ impl ActorAnimationStore {
         else {
             return;
         };
-        let Some(symbol) = assets
-            .animation_clips()
-            .get(clip as usize)
-            .map(|clip| clip.symbol)
-        else {
+        let Some(clip) = assets.animation_clips().get(clip as usize) else {
             return;
         };
+        let symbol = clip.symbol;
+        let poses_biped = clip_poses_biped(state, assets, clip);
         let now = self.completed_tick.saturating_sub(state.lifetime_epoch);
         let controllers = &mut state.server_animations;
         let find_controller =
@@ -157,13 +157,18 @@ impl ActorAnimationStore {
                 controllers.last_mut().unwrap()
             }
         };
+        let definition = Definition {
+            request,
+            symbol,
+            poses_biped,
+        };
         let definition = match existing {
             Some(index) => {
-                controller.definitions[index] = Definition { request, symbol };
+                controller.definitions[index] = definition;
                 index
             }
             None => {
-                controller.definitions.push(Definition { request, symbol });
+                controller.definitions.push(definition);
                 controller.definitions.len() - 1
             }
         };
@@ -179,7 +184,72 @@ impl ActorAnimationStore {
     }
 }
 
+/// Whether `clip` moves or turns a standard body part, or a bone one hangs from. Scaling alone
+/// hides or resizes a part without posing it.
+fn clip_poses_biped(
+    state: &ActorRigState,
+    assets: &RuntimeEntityAssets,
+    clip: &assets::EntityAnimationClip,
+) -> bool {
+    let body = state.biped_slots();
+    let (_, names, bound) = state.animated_skeleton();
+    let first = clip.first_channel as usize;
+    let channels = first..first.saturating_add(clip.channel_count as usize);
+    let mut channel_bones = pose::ChannelBones::bound(names, bound);
+    assets
+        .animation_channels()
+        .get(channels)
+        .is_some_and(|channels| {
+            channels.iter().any(|channel| {
+                channel.property != assets::EntityAnimationProperty::Scale
+                    && channel_bones
+                        .resolve(channel)
+                        .is_some_and(|bone| body.get(bone) == Some(&true))
+            })
+        })
+}
+
+/// Whether an animation the server started poses `state`'s body at its completed tick.
+pub(super) fn poses_biped(state: &ActorRigState, assets: &RuntimeEntityAssets) -> bool {
+    let now = state.completed_tick.saturating_sub(state.lifetime_epoch);
+    state.server_animations.iter().any(|controller| {
+        controller.poses_biped(assets, state.geometry_binding, &state.clips.clocks, now)
+    })
+}
+
 impl Controller {
+    /// Whether a clip still playing at `now` poses the body. A waiting or finished one does not.
+    fn poses_biped(
+        &self,
+        assets: &RuntimeEntityAssets,
+        geometry: usize,
+        clocks: &clock::ClipClocks,
+        now: u64,
+    ) -> bool {
+        let outgoing = self.outgoing.as_ref().map(|outgoing| &outgoing.playing);
+        self.current.iter().chain(outgoing).any(|playing| {
+            let definition = &self.definitions[playing.definition];
+            if !definition.poses_biped {
+                return false;
+            }
+            let Ok(index) = resolve(assets, geometry, definition.symbol) else {
+                return false;
+            };
+            let clip = &assets.animation_clips()[index];
+            let basis = clock::Basis::Lifetime;
+            let time = clocks.get(&(index, playing.started, basis)).map_or_else(
+                || {
+                    let delay = clocks.delays.get(&(clip.symbol, playing.started, basis));
+                    elapsed(now, playing.started) - delay.copied().unwrap_or(0.0)
+                },
+                |clock| clock.time,
+            );
+            time >= 0.0
+                && (clip.loop_mode != EntityAnimationLoop::Once
+                    || time <= clip.length_seconds.get())
+        })
+    }
+
     /// State names are scoped to the controller that received the packet.
     fn find(&self, name: &str) -> Option<usize> {
         self.definitions
@@ -306,7 +376,7 @@ impl Controller {
 }
 
 pub(super) struct SelectionInput<'a> {
-    pub(super) geometry: usize,
+    pub(super) rig: &'a ActorRigState,
     pub(super) clocks: &'a clock::ClipClocks,
     pub(super) advance: bool,
 }
@@ -320,7 +390,7 @@ pub(super) fn select(
     budget: &mut EvalBudget<'_>,
 ) -> Result<(), EvalError> {
     let SelectionInput {
-        geometry,
+        rig,
         clocks,
         advance,
     } = input;
@@ -330,7 +400,8 @@ pub(super) fn select(
             let transition = if let Some(playing) = controller.current.as_mut() {
                 let definition = &controller.definitions[playing.definition];
                 if let Some(stop) = definition.request.stop.as_ref() {
-                    let clip_index = resolve(evaluator.assets, geometry, definition.symbol)?;
+                    let clip_index =
+                        resolve(evaluator.assets, rig.geometry_binding, definition.symbol)?;
                     let clip = &evaluator.assets.animation_clips()[clip_index];
                     let elapsed = elapsed(evaluator.life_tick, playing.started);
                     let clock = clocks.get(&(clip_index, playing.started, clock::Basis::Lifetime));
@@ -377,9 +448,9 @@ pub(super) fn select(
         });
         if let Some(outgoing) = controller.outgoing.as_ref() {
             append(
+                rig,
                 evaluator.assets,
-                geometry,
-                &controller.definitions[outgoing.playing.definition],
+                &mut controller.definitions[outgoing.playing.definition],
                 &outgoing.playing,
                 1.0 - amount,
                 clips,
@@ -387,9 +458,9 @@ pub(super) fn select(
         }
         if let Some(playing) = controller.current.as_ref() {
             append(
+                rig,
                 evaluator.assets,
-                geometry,
-                &controller.definitions[playing.definition],
+                &mut controller.definitions[playing.definition],
                 playing,
                 amount,
                 clips,
@@ -431,17 +502,21 @@ fn resolve(assets: &RuntimeEntityAssets, geometry: usize, symbol: u32) -> Result
         .ok_or(EvalError::Invalid)
 }
 
+/// Adds a playing clip to the ones `rig` samples this tick.
 fn append(
+    rig: &ActorRigState,
     assets: &RuntimeEntityAssets,
-    geometry: usize,
-    definition: &Definition,
+    definition: &mut Definition,
     playing: &Playing,
     weight: f32,
     clips: &mut Vec<WeightedClip>,
 ) -> Result<(), EvalError> {
     if weight > f32::EPSILON {
+        let clip = resolve(assets, rig.geometry_binding, definition.symbol)?;
+        // A skin worn since the clip started can hang the body from other bones.
+        definition.poses_biped = clip_poses_biped(rig, assets, &assets.animation_clips()[clip]);
         clips.push(WeightedClip {
-            clip: resolve(assets, geometry, definition.symbol)?,
+            clip,
             weight,
             started_tick: playing.started,
             clock: clock::Basis::Lifetime,
@@ -477,6 +552,7 @@ mod tests {
                 .map(|(name, next)| Definition {
                     request: Arc::new(request("main", name, next)),
                     symbol: 0,
+                    poses_biped: false,
                 })
                 .collect(),
             current: None,

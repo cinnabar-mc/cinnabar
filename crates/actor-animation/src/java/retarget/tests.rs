@@ -44,6 +44,81 @@ fn retarget_carries_children_with_their_animated_offsets() {
     assert_eq!(posed[1].rotation, half_turn);
 }
 
+/// A target that keeps its bone's animated scale hides or resizes the part and what hangs from it
+/// alike, also while the tick takes it away or brings it back.
+#[test]
+fn kept_scale_resizes_a_target_and_its_children() {
+    let bones = vec![
+        RuntimeBone::default(),
+        RuntimeBone {
+            parent: Some(0),
+            ..Default::default()
+        },
+    ];
+    let identity = [0.0, 0.0, 0.0, 1.0];
+    let pose = |scale: f32| {
+        vec![
+            with_scale(identity, [0.0, 24.0, 0.0], [scale; 3]),
+            with_scale(identity, [0.0, 24.0, 3.0 * scale], [scale; 3]),
+        ]
+    };
+    let half_turn = [0.0, 0.0, 1.0, 0.0];
+    let target = root(half_turn, [1.0, 20.0, 0.0]);
+    for (previous, current, scale) in [
+        (1.0, 1.0, 1.0),
+        (0.0, 0.0, 0.0),
+        (1.0, 0.0, 0.75),
+        (0.0, 1.0, 0.25),
+        (2.0, 1.0, 1.75),
+    ] {
+        let (previous, current) = (pose(previous), pose(current));
+        let mut targets = [Some(target), None];
+        keep_scale(&mut targets, [&previous, &current], 0.25);
+        let posed = retarget(&bones, &previous, &current, 0.25, &targets).unwrap();
+        assert_eq!(posed[0].rotation, half_turn);
+        assert_eq!(translation(posed[0]), [1.0, 20.0, 0.0]);
+        assert_eq!(total_scale(&posed[0]), [scale; 3]);
+        assert_eq!(translation(posed[1]), [1.0, 20.0, 3.0 * scale]);
+        assert_eq!(total_scale(&posed[1]), [scale; 3]);
+    }
+}
+
+/// Layers drawing one model share its pose, but one a controller gave the model this tick starts
+/// from its current pose while an older one is still moving to it.
+#[test]
+fn layers_of_one_model_move_from_their_own_previous_poses() {
+    let identity = [0.0, 0.0, 0.0, 1.0];
+    let bones = vec![RuntimeBone::default()];
+    let skeleton = Arc::new(LayerSkeleton {
+        channels: Arc::default(),
+        composition: Arc::new(crate::pose::Composition::new(&bones).unwrap()),
+        names: vec!["head".into()],
+        bones,
+    });
+    let pose = |scale: f32| Arc::from([with_scale(identity, [0.0; 3], [scale; 3])]);
+    let [before, now]: [Arc<[BoneTransform]>; 2] = [1.0, 0.5].map(pose);
+    let authored = [&before, &now, &before].map(|previous| RenderTextureLayer {
+        previous_pose: Arc::clone(previous),
+        pose: Arc::clone(&now),
+        ..crate::attachment::tests::model_layer(Some(7), now[0])
+    });
+    let mut layers = authored.clone();
+    JavaRetargetCache::default().retarget_models(
+        1,
+        &BTreeMap::from([(7, Some(skeleton))]),
+        &authored,
+        &mut layers,
+        0.5,
+        |_, _, targets| {
+            *targets = vec![Some(root(identity, [0.0; 3]))];
+            Some(())
+        },
+    );
+    let scales = layers.each_ref().map(|layer| total_scale(&layer.pose[0]));
+    assert_eq!(scales, [0.75, 0.5, 0.75].map(|scale| [scale; 3]));
+    assert!(Arc::ptr_eq(&layers[0].pose, &layers[2].pose));
+}
+
 /// Retargeting as it ran before tick transforms were retained: every frame derives each bone's
 /// parent-relative transforms from both poses again.
 fn reference(
@@ -87,11 +162,8 @@ fn reference_bone(
         (Some(target), _) => target,
         (None, None) => blend(previous[index], current[index], alpha),
         (None, Some(parent)) => {
-            let local = blend(
-                relative(previous[parent], previous[index]),
-                relative(current[parent], current[index]),
-                alpha,
-            );
+            let [from, to] = relative_ends([previous, current], parent, index);
+            let local = blend(from, to, alpha);
             let parent = reference_bone(
                 parent,
                 bones,

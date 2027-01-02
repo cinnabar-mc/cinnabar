@@ -71,6 +71,12 @@ impl JavaPart {
         }
     }
 
+    /// This part's rotation point in our rig frame, in pixels above the feet.
+    #[must_use]
+    pub fn rig_joint(self) -> Vec3 {
+        Vec3::new(-self.point.x, NECK_Y - self.point.y, self.point.z)
+    }
+
     /// The part's model-space bone in our rig frame (pixels): the rig's own pivot moved by this
     /// part's rotation-point offset from `rest`, and the angles conjugated by the X/Y flip.
     #[must_use]

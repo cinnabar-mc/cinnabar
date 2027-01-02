@@ -82,6 +82,7 @@ impl<'a> LayerPoses<'a> {
                         alpha,
                         java_poses,
                     );
+                    java_poses.pose_models(frame, id, posed);
                 }
             } else {
                 ids.push(id);
