@@ -6,9 +6,10 @@ A client part is optional code offered by a server. Build a paired mod with
 [separate user grants](modding/src/appendix/personal-mods.md).
 
 The client runs each part in the [restricted helper](#restricted-helper-linux), a
-separate process in an OS sandbox. Only Linux has that sandbox today. Elsewhere, and
-on a Linux system without the kernel features it needs, the client doesn't ask the
-player and the server shows its ordinary version.
+separate process in an OS sandbox. Only Linux has that sandbox today, and not in the
+Flatpak package, whose own sandbox hides the cgroups it needs. Elsewhere, and on a
+Linux system without the kernel features it needs, the client doesn't ask the player
+and the server shows its ordinary version.
 
 `CINNABAR_DEV_SERVER_EXPERIENCES=1` is for developing parts. It runs the helper on
 every platform **without the OS sandbox** and adds the scene, media and item
