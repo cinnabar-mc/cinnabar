@@ -1962,6 +1962,21 @@ func TestAcquisitionBudgetChecksActualArchiveIdentityAndSize(t *testing.T) {
 	}
 }
 
+// Realms send archives larger than they advertise; a cache hit reports the cached archive, which is the one
+// served, so it must not be excluded for outgrowing the advertisement.
+func TestAcquisitionBudgetAdmitsCachedArchiveLargerThanAdvertised(t *testing.T) {
+	pack := testAdmissionPack(t)
+	info := protocol.TexturePackInfo{UUID: pack.UUID(), Version: pack.Version(), Size: uint64(pack.Size() / 2)}
+	budget, _ := observedBudget(t, &packet.ResourcePacksInfo{TexturePacks: []protocol.TexturePackInfo{info}})
+	budget.event(minecraft.ResourcePackEvent{
+		Kind: minecraft.ResourcePackFinished, Source: minecraft.ResourcePackSourceCache,
+		UUID: info.UUID, Version: info.Version, Size: uint64(pack.Size()),
+	})
+	if budget.excludes(pack) {
+		t.Fatal("cached archive larger than its advertisement was excluded")
+	}
+}
+
 func TestSelectedStackPreservesRepeatedEntriesAndOrder(t *testing.T) {
 	first := testAdmissionPack(t)
 	second := admissionPackWithUUID(t, "11223344-5566-7788-99aa-bbccddeeff00")

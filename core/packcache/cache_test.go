@@ -63,15 +63,36 @@ func TestCacheRejectsWrongPackIdentity(t *testing.T) {
 	pack, key, _ := testPack(t, uuid.New(), "1.0.0", "one")
 	cases := []minecraft.ResourcePackCacheKey{key}
 	cases[0].Version = "2.0.0"
-	wrongSize := key
-	wrongSize.Size++
-	cases = append(cases, wrongSize)
 	wrongID := key
 	wrongID.UUID = uuid.New()
 	cases = append(cases, wrongID)
 	for _, bad := range cases {
 		if err := c.Store(context.Background(), bad, pack); err == nil {
 			t.Fatalf("Store accepted mismatched key %+v", bad)
+		}
+	}
+}
+
+// Realms advertise a pack at one size and send an archive of another; the pack is kept under the advertised
+// key, so the next join's lookup hits.
+func TestCacheKeepsPackSentAtAnotherSizeThanAdvertised(t *testing.T) {
+	for _, smaller := range []bool{true, false} {
+		c := newTestCache(t, 1<<20)
+		pack, key, archive := testPack(t, uuid.New(), "1.0.0", "realm")
+		delta := int64(key.Size / 2)
+		if smaller {
+			delta = -delta
+		}
+		key.Size = uint64(int64(key.Size) + delta)
+		if err := c.Store(context.Background(), key, pack); err != nil {
+			t.Fatalf("delta %d: Store = %v", delta, err)
+		}
+		got, err := c.Load(context.Background(), key)
+		if err != nil || got == nil {
+			t.Fatalf("delta %d: Load = %v, %v; want hit", delta, got, err)
+		}
+		if got.Size() != len(archive) || got.Checksum() != pack.Checksum() {
+			t.Fatalf("delta %d: loaded %d bytes, want the %d-byte archive as sent", delta, got.Size(), len(archive))
 		}
 	}
 }
