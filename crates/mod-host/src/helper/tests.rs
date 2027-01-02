@@ -428,3 +428,41 @@ fn a_helper_protocol_fixes_the_drawing_snapshots_fields() {
         )
     );
 }
+
+/// Without the developer switch, a server's code only ever reaches the helper command that locks
+/// itself down.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_server_helper_launches_restricted_without_the_developer_switch() {
+    use std::os::unix::fs::PermissionsExt;
+
+    assert!(!developer_mode());
+    if let Some(missing) = restricted::missing_feature() {
+        eprintln!("skipping: missing {missing}");
+        return;
+    }
+    let directory = tempfile::tempdir().unwrap();
+    let executable = directory.path().join("mod-host");
+    std::fs::write(&executable, "#!/bin/sh\necho \"$1\" > \"$0.command\"\n").unwrap();
+    std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let Start {
+        owner,
+        capabilities,
+        drawing,
+        ..
+    } = startup();
+    let mut helper = Helper::spawn_server(
+        &executable,
+        Vec::new(),
+        owner,
+        capabilities,
+        drawing,
+        Default::default(),
+    )
+    .unwrap();
+    assert!(completion(&mut helper).is_err(), "the script never answers");
+    assert_eq!(
+        std::fs::read_to_string(directory.path().join("mod-host.command")).unwrap(),
+        format!("{}\n", restricted::RESTRICTED_COMMAND)
+    );
+}

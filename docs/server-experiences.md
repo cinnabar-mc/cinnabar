@@ -5,10 +5,15 @@ A client part is optional code offered by a server. Build a paired mod with
 [Experience runtime](experience-runtime.md). Personal client mods have
 [separate user grants](modding/src/appendix/personal-mods.md).
 
-Execution currently requires `CINNABAR_DEV_SERVER_EXPERIENCES=1`. Production
-restricted launch is unavailable: consent alone does not enable production
-execution. Developer helpers are separate processes, without an OS sandbox; the
-[restricted helper](#restricted-helper-linux) is not yet used by the client.
+The client runs each part in the [restricted helper](#restricted-helper-linux), a
+separate process in an OS sandbox. Only Linux has that sandbox today, and not in the
+Flatpak package, whose own sandbox hides the cgroups it needs. Elsewhere, and on a
+Linux system without the kernel features it needs, the client doesn't ask the player
+and the server shows its ordinary version.
+
+`CINNABAR_DEV_SERVER_EXPERIENCES=1` is for developing parts. It runs the helper on
+every platform **without the OS sandbox** and adds the scene, media and item
+permissions, which are still in development.
 
 ## Delivery and consent
 
@@ -190,7 +195,7 @@ every kernel: `kill`, `tgkill` and queued signals only to its own process id, no
 descriptors or I/O signal owners, so signal isolation does not depend on Landlock's ABI 6 scope,
 which stays as a second layer), other processes' resource limits, priorities and scheduling,
 changes to any file's mode, owner, times, extended attributes, inode flags or length (by path,
-which Landlock does not cover, or by descriptor), System V IPC and POSIX message queues,
+which Landlock does not cover, or by descriptor), reading extended attributes, `inotify` watches, System V IPC and POSIX message queues,
 namespaces, mounts and their listings, BPF, performance counters, keys, io_uring, modules,
 quotas, the x86-64 local descriptor table and administration calls, and the `prctl` options that
 would drop its death signal, make it dumpable, name a tracer or adopt orphans. Every call
@@ -204,13 +209,16 @@ on a kernel without Landlock or without delegated memory and pids controllers.
 
 Known gap: the helper can still learn metadata the lockdown does not hide. Path-based `stat`,
 `statx`, `access` and `readlink` report whether files exist and their sizes, owners and times
-(Landlock does not cover reading metadata), `inotify` watches can observe activity on paths, and
-`get_robust_list` reads the robust futex list address of another process of the user, which can
+(Landlock does not cover reading metadata), and `get_robust_list` reads the robust futex list address of another process of the user, which can
 reveal its memory layout. None of these reads file contents or changes anything.
 
-Production stays unavailable: macOS and Windows have no restricted launch, the Linux launch has
-not had the independent security review the gate requires, and the client does not call it.
-Wasmtime and native decoders remain attack surfaces.
+macOS and Windows have no restricted launch, so server mods don't run there. The Linux launch has
+not had the independent security review the gate requires. Wasmtime and native decoders remain
+attack surfaces.
+
+A part's shaders (`render_post`, `render_material`) are outside that sandbox: the client and its
+GPU driver compile them. They are checked first: small source, bounded statements, nesting,
+texture reads and expressions, no loops, and no resources of their own.
 
 ## Bundles and low-level tooling
 

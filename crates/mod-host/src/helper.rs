@@ -47,7 +47,7 @@ pub const MAX_LOG_LINE_BYTES: usize = 512;
 pub const MAX_LOG_LINES_PER_SECOND: usize = 32;
 
 /// Locates the helper beside the profile-selected client executable.
-pub fn developer_executable(client: &Path) -> std::path::PathBuf {
+pub fn helper_executable(client: &Path) -> std::path::PathBuf {
     client.with_file_name(if cfg!(windows) {
         "mod-host.exe"
     } else {
@@ -64,9 +64,27 @@ pub fn media_executable(client: &Path) -> std::path::PathBuf {
     })
 }
 
-/// Checks the developer launcher before offering component execution.
-pub fn developer_runtime_available(client: &Path) -> bool {
-    let Ok(metadata) = std::fs::metadata(developer_executable(client)) else {
+/// Whether the developer switch is on: server code then runs without the OS sandbox, with the
+/// permissions still in development.
+pub fn developer_mode() -> bool {
+    std::env::var(DEVELOPER_ENV).as_deref() == Ok("1")
+}
+
+/// What this client lacks to run a server's code, or none. Check it before asking the player to
+/// allow any.
+pub fn server_runtime_missing(client: &Path) -> Option<String> {
+    if !helper_installed(client) {
+        return Some("the mod-host helper beside the client".into());
+    }
+    if developer_mode() {
+        return None;
+    }
+    restricted::missing_feature()
+}
+
+/// Whether the helper beside the client can be started.
+fn helper_installed(client: &Path) -> bool {
+    let Ok(metadata) = std::fs::metadata(helper_executable(client)) else {
         return false;
     };
     #[cfg(unix)]
@@ -306,6 +324,32 @@ pub struct Helper {
 }
 
 impl Helper {
+    /// Returns a pending helper for a server's code, launched as [`server_runtime_missing`]
+    /// checked: restricted, or the developer helper under its switch.
+    pub fn spawn_server(
+        executable: &Path,
+        bytes: Vec<u8>,
+        owner: Principal,
+        capabilities: Capabilities,
+        drawing: crate::presentation::Context,
+        assets: std::collections::BTreeMap<String, Vec<u8>>,
+    ) -> Result<Self> {
+        let launch = if developer_mode() {
+            supervisor::Launch::Developer
+        } else {
+            supervisor::Launch::Restricted
+        };
+        Self::spawn_checked(
+            executable,
+            launch,
+            bytes,
+            owner,
+            capabilities,
+            drawing,
+            assets,
+        )
+    }
+
     /// Returns a pending restricted helper, contained and locked down before it reads the
     /// component (see [`restricted`]); other platforms refuse.
     pub fn spawn_restricted(
@@ -315,23 +359,15 @@ impl Helper {
         capabilities: Capabilities,
         drawing: crate::presentation::Context,
     ) -> Result<Self> {
-        if !cfg!(target_os = "linux") {
-            bail!("restricted server helpers are unavailable on this platform");
-        }
-        drawing.check(drawing.epoch)?;
-        ensure!(bytes.len() <= MAX_COMPONENT_BYTES, "component too large");
-        let component = crypto::hex(bytes);
-        Self::spawn_pending(executable, supervisor::Launch::Restricted, move || {
-            Ok(Start {
-                protocol: HELPER_PROTOCOL,
-                owner,
-                capabilities,
-                epoch: drawing.epoch,
-                drawing,
-                component,
-                assets: Default::default(),
-            })
-        })
+        Self::spawn_checked(
+            executable,
+            supervisor::Launch::Restricted,
+            bytes.to_vec(),
+            owner,
+            capabilities,
+            drawing,
+            Default::default(),
+        )
     }
 
     /// Returns a pending developer helper; its supervisor prepares and launches the process.
@@ -366,10 +402,31 @@ impl Helper {
         drawing: crate::presentation::Context,
         assets: std::collections::BTreeMap<String, Vec<u8>>,
     ) -> Result<Self> {
-        ensure!(
-            std::env::var(DEVELOPER_ENV).as_deref() == Ok("1"),
-            "developer helper disabled"
-        );
+        ensure!(developer_mode(), "developer helper disabled");
+        Self::spawn_checked(
+            executable,
+            supervisor::Launch::Developer,
+            bytes,
+            owner,
+            capabilities,
+            drawing,
+            assets,
+        )
+    }
+
+    /// Checks the component, drawing context and assets, then starts the helper.
+    fn spawn_checked(
+        executable: &Path,
+        launch: supervisor::Launch,
+        bytes: Vec<u8>,
+        owner: Principal,
+        capabilities: Capabilities,
+        drawing: crate::presentation::Context,
+        assets: std::collections::BTreeMap<String, Vec<u8>>,
+    ) -> Result<Self> {
+        if launch == supervisor::Launch::Restricted && !cfg!(target_os = "linux") {
+            bail!("restricted server helpers are unavailable on this platform");
+        }
         drawing.check(drawing.epoch)?;
         ensure!(bytes.len() <= MAX_COMPONENT_BYTES, "component too large");
         ensure!(
@@ -380,7 +437,7 @@ impl Helper {
             assets.keys().all(|path| capabilities.assets.contains(path)),
             "unowned drawing asset"
         );
-        Self::spawn_pending(executable, supervisor::Launch::Developer, move || {
+        Self::spawn_pending(executable, launch, move || {
             Ok(Start {
                 protocol: HELPER_PROTOCOL,
                 owner,
@@ -733,17 +790,17 @@ mod availability_tests {
     fn developer_launch_requires_an_executable_sibling() {
         let directory = tempfile::tempdir().unwrap();
         let client = directory.path().join("cinnabar");
-        let helper = developer_executable(&client);
+        let helper = helper_executable(&client);
         assert_eq!(helper.parent(), client.parent());
-        assert!(!developer_runtime_available(&client));
+        assert!(!helper_installed(&client));
         std::fs::write(&helper, []).unwrap();
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
             std::fs::set_permissions(&helper, std::fs::Permissions::from_mode(0o644)).unwrap();
-            assert!(!developer_runtime_available(&client));
+            assert!(!helper_installed(&client));
             std::fs::set_permissions(&helper, std::fs::Permissions::from_mode(0o755)).unwrap();
         }
-        assert!(developer_runtime_available(&client));
+        assert!(helper_installed(&client));
     }
 }

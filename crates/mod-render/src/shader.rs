@@ -92,6 +92,13 @@ struct ModPassVertex { @builtin(position) position: vec4<f32>, @location(0) uv: 
 }
 "#;
 
+/// Blocks that may nest. Compiling a shader recurses once per level, also on threads with small
+/// stacks.
+const MAX_BLOCK_DEPTH: usize = 64;
+/// `else` keywords one source may hold. Each `else if` nests a level that naga's own limit on
+/// braces does not count, so this bounds its validator before [`MAX_BLOCK_DEPTH`] is checked.
+const MAX_ELSE_KEYWORDS: usize = 128;
+
 /// Validation runs on its own thread so its recursion never depends on the caller's stack.
 pub(crate) const VALIDATION_STACK_BYTES: usize = 8 * 1024 * 1024;
 
@@ -122,13 +129,14 @@ pub fn compose_masked(source: &str, depth: bool, masks: usize) -> Result<String,
 /// Counts identifier and number runs and other characters as tokens, ignoring comments.
 pub(crate) fn check_statement_tokens(source: &str) -> Result<(), String> {
     let bytes = source.as_bytes();
-    let (mut i, mut tokens, mut line) = (0, 0, 1);
+    let (mut i, mut tokens, mut line, mut elses) = (0, 0, 1, 0);
     while i < bytes.len() {
         let byte = bytes[i];
         if bytes[i..].starts_with(b"//") {
-            while i < bytes.len() && bytes[i] != b'\n' {
-                i += 1;
-            }
+            // Every WGSL line break ends the comment, not only a line feed.
+            let breaks = |c| matches!(c, '\u{a}'..='\u{d}' | '\u{85}' | '\u{2028}' | '\u{2029}');
+            let rest = &source[i..];
+            i += rest.find(breaks).unwrap_or(rest.len());
             continue;
         }
         if bytes[i..].starts_with(b"/*") {
@@ -150,6 +158,7 @@ pub(crate) fn check_statement_tokens(source: &str) -> Result<(), String> {
             }
             continue;
         }
+        let start = i;
         i += 1;
         if byte.is_ascii_whitespace() {
             line += usize::from(byte == b'\n');
@@ -162,6 +171,12 @@ pub(crate) fn check_statement_tokens(source: &str) -> Result<(), String> {
         if byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'.' {
             while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
                 i += 1;
+            }
+            elses += usize::from(&bytes[start..i] == b"else");
+            if elses > MAX_ELSE_KEYWORDS {
+                return Err(format!(
+                    "shader line {line}: shaders may hold at most {MAX_ELSE_KEYWORDS} else branches"
+                ));
             }
         }
         tokens += 1;
@@ -323,23 +338,33 @@ fn cost(function: &Function, callees: &[Cost]) -> Result<Cost, String> {
             })
             .count() as u32,
     };
-    walk(&function.body, callees, &mut total)?;
+    walk(&function.body, callees, &mut total, 1)?;
     Ok(total)
 }
 
 /// Accumulates all branches and expanded call sites, rejecting unbounded work.
-fn walk(block: &naga::Block, callees: &[Cost], total: &mut Cost) -> Result<(), String> {
+fn walk(
+    block: &naga::Block,
+    callees: &[Cost],
+    total: &mut Cost,
+    depth: usize,
+) -> Result<(), String> {
+    if depth > MAX_BLOCK_DEPTH {
+        return Err(format!(
+            "shader blocks may nest at most {MAX_BLOCK_DEPTH} deep"
+        ));
+    }
     for statement in block.iter() {
         match statement {
             Statement::Loop { .. } => return Err("shaders may not loop".into()),
-            Statement::Block(inner) => walk(inner, callees, total)?,
+            Statement::Block(inner) => walk(inner, callees, total, depth + 1)?,
             Statement::If { accept, reject, .. } => {
-                walk(accept, callees, total)?;
-                walk(reject, callees, total)?;
+                walk(accept, callees, total, depth + 1)?;
+                walk(reject, callees, total, depth + 1)?;
             }
             Statement::Switch { cases, .. } => {
                 for case in cases {
-                    walk(&case.body, callees, total)?;
+                    walk(&case.body, callees, total, depth + 1)?;
                 }
             }
             Statement::Call { function, .. } => {
