@@ -23,6 +23,12 @@ pub const MAX_ITEM_SCALES: usize = 64;
 /// Bounds of `presentation.item-scale.scale`.
 pub const MIN_ITEM_SCALE: f32 = 0.1;
 pub const MAX_ITEM_SCALE: f32 = 8.0;
+/// Most dropped-item pose overrides one mod retains.
+pub const MAX_ITEM_TRANSFORMS: usize = 64;
+/// Bounds of one `presentation.item-transform` angle in degrees.
+pub const MAX_ITEM_TRANSFORM_ANGLE: f32 = 36_000.0;
+/// Bounds of `presentation.item-transform.offset-y` in blocks.
+pub const MAX_ITEM_TRANSFORM_OFFSET_Y: f32 = 8.0;
 /// Bounds of `presentation.set-gui-scale`; the client also lowers the scale to fit the window.
 pub const MIN_GUI_SCALE: f32 = 0.5;
 pub const MAX_GUI_SCALE: f32 = 8.0;

@@ -69,6 +69,9 @@ pub(crate) enum ActorApplyResult {
 /// Interpolation steps to each remote-actor absolute target and local Normal `MovePlayer`.
 pub const ACTOR_INTERPOLATION_TICKS: u32 = 3;
 
+mod velocity;
+pub(super) use velocity::velocity_per_second;
+
 /// Vertical origin contributions; default values describe collision-feet coordinates.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct PoseYOrigin {

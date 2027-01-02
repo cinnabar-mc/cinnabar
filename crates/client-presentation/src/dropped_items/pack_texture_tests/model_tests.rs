@@ -48,6 +48,7 @@ fn dedicated_plans_charge_complete_geometry_and_reuse_cached_costs() {
         native_origin: view.position,
         camera: None,
         frustum: None,
+        mod_transform: None,
     };
     let mut cache = ModelCache::default();
     for vertices in [cost.vertices - 1, cost.vertices, cost.vertices] {

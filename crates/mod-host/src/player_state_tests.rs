@@ -1,6 +1,8 @@
 use super::*;
 use crate::{ModGrants, PlayerStateEffect, PlayerStateSlot};
 use cinnabar::extension::player_state::Host as _;
+#[path = "player_state_tests/dropped_items.rs"]
+mod dropped_items;
 
 /// Effect clocks neither change equipment tokens nor reallocate the retained equipment.
 #[test]
@@ -648,10 +650,8 @@ fn legacy_and_bounded_actor_reads_share_one_callback_allowance() {
 }
 
 /// Publishes lives for runtime IDs `1..=count`: odd IDs are players, and each life is its ID.
-fn published_lives(
-    count: u64,
-) -> std::sync::Arc<Vec<crate::module_observations::ActorLifeObservation>> {
-    std::sync::Arc::new(
+fn published_lives(count: u64) -> Arc<Vec<crate::module_observations::ActorLifeObservation>> {
+    Arc::new(
         (1..=count)
             .map(
                 |runtime_id| crate::module_observations::ActorLifeObservation {

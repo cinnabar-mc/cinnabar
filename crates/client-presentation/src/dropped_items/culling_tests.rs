@@ -131,6 +131,7 @@ fn preparation<'a>(
         native_origin: view.position,
         camera: None,
         frustum,
+        mod_transform: None,
     }
 }
 
@@ -872,4 +873,92 @@ fn mod_scales_resize_only_the_items_they_name() {
     let positions =
         |views: &[DroppedItemView]| views.iter().map(|v| v.position).collect::<Vec<_>>();
     assert_eq!(positions(&drops), positions(&native));
+}
+
+/// A mod pose replaces native bob and spin in the drawn transform, its offset feeds culling
+/// and the light sample, and copies still publish in order.
+#[test]
+fn mod_transforms_pose_the_draw_culling_and_light() {
+    let frustum = frustum();
+    let mut cache = ModelCache::default();
+    let key = ModelKey::Block {
+        hashed: false,
+        id: 1,
+    };
+    frame(&mut cache, std::slice::from_ref(&key));
+    let model = sprite();
+    let transform = |offset_y| ui::mod_presentation::ItemTransform {
+        pitch_degrees: 90.0,
+        yaw_degrees: 45.0,
+        roll_degrees: 15.0,
+        offset_y,
+    };
+    let shape = DroppedItemShape::Sprite;
+
+    // The drawn transform is the mod pose about the offset origin, and light samples it.
+    let mut view = item([0.0, 64.0, 0.0]);
+    view.copy_count = 2;
+    view.copy_offsets[1] = [0.1, 0.0, 0.0];
+    let mut prep = preparation(&view, None);
+    prep.mod_transform = Some(transform(0.5));
+    let prepared = prep
+        .model(&mut cache, &key, shape, |cache| {
+            cache.model(
+                key.clone(),
+                || render_model::dropped_item::ItemModelCost::from_model(&model),
+                || Some(model.clone()),
+            )
+        })
+        .expect("sprite admitted");
+    let light_at = Cell::new([f32::NAN; 3]);
+    let mut output = Vec::new();
+    prepared.append(&view, &mut output, |position| {
+        light_at.set(position);
+        (7, 15)
+    });
+    assert_eq!(output.len(), 2);
+    assert_eq!(light_at.get(), [0.0, 64.5, 0.0]);
+    let pose = render_model::DroppedItemPose {
+        pitch: 90.0_f32.to_radians(),
+        yaw: 45.0_f32.to_radians(),
+        roll: 15.0_f32.to_radians(),
+    };
+    let mut origin = view.position;
+    origin[1] += 0.5;
+    for (copy, offset) in output.iter().zip(&view.copy_offsets[..2]) {
+        let expected = render_model::mod_dropped_item_transform(
+            origin,
+            pose,
+            *offset,
+            view.render_scale,
+            shape,
+        );
+        for axis in 0..3 {
+            for component in 0..4 {
+                let error =
+                    (copy.world_from_item[axis][component] - expected[axis][component]).abs();
+                assert!(
+                    error < 1.0e-5,
+                    "copy {copy:?} axis {axis} component {component}"
+                );
+            }
+        }
+    }
+
+    // The posed bounds drive culling: near the clip edge the offset decides admission.
+    for (offset_y, drawn) in [(0.5, true), (1.5, false)] {
+        let view = item([0.9, 0.0, 0.0]);
+        let mut prep = preparation(&view, Some(&frustum));
+        prep.mod_transform = Some(transform(offset_y));
+        let mut output = Vec::new();
+        draw(
+            &mut cache,
+            prep,
+            &key,
+            model.clone(),
+            &Work::default(),
+            &mut output,
+        );
+        assert_eq!(!output.is_empty(), drawn, "offset_y {offset_y}");
+    }
 }

@@ -124,6 +124,7 @@ impl ActorStore {
         };
         // A rotation-only move carries no displacement to derive from.
         if movement.position.iter().any(Option::is_some) {
+            actor.status.motion_idle_ticks = 0;
             actor.velocity = if derived_velocity.iter().all(|value| value.is_finite()) {
                 derived_velocity
             } else {

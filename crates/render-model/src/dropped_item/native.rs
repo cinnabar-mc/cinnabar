@@ -1,7 +1,7 @@
 //! Dropped items as 1.26.60.26 renders them. Item-local
 //! geometry already contains the default display correction; copies translate before actor scale.
 
-use super::dropped_item_transform;
+use super::{dropped_item_transform, dropped_item_transform_oriented};
 
 const TIME_RATE: f32 = 0.05;
 const BOB_AMPLITUDE: f32 = 0.1;
@@ -83,6 +83,40 @@ impl DroppedItemSpawnPose {
         (spin_radians * RADIANS_TO_DEGREES + self.close_yaw_degrees.unwrap_or(0.0))
             * DEGREES_TO_RADIANS
     }
+}
+
+/// A mod's draw-time pose for one dropped item: euler angles in radians composing
+/// `Ry(yaw) · Rx(pitch) · Rz(roll)`, with copy spread turned by `yaw` about +Y as the native
+/// spin does.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DroppedItemPose {
+    pub pitch: f32,
+    pub yaw: f32,
+    pub roll: f32,
+}
+
+/// [`native_dropped_item_transform`] with a full rotation instead of the native yaw spin.
+#[must_use]
+pub fn mod_dropped_item_transform(
+    origin: [f32; 3],
+    pose: DroppedItemPose,
+    copy_offset: [f32; 3],
+    actor_scale: f32,
+    shape: DroppedItemShape,
+) -> [[f32; 4]; 3] {
+    let (sine, cosine) = pose.yaw.sin_cos();
+    let [x, y, z] = copy_offset;
+    let center = [
+        origin[0] + cosine * x + sine * z,
+        origin[1] + y,
+        origin[2] - sine * x + cosine * z,
+    ];
+    let scale = actor_scale
+        * match shape {
+            DroppedItemShape::Sprite => SPRITE_GROUP_SCALE * SPRITE_DEFAULT_SCALE,
+            DroppedItemShape::Cube | DroppedItemShape::Shield => CUBE_SCALE,
+        };
+    dropped_item_transform_oriented(center, pose.pitch, pose.yaw, pose.roll, scale)
 }
 
 /// Stack offsets rotate with yaw and keep their spacing when the actor or item is scaled.

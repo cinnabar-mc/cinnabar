@@ -383,6 +383,14 @@ impl cinnabar::extension::player_state::Host for State {
             .read_actor_observations(limit)?
             .map(|actors| actors.cloned().collect()))
     }
+    fn read_dropped_items(&mut self) -> Result<Result<Vec<crate::DroppedItemObservation>, String>> {
+        self.player_state.read_budget()?;
+        // Every dropped item is an entity-kind actor, so only the entities grant admits rows.
+        if !self.grants.entities {
+            return Ok(Err("actor observation capability denied".into()));
+        }
+        Ok(Ok(self.player_state.observations.dropped_items.to_vec()))
+    }
     fn read_actor_bones(
         &mut self,
         runtime_ids: Vec<u64>,

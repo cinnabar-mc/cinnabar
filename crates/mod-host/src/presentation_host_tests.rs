@@ -1,5 +1,6 @@
 use super::*;
 use crate::ModGrants;
+use ui::mod_presentation::{MAX_ITEM_TRANSFORM_ANGLE, MAX_ITEM_TRANSFORM_OFFSET_Y};
 use wit::Host as _;
 
 /// A host state with the given grants and no package declarations.
@@ -88,6 +89,17 @@ fn presentation_requires_hud_and_actor_grants() {
     assert!(denied.set_chat_actions(Vec::new()).unwrap().is_err());
     assert!(denied.set_item_scales(Vec::new()).unwrap().is_err());
     assert!(denied.set_gui_scale(None).unwrap().is_err());
+    let transform = || {
+        vec![wit::ItemTransform {
+            runtime_id: 5,
+            pitch_degrees: 0.,
+            yaw_degrees: 0.,
+            roll_degrees: 0.,
+            offset_y: 0.,
+        }]
+    };
+    denied.presentation.begin();
+    assert!(denied.set_item_transforms(transform()).unwrap().is_err());
     assert!(
         denied
             .set_annotations(vec![annotation(5, "x")])
@@ -119,6 +131,12 @@ fn presentation_requires_hud_and_actor_grants() {
         "selectors over every actor or a kind need no actor grant"
     );
     assert!(hud_only.set_nametag_rules(hide_players()).unwrap().is_ok());
+    hud_only.presentation.begin();
+    assert!(
+        hud_only.set_item_transforms(transform()).unwrap().is_err(),
+        "dropped items are entity-kind, so hud alone cannot transform them"
+    );
+    assert!(hud_only.set_item_transforms(Vec::new()).unwrap().is_ok());
     for (players, entities) in [(true, false), (false, true)] {
         let mut granted = hud(players, entities);
         assert!(
@@ -128,6 +146,11 @@ fn presentation_requires_hud_and_actor_grants() {
                 .is_ok()
         );
         assert!(granted.set_nametag_rules(hide_five()).unwrap().is_ok());
+        assert_eq!(
+            granted.set_item_transforms(transform()).unwrap().is_ok(),
+            entities,
+            "only the entities grant admits dropped-item rows"
+        );
     }
 }
 
@@ -414,6 +437,97 @@ fn item_scales_bound_rows_and_reject_repeated_or_invalid_ones() {
     state.presentation.begin();
     state.set_item_scales(Vec::new()).unwrap().unwrap();
     state.presentation.commit();
+    assert!(state.presentation.output().0.is_empty());
+}
+
+/// `count` transforms, each naming its own runtime ID.
+fn item_transforms(count: usize) -> Vec<wit::ItemTransform> {
+    (1..=count as u64)
+        .map(|runtime_id| wit::ItemTransform {
+            runtime_id,
+            pitch_degrees: 10.,
+            yaw_degrees: 20.,
+            roll_degrees: 30.,
+            offset_y: -0.5,
+        })
+        .collect()
+}
+
+/// Transform rows bound their count and values, keep distinct nonzero IDs and stay staged until
+/// commit like every other presentation write.
+#[test]
+fn item_transforms_bound_rows_and_reject_invalid_or_repeated_ones() {
+    let mut state = hud(false, true);
+    let row = |runtime_id, pitch, offset_y| wit::ItemTransform {
+        runtime_id,
+        pitch_degrees: pitch,
+        yaw_degrees: 0.,
+        roll_degrees: 0.,
+        offset_y,
+    };
+    state
+        .set_item_transforms(item_transforms(MAX_ITEM_TRANSFORMS))
+        .unwrap()
+        .unwrap();
+    state.presentation.commit();
+    let (kept, revision) = state.presentation.output();
+    assert_eq!(kept.item_transforms.len(), MAX_ITEM_TRANSFORMS);
+    let kept = kept.clone();
+    let mut refused = vec![
+        item_transforms(MAX_ITEM_TRANSFORMS + 1),
+        vec![row(7, 0., 0.); 2],
+        vec![row(0, 0., 0.)],
+    ];
+    for angle in [f32::NAN, f32::INFINITY, -f32::NAN] {
+        refused.push(vec![wit::ItemTransform {
+            runtime_id: 7,
+            pitch_degrees: angle,
+            yaw_degrees: 0.,
+            roll_degrees: 0.,
+            offset_y: 0.,
+        }]);
+    }
+    for value in [
+        MAX_ITEM_TRANSFORM_ANGLE + 1.,
+        -MAX_ITEM_TRANSFORM_ANGLE - 1.,
+        f32::MAX,
+    ] {
+        refused.push(vec![row(7, value, 0.)]);
+        refused.push(vec![row(7, 0., value)]);
+    }
+    refused.push(vec![row(7, 0., MAX_ITEM_TRANSFORM_OFFSET_Y + 0.1)]);
+    refused.push(vec![row(7, 0., -MAX_ITEM_TRANSFORM_OFFSET_Y - 0.1)]);
+    for rows in refused {
+        state.presentation.begin();
+        assert!(state.set_item_transforms(rows).unwrap().is_err());
+        state.presentation.commit();
+        assert_eq!(state.presentation.output(), (&kept, revision));
+    }
+    state.presentation.begin();
+    state
+        .set_item_transforms(vec![row(9, 45., 0.25)])
+        .unwrap()
+        .unwrap();
+    state.presentation.commit();
+    let transform = state.presentation.output().0.item_transforms[&9];
+    assert_eq!(transform.pitch_degrees, 45.);
+    assert_eq!(transform.offset_y, 0.25);
+    state.presentation.begin();
+    state.set_item_transforms(Vec::new()).unwrap().unwrap();
+    state.presentation.commit();
+    assert!(state.presentation.output().0.item_transforms.is_empty());
+}
+
+/// A world's end clears retained transforms with the rest of its presentation.
+#[test]
+fn world_teardown_clears_item_transforms() {
+    let mut state = hud(false, true);
+    state
+        .set_item_transforms(item_transforms(1))
+        .unwrap()
+        .unwrap();
+    state.presentation.commit();
+    state.clear_world_output();
     assert!(state.presentation.output().0.is_empty());
 }
 

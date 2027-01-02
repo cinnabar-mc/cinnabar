@@ -77,6 +77,7 @@ copied! {
     "read-actor-lives" => read_actor_lives(runtime_ids: Vec<u64>),
     "read-actor-equipment" => read_actor_equipment(runtime_ids: Vec<u64>),
     "read-actor-effects" => read_actor_effects(runtime_ids: Vec<u64>),
+    "read-dropped-items" => read_dropped_items(),
     "read-combat" => read_combat(after: u64, limit: u32),
     "read-combat-lives" => read_combat_lives(sequences: Vec<u64>),
     "read-chat" => read_chat(after: u64, limit: u32),

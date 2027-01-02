@@ -77,6 +77,71 @@ fn final_interpolation_tick_clears_native_velocity_until_new_motion_arrives() {
 }
 
 #[test]
+fn derived_velocity_decays_after_move_updates_stop() {
+    let mut store = store();
+    store.apply(1, 2, movement(Some(0.25), None, false));
+    assert_eq!(store.get(7).unwrap().velocity, [5.0, 0.0, 0.0]);
+    // Fresh moves each tick keep the derived velocity alive.
+    for sequence in 3..=15_u64 {
+        store.advance_interpolation_ticks(1);
+        store.apply(
+            1,
+            sequence,
+            movement(Some(0.25 + sequence as f32 * 0.01), None, false),
+        );
+    }
+    assert_ne!(store.get(7).unwrap().velocity, [0.0; 3]);
+    // Once updates stop, the stale value decays to zero.
+    store.advance_interpolation_ticks(20);
+    assert_eq!(store.get(7).unwrap().velocity, [0.0; 3]);
+}
+
+#[test]
+fn derived_velocity_holds_until_interpolation_owes_no_more_targets() {
+    let mut store = store();
+    let mut event = movement(Some(1.0), Some(10), false);
+    if let ActorEvent::Move(movement) = &mut event {
+        movement.interpolation.ticks = 1_000;
+    }
+    store.apply(1, 2, event);
+    assert_eq!(store.get(7).unwrap().velocity, [20.0, 0.0, 0.0]);
+    // Idle far past the decay window, but interpolation still owes ticks.
+    store.advance_interpolation_ticks(30);
+    assert_eq!(store.get(7).unwrap().velocity, [20.0, 0.0, 0.0]);
+    // Once interpolation completes and updates stay absent, it decays.
+    store.advance_interpolation_ticks(1_100);
+    assert_eq!(store.get(7).unwrap().velocity, [0.0; 3]);
+}
+
+#[test]
+fn forced_completion_motion_still_decays_once_it_lands() {
+    let mut store = store();
+    let mut event = movement(Some(1.0), Some(10), false);
+    if let ActorEvent::Move(movement) = &mut event {
+        movement.interpolation.ticks = 3;
+        movement.interpolation.force_completion = true;
+    }
+    store.apply(1, 2, event);
+    assert_eq!(store.get(7).unwrap().velocity, [20.0, 0.0, 0.0]);
+    // `must_complete` outlives the landed target; it is not a queued target.
+    store.advance_interpolation_ticks(30);
+    assert_eq!(store.get(7).unwrap().velocity, [0.0; 3]);
+}
+
+#[test]
+fn rotation_only_updates_do_not_pin_stale_velocity() {
+    let mut store = store();
+    store.apply(1, 2, movement(Some(1.0), Some(10), false));
+    store.advance_interpolation_ticks(10);
+    // Position-less deltas keep restarting interpolation without moving the actor.
+    for sequence in 3..=22_u64 {
+        store.apply(1, sequence, movement(None, None, false));
+        store.advance_interpolation_ticks(1);
+    }
+    assert_eq!(store.get(7).unwrap().velocity, [0.0; 3]);
+}
+
+#[test]
 fn direct_position_teleport_preserves_native_motion_but_zeroes_derived_speed() {
     let mut store = store();
     store.apply(1, 2, movement(Some(100.0), None, true));

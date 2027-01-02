@@ -62,6 +62,7 @@ fn dropped_trimmed_armor_draws_its_trim() {
             native_origin: views[0].position,
             camera: None,
             frustum: None,
+            mod_transform: None,
         };
         let prepared =
             DroppedItemPublisher::dropped_model(&mut cache, &icons, None, None, None, &preparation)

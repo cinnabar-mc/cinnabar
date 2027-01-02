@@ -1,6 +1,6 @@
 # Presentation
 
-The `presentation` interface restyles native presentation: how nametags read, what clings to actors, how items describe themselves, how large dropped items and the interface draw, and which chat text is clickable. It needs the `hud` grant, and per-actor rows need more: a row for a player needs the `players` grant, a row for any other actor needs `entities`. Nametag and tint rules need only `hud` unless they name an actor by runtime id. Rows your grants do not admit never apply.
+The `presentation` interface restyles native presentation: how nametags read, what clings to actors, how items describe themselves, how large and how posed dropped items draw, how large the interface draws, and which chat text is clickable. It needs the `hud` grant, and per-actor rows need more: a row for a player needs the `players` grant, a row for any other actor — including a dropped-item pose — needs `entities`. Nametag and tint rules need only `hud` unless they name an actor by runtime id. Rows your grants do not admit never apply.
 
 Every successful call but `set_gui_scale` is retained: it replaces your mod's previous value of that kind once the callback succeeds, and stays until you replace it, clear it, or the mod is unloaded or quarantined. A dimension transfer also clears these world-scoped policies. A callback may make at most 8 presentation calls; one more traps it.
 
@@ -97,6 +97,7 @@ A span is plain single-line text with an `rgba` colour — no style codes. Spans
 | Tooltip lines per mod | 256 | `MAX_TOOLTIP_LINES` |
 | Mod lines on one item's tooltip | 8 | `MAX_ITEM_TOOLTIP_LINES` |
 | Dropped-item sizes per mod | 64 | `MAX_ITEM_SCALES` |
+| Dropped-item poses per mod | 64 | `MAX_ITEM_TRANSFORMS` |
 | Bytes per tooltip line | 96 | `MAX_TOOLTIP_LINE_BYTES` |
 | Chat actions per mod | 32 | `MAX_CHAT_ACTIONS` |
 | Bytes of chat text one action matches | 96 | `MAX_CHAT_ACTION_TEXT_BYTES` |
@@ -115,6 +116,12 @@ All in `mod_api::presentation`. An empty span list leaves that surface native, s
 ## Dropped-item sizes
 
 `set_item_scales` replaces your mod's list of dropped-item sizes. Each row names an item `identifier` and a factor from `MIN_ITEM_SCALE` (0.1) to `MAX_ITEM_SCALE` (8) that multiplies the native size. A list holds at most `MAX_ITEM_SCALES` (64) rows with distinct identifiers; an invalid row refuses the whole list. Only the drawing changes, not the item's position or pickup.
+
+## Dropped-item poses
+
+`set_item_transforms` replaces your mod's list of draw-time pose overrides, one row per dropped item's nonzero runtime id. While your transform covers an item, the item draws rotated by `Ry(yaw) · Rx(pitch) · Rz(roll)` — roll about Z, then pitch about X, then yaw about Y, each in degrees and world axes — lifted by `offset_y` blocks in place of the native bob, and without the native bob or spin; copies of one stack still fan out by `yaw`. A list holds at most `MAX_ITEM_TRANSFORMS` (64) rows with distinct runtime ids; an empty list restores native poses, and an invalid row refuses the whole list. Angles are bounded by `MAX_ITEM_TRANSFORM_ANGLE` (36,000 degrees) and `offset_y` by `MAX_ITEM_TRANSFORM_OFFSET_Y` (8 blocks), either way.
+
+Only the drawing changes: pickup flight, hitboxes and the item's position are untouched. Rows need the `entities` grant — a dropped item is an entity-kind actor — and apply only while the item stays in view. To decide poses, read `player_state.read_dropped_items` each frame for the nearest stacks' positions, velocities and last-reported ground contact, then publish the transforms your physics wants. `on_ground` is optional and only echoes the last move's flag — an absent or false value does not prove motion, so settle on a near-zero `velocity` (it decays to zero once move updates and interpolation stop) rather than on the flag alone.
 
 ## GUI scale
 
@@ -137,7 +144,7 @@ The client merges loaded mods in load order:
 - The earliest mod with a nonempty nametag style, nametag rule list or chat-action list owns that policy outright, and for each tint state the earliest mod with a tint for that state owns every tint for it. Later mods' values for the same policy are ignored while the owner's stand; clearing it lets a later mod take over.
 - For each runtime ID, the earliest mod with a replacement and the actor’s required grant supplies the display name on both surfaces. Annotation ownership is independent.
 - For each runtime id and surface, the earliest mod whose grants admit the actor's kind owns the annotation for that actor.
-- For each dropped-item identifier, the earliest mod naming it decides the size.
+- For each dropped-item identifier, the earliest mod naming it decides the size; for each dropped-item runtime id, the earliest entities-admitted mod naming it decides the pose.
 - The earliest mod setting a GUI scale decides it. Every mod's own value is accepted, so the next one applies as soon as an earlier mod stops setting its own.
 - Tooltip lines append in load order, up to the per-item cap.
 

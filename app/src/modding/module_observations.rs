@@ -13,6 +13,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod dropped_items;
 mod local_player_facts;
 
 /// Captures one bounded history and one outstanding asynchronous core status request.
@@ -472,15 +473,8 @@ impl ModuleObserver {
         readers: &super::presentation_facts::Readers,
         actors: ModuleObservations,
     ) -> (ModuleObservations, BlockPick) {
-        let (mut modules, block_pick) = self.capture_world(
-            gameplay,
-            ui,
-            world,
-            player,
-            interaction,
-            readers.actors,
-            actors,
-        );
+        let (mut modules, block_pick) =
+            self.capture_world(gameplay, ui, world, player, interaction, readers, actors);
         match gameplay.live_authority(ui) {
             Some((session, authority))
                 if readers.player && player.facts.session_id() == session =>
@@ -506,7 +500,7 @@ impl ModuleObserver {
         world: Option<&WorldObservation>,
         player: &player_state::PlayerState,
         interaction: Option<&super::interaction::ModInteraction>,
-        actor_reads: bool,
+        readers: &super::presentation_facts::Readers,
         actors: ModuleObservations,
     ) -> (ModuleObservations, BlockPick) {
         let Some(world) = world else {
@@ -575,7 +569,7 @@ impl ModuleObserver {
         });
         let partial = gameplay.actor_partial.as_ref().map_or(0., |tick| tick.0);
         let mut block_pick = BlockPick::Fresh;
-        let nearby = capture_actors(actor_reads, authority, world, partial, || {
+        let nearby = capture_actors(readers.actors, authority, world, partial, || {
             current_target(gameplay, ui, interaction, &mut block_pick)
         });
         if let Some(attack) = gameplay
@@ -621,6 +615,11 @@ impl ModuleObserver {
             ping_ms,
             actors: nearby,
             combat: self.history.iter().cloned().collect(),
+            dropped_items: if readers.dropped_items {
+                dropped_items::dropped_item_observations(authority, world, partial).into()
+            } else {
+                Default::default()
+            },
             ..actors
         };
         (modules, block_pick)

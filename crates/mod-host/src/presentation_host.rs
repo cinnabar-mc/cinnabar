@@ -9,10 +9,10 @@ use anyhow::{Result, bail};
 use mod_api::presentation::{MAX_DISPLAY_NAME_BYTES, MAX_DISPLAY_NAMES, MAX_PRESENTATION_WRITES};
 use std::{collections::BTreeMap, sync::Arc};
 use ui::mod_presentation::{
-    ActorSelector, Annotation, ChatAction, MAX_ANNOTATIONS, MAX_CHAT_ACTIONS, MAX_ITEM_SCALES,
-    MAX_NAMETAG_RULES, MAX_TINT_RULES, MAX_TOOLTIP_LINES, ModPresentation, NametagRule,
-    NametagStyle, NametagVisibility, Span, SpanPosition, Spans, Tint, TintRule, TintState,
-    TooltipLine, validate_gui_scale, validate_item_scale,
+    ActorSelector, Annotation, ChatAction, ItemTransform, MAX_ANNOTATIONS, MAX_CHAT_ACTIONS,
+    MAX_ITEM_SCALES, MAX_ITEM_TRANSFORMS, MAX_NAMETAG_RULES, MAX_TINT_RULES, MAX_TOOLTIP_LINES,
+    ModPresentation, NametagRule, NametagStyle, NametagVisibility, Span, SpanPosition, Spans, Tint,
+    TintRule, TintState, TooltipLine, validate_gui_scale, validate_item_scale,
 };
 
 // The guest-facing limits in `mod-api` are the ones the shared presentation types enforce.
@@ -33,6 +33,11 @@ const _: () = assert!(
         && mod_api::presentation::MAX_ITEM_SCALES == MAX_ITEM_SCALES
         && mod_api::presentation::MIN_ITEM_SCALE == ui::mod_presentation::MIN_ITEM_SCALE
         && mod_api::presentation::MAX_ITEM_SCALE == ui::mod_presentation::MAX_ITEM_SCALE
+        && mod_api::presentation::MAX_ITEM_TRANSFORMS == MAX_ITEM_TRANSFORMS
+        && mod_api::presentation::MAX_ITEM_TRANSFORM_ANGLE
+            == ui::mod_presentation::MAX_ITEM_TRANSFORM_ANGLE
+        && mod_api::presentation::MAX_ITEM_TRANSFORM_OFFSET_Y
+            == ui::mod_presentation::MAX_ITEM_TRANSFORM_OFFSET_Y
         && mod_api::presentation::MIN_GUI_SCALE == ui::mod_presentation::MIN_GUI_SCALE
         && mod_api::presentation::MAX_GUI_SCALE == ui::mod_presentation::MAX_GUI_SCALE
         && mod_api::presentation::MAX_CHAT_ACTIONS == MAX_CHAT_ACTIONS
@@ -311,6 +316,30 @@ fn item_scales(rows: Vec<wit::ItemScale>) -> Result<BTreeMap<Arc<str>, f32>, Str
     Ok(scales)
 }
 
+/// Converts and validates at most [`MAX_ITEM_TRANSFORMS`] pose overrides of distinct nonzero
+/// runtime IDs. The count is checked first, so repeated IDs cannot add work.
+fn item_transforms(
+    rows: Vec<wit::ItemTransform>,
+) -> Result<std::collections::BTreeMap<u64, ItemTransform>, String> {
+    if rows.len() > MAX_ITEM_TRANSFORMS {
+        return Err("too many item transforms".into());
+    }
+    let mut transforms = std::collections::BTreeMap::new();
+    for row in rows {
+        let transform = ItemTransform {
+            roll_degrees: row.roll_degrees,
+            pitch_degrees: row.pitch_degrees,
+            yaw_degrees: row.yaw_degrees,
+            offset_y: row.offset_y,
+        };
+        transform.validate()?;
+        if row.runtime_id == 0 || transforms.insert(row.runtime_id, transform).is_some() {
+            return Err("item transforms need distinct nonzero runtime IDs".into());
+        }
+    }
+    Ok(transforms)
+}
+
 impl wit::Host for State {
     fn set_nametag_style(
         &mut self,
@@ -422,6 +451,23 @@ impl wit::Host for State {
         match item_scales(rows) {
             Ok(scales) => {
                 replace!(self.presentation, item_scales, scales);
+                Ok(Ok(()))
+            }
+            Err(error) => Ok(Err(error)),
+        }
+    }
+
+    fn set_item_transforms(&mut self, rows: Vec<wit::ItemTransform>) -> Result<Result<(), String>> {
+        if let Err(error) = admit(self, !rows.is_empty())? {
+            return Ok(Err(error));
+        }
+        // Dropped items are entity-kind actors, so only the entities grant admits their rows.
+        if !rows.is_empty() && !self.grants.entities {
+            return Ok(Err("actor observation capability denied".into()));
+        }
+        match item_transforms(rows) {
+            Ok(transforms) => {
+                replace!(self.presentation, item_transforms, transforms);
                 Ok(Ok(()))
             }
             Err(error) => Ok(Err(error)),

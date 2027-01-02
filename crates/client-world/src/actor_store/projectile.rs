@@ -5,8 +5,9 @@ impl ActorStore {
     /// Replaces remote velocity and seeds a previously unrotated arrow's launch orientation.
     pub(crate) fn apply_motion(&mut self, sequence: u64, event: protocol::ActorMotionEvent) {
         if let Some(actor) = self.actors.get_mut(&event.actor_runtime_id) {
-            actor.velocity = event.motion;
+            actor.velocity = velocity_per_second(event.motion);
             actor.status.native_velocity = event.motion;
+            actor.status.motion_idle_ticks = 0;
             actor.movement_revision = sequence;
             let arrow = actor.entity_fact.native_class == NativeEntityClass::Arrow;
             if arrow && actor.previous_pose.pitch == 0.0 && actor.previous_pose.yaw == 0.0 {

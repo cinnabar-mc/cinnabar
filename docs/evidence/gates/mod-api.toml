@@ -175,9 +175,16 @@ closes_when = "A live overlay tracks known world points through perspective, FOV
 [[gap]]
 id = "mod-api-hand-item-gui-scales"
 kind = "unverified"
-paths = ["crates/mod-host/src/presentation_host.rs", "crates/mod-host/src/camera.rs"]
-summary = "Mod hand motion, dropped-item sizes and the GUI scale lack a live client run and rendered captures."
-closes_when = "Captures show each in a populated world, the swing in both perspectives and the scale in the HUD and menus."
+paths = ["crates/mod-host/src/presentation_host.rs", "crates/mod-host/src/camera.rs", "crates/client-presentation/src/dropped_items.rs"]
+summary = "Mod hand motion, dropped-item sizes and poses, and the GUI scale lack a live client run and rendered captures."
+closes_when = "Captures show each in a populated world, the swing in both perspectives, a resting posed item and the scale in the HUD and menus."
+
+[[gap]]
+id = "mod-api-dropped-item-reads"
+kind = "unverified"
+paths = ["app/src/modding/module_observations.rs", "crates/mod-host/src/player_state.rs", "crates/mod-host/src/module_observations.rs"]
+summary = "read-dropped-items' positions, velocities, ground contact and identifier bound lack a version-matched retail comparison."
+closes_when = "A retail capture of the same scenario matches every reported field."
 
 [[gap]]
 id = "mod-api-face-coverage-rules"

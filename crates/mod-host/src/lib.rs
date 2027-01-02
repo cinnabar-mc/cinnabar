@@ -84,9 +84,10 @@ pub use runtime::cinnabar::extension::gameplay::{
 pub use runtime::cinnabar::extension::player_state::{
     Abilities, Actor as ActorObservation, ActorEffect, ActorEquipment, ActorLife, Attribute,
     Attributes, BossBar, Bounds as ActorObservationBounds, ChatMessage as ObservedChatMessage,
-    CombatEvent as CombatObservation, CombatKind, DisplayText, Effect as PlayerStateEffect,
-    Food as FoodObservation, Item as PlayerStateItem, Motion as MotionObservation, MovementStates,
-    ObservedActor, OpenForm, Sidebar as SidebarSnapshot, SidebarRow, Slot as PlayerStateSlot,
+    CombatEvent as CombatObservation, CombatKind, DisplayText,
+    DroppedItem as DroppedItemObservation, Effect as PlayerStateEffect, Food as FoodObservation,
+    Item as PlayerStateItem, Motion as MotionObservation, MovementStates, ObservedActor, OpenForm,
+    Sidebar as SidebarSnapshot, SidebarRow, Slot as PlayerStateSlot,
     Snapshot as PlayerStateSnapshot, Vitals as VitalsObservation, WorldObservation,
     WorldTime as WorldTimeObservation,
 };

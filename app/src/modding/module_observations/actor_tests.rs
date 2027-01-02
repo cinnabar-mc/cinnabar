@@ -1,4 +1,5 @@
 use super::combat_tests::fixture;
+use super::dropped_items::dropped_item_observations;
 use super::*;
 use protocol::{ActorEvent, ActorKind, WorldEvent};
 use std::sync::Arc;
@@ -176,4 +177,54 @@ fn no_actor_reader_skips_both_the_ray_pick_and_row_capture() {
     let rows = capture_actors(true, &authority, &world, 1., || Some(Some(2)));
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].actor.hittable, Some(true));
+}
+
+/// A picked-up stack leaves the dropped-item read while its pickup flight plays.
+#[test]
+fn picked_up_items_leave_the_dropped_item_read() {
+    let (mut authority, world) = fixture();
+    let network_id = protocol::vanilla_item_registry()
+        .iter()
+        .find(|entry| entry.identifier.as_ref() == "minecraft:apple")
+        .unwrap()
+        .network_id;
+    authority
+        .apply_ordered_event(
+            WorldEvent::Actor(ActorEvent::Spawn(protocol::ActorSpawnEvent {
+                dimension: 0,
+                unique_id: -9,
+                runtime_id: 3,
+                kind: ActorKind::Entity {
+                    identifier: "minecraft:item".into(),
+                },
+                position: [5., 0., 0.],
+                velocity: [0.; 3],
+                pitch: 0.,
+                yaw: 0.,
+                head_yaw: 0.,
+                body_yaw: 0.,
+                held_item: protocol::NetworkItemStack {
+                    network_id,
+                    count: 1,
+                    ..Default::default()
+                },
+                metadata: [].into(),
+                attributes: [].into(),
+                properties: [].into(),
+                links: [].into(),
+            })),
+            Some(1),
+        )
+        .unwrap();
+    assert_eq!(dropped_item_observations(&authority, &world, 0.).len(), 1);
+    authority
+        .apply_ordered_event(
+            WorldEvent::Actor(ActorEvent::TakeItem(protocol::ActorTakeItemEvent {
+                item_runtime_id: 3,
+                collector_runtime_id: 1,
+            })),
+            Some(2),
+        )
+        .unwrap();
+    assert!(dropped_item_observations(&authority, &world, 0.).is_empty());
 }

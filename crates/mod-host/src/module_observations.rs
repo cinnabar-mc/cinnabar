@@ -1,7 +1,7 @@
 //! Callback-scoped native motion, food, actor and combat evidence, and its validation.
 use crate::{
-    ActorLife, CombatObservation, MotionObservation, ObservedActor, VitalsObservation,
-    WorldTimeObservation,
+    ActorLife, CombatObservation, DroppedItemObservation, MotionObservation, ObservedActor,
+    VitalsObservation, WorldTimeObservation,
 };
 use anyhow::{Result, ensure};
 use std::sync::Arc;
@@ -79,6 +79,8 @@ pub struct ModuleObservations {
     /// Every admitted actor in the current dimension, sorted by runtime ID; shared by every mod
     /// in one frame.
     pub actor_lives: Arc<Vec<ActorLifeObservation>>,
+    /// The nearest dropped item stacks, nearest first; shared by every mod in one frame.
+    pub dropped_items: Arc<[DroppedItemObservation]>,
     /// Absent when no active component imports either read with a matching grant.
     pub actor_details: Option<Arc<ActorRows>>,
 }
@@ -209,6 +211,21 @@ pub(super) fn validate(facts: &ModuleObservations) -> Result<()> {
                 .all(|lives| lives[0].runtime_id < lives[1].runtime_id),
         "invalid actor life observation"
     );
+    ensure!(
+        facts.dropped_items.len() <= mod_api::MAX_OBSERVED_ACTORS
+            && facts.dropped_items.iter().all(|item| {
+                item.session != 0
+                    && item.runtime_id != 0
+                    && finite(item.position)
+                    && finite(item.velocity)
+                    && item.count > 0
+                    && item.identifier.as_ref().is_none_or(|identifier| {
+                        identifier.len() <= mod_api::MAX_ITEM_IDENTIFIER_BYTES
+                            && !identifier.chars().any(char::is_control)
+                    })
+            }),
+        "invalid dropped item observation"
+    );
     Ok(())
 }
 
@@ -325,6 +342,57 @@ pub(crate) mod tests {
         facts.actor_lives = Arc::new((0..=MAX_ACTOR_LIVES as u64).map(life).collect());
         assert!(validate(&facts).is_err());
         Arc::make_mut(&mut facts.actor_lives).pop();
+        assert!(validate(&facts).is_ok());
+    }
+
+    /// Dropped-item rows bound their count and values like actor rows.
+    #[test]
+    fn malformed_dropped_items_are_rejected() {
+        let item = |runtime_id| DroppedItemObservation {
+            session: 1,
+            dimension: 0,
+            runtime_id,
+            identifier: Some("minecraft:apple".into()),
+            metadata: 0,
+            count: 1,
+            position: (0., 0., 0.),
+            velocity: (0., 0., 0.),
+            on_ground: Some(true),
+        };
+        let mut facts = ModuleObservations {
+            dropped_items: Arc::from([item(1)]),
+            ..Default::default()
+        };
+        assert!(validate(&facts).is_ok());
+        let mut zero_session = item(1);
+        zero_session.session = 0;
+        facts.dropped_items = Arc::from([zero_session]);
+        assert!(validate(&facts).is_err());
+        let mut zero_id = item(0);
+        zero_id.runtime_id = 0;
+        facts.dropped_items = Arc::from([zero_id]);
+        assert!(validate(&facts).is_err());
+        let mut empty = item(1);
+        empty.count = 0;
+        facts.dropped_items = Arc::from([empty]);
+        assert!(validate(&facts).is_err());
+        let mut nan = item(1);
+        nan.position.1 = f32::NAN;
+        facts.dropped_items = Arc::from([nan]);
+        assert!(validate(&facts).is_err());
+        let mut nan = item(1);
+        nan.velocity.0 = f32::INFINITY;
+        facts.dropped_items = Arc::from([nan]);
+        assert!(validate(&facts).is_err());
+        let mut long = item(1);
+        long.identifier = Some("x".repeat(mod_api::MAX_ITEM_IDENTIFIER_BYTES + 1));
+        facts.dropped_items = Arc::from([long]);
+        assert!(validate(&facts).is_err());
+        facts.dropped_items = (1..=mod_api::MAX_OBSERVED_ACTORS as u64 + 1)
+            .map(item)
+            .collect();
+        assert!(validate(&facts).is_err());
+        facts.dropped_items = Arc::from([item(1), item(2)]);
         assert!(validate(&facts).is_ok());
     }
 

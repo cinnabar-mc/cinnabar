@@ -22,6 +22,14 @@ pub(super) struct MovementInterpolation {
     head_ticks: u32,
 }
 
+impl MovementInterpolation {
+    /// Whether a further target already waits behind the active interpolation. `must_complete`
+    /// constrains the active target only; it is not itself a pending target.
+    pub(super) fn has_queued(&self) -> bool {
+        self.queued.is_some()
+    }
+}
+
 /// Movement durations use the positive range of the native signed counter.
 pub(super) fn duration(interpolation: ActorInterpolation) -> Option<u32> {
     let ticks = interpolation
@@ -203,6 +211,21 @@ impl ActorSnapshot {
             self.status.movement_interpolation.head_ticks = 0;
             self.status.movement_interpolation.must_complete = false;
         }
+    }
+
+    /// The received target with the y `MotionState::lift_onto_surface` would give a grounded
+    /// actor, so pending-target checks compare the lifted pose against its effective target.
+    pub(super) fn lifted_received_position(&self) -> [f32; 3] {
+        let mut position = self.received_pose.position;
+        if self.on_ground == Some(true) && !self.is_minecart() {
+            let offset = self.network_position_offset();
+            let native = self.received_pose.native_position(offset)[1];
+            let surface = (native + GROUND_SURFACE_TOLERANCE).floor();
+            if surface != native.floor() {
+                position[1] = surface - offset;
+            }
+        }
+        position
     }
 
     /// Rebases retained poses and queued targets without moving collision-feet inputs.

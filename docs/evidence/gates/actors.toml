@@ -686,6 +686,14 @@ summary = "Spawn, movement, rotation and teleport ground contact lack acceptance
 closes_when = "A matched packet-stream replay passes."
 
 [[gap]]
+id = "actors-derived-velocity-decay"
+kind = "provisional"
+gate = "P4.4-LIVE-ACTOR"
+paths = ["crates/client-world/src/actor_store/hurt.rs", "crates/client-world/src/actor_store/lifecycle/movement.rs", "crates/client-world/src/actor_store/lifecycle.rs", "crates/client-world/src/actor_store/construction.rs", "crates/client-world/src/actor_store/projectile.rs", "crates/client-world/src/actor_store/local_vehicle.rs", "crates/client-world/src/actor_store/movement_interpolation.rs"]
+summary = "Derived actor velocity decays to zero after VELOCITY_IDLE_TICKS (10 ticks) without move updates once interpolation completes; the window is our approximation, not a measured native behavior."
+closes_when = "A version-matched retail capture confirms when vanilla considers remote-actor motion stopped."
+
+[[gap]]
 id = "actors-teleport-smear"
 kind = "defect"
 gate = "P4.4-LIVE-ACTOR"

@@ -119,7 +119,8 @@ interface clock {
 /// the earliest mod whose grants admit the actor's kind owns the annotation: players need the
 /// players grant, other actors the entities grant. Rules and annotations a mod's grants do not
 /// admit never apply. Tooltip lines append in load order. Each dropped-item identifier takes the
-/// scale of the earliest mod naming it, and the GUI scale is the earliest mod's that sets one.
+/// scale of the earliest mod naming it, each dropped-item runtime ID the transform of the
+/// earliest entities-admitted mod naming it, and the GUI scale is the earliest mod's that sets one.
 /// Grants: `hud`; actor rows additionally require `players` or `entities` for their kind.
 interface presentation {
     use render.{rgba};
@@ -202,6 +203,23 @@ interface presentation {
     /// Retained; replaces every item scale from this mod, at most `MAX_ITEM_SCALES` rows with
     /// distinct identifiers. An empty list restores native sizes.
     set-item-scales: func(scales: list<item-scale>) -> result<_, string>;
+    /// A draw-time pose override for the dropped item with one nonzero runtime ID, as
+    /// `read-dropped-items` reports it. While a mod's transform covers an item, the item draws
+    /// with rotation `Ry(yaw) · Rx(pitch) · Rz(roll)` — roll about Z, then pitch about X, then
+    /// yaw about Y, each in degrees and world axes — lifted by `offset-y` blocks and without the
+    /// native bob or spin; copy spread still rotates by `yaw`. Pickup flight, hitboxes and the
+    /// item's position are unchanged. Runtime IDs need the entities grant, as with annotations.
+    record item-transform {
+        runtime-id: u64,
+        pitch-degrees: f32, yaw-degrees: f32, roll-degrees: f32,
+        /// Vertical draw offset in blocks replacing the native bob lift, `-MAX_ITEM_TRANSFORM_OFFSET_Y`
+        /// to `MAX_ITEM_TRANSFORM_OFFSET_Y`.
+        offset-y: f32,
+    }
+    /// Retained; replaces every item transform from this mod, at most `MAX_ITEM_TRANSFORMS`
+    /// rows with distinct runtime IDs. An empty list restores native poses. For each runtime
+    /// ID the earliest mod whose grants admit entities owns the transform, as with annotations.
+    set-item-transforms: func(transforms: list<item-transform>) -> result<_, string>;
     /// Physical pixels per GUI unit for every HUD and menu, `MIN_GUI_SCALE` to `MAX_GUI_SCALE`,
     /// whole or fractional. The client lowers a scale above 1 to fit the window, and the player's
     /// saved setting is unchanged. Holds until the next completed `frame` callback, in or out of a
@@ -401,6 +419,27 @@ interface player-state {
     /// Incremental retained evidence, at most 4 entries per read. Requires player-state authority.
     /// Attack admission is outbound intent, NOT server confirmation; hurt carries NO attacker attribution.
     read-combat: func(after: u64, limit: u32) -> result<list<combat-event>, string>;
+    /// One dropped item stack's draw facts, for `presentation.set-item-transforms`.
+    record dropped-item {
+        session: u64, dimension: s32, runtime-id: u64,
+        /// The stack's resolved item identifier; none while the registry cannot resolve it
+        /// or the name exceeds `MAX_ITEM_IDENTIFIER_BYTES`.
+        identifier: option<string>,
+        metadata: u32, count: u16,
+        /// The draw origin the renderer uses before bob and mod offsets, including the item
+        /// actor's network offset.
+        position: tuple<f32, f32, f32>,
+        /// Movement derived from the actor's move updates, in blocks per second; it decays
+        /// to zero while no move updates or interpolation targets remain.
+        velocity: tuple<f32, f32, f32>,
+        /// The last ground-contact flag a move reported; none until one does. An absent or
+        /// false value is not proof the item is moving — check `velocity` instead.
+        on-ground: option<bool>,
+    }
+    /// The nearest `MAX_OBSERVED_ACTORS` dropped item stacks within
+    /// `OBSERVED_ACTOR_RANGE_BLOCKS` (128) of the local feet, nearest first. Requires entities
+    /// authority; shares the actor reads' callback allowance.
+    read-dropped-items: func() -> result<list<dropped-item>, string>;
     /// The actor's `read-actor-lives` life when each combat event was recorded, in request order.
     /// Death events carry the life after the death. Compare lives within one session.
     /// None when the event is no longer retained, belongs to another session or dimension, or

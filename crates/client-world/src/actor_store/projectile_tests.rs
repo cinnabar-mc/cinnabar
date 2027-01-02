@@ -73,5 +73,21 @@ fn later_arrow_motion_keeps_the_existing_rotation() {
     );
     let actor = store.get(77).unwrap();
     assert_eq!((actor.yaw, actor.pitch), (90.0, 45.0));
-    assert_eq!(actor.velocity, [-1.0, -1.0, 0.0]);
+    assert_eq!(actor.velocity, [-20.0, -20.0, 0.0]);
+}
+
+#[test]
+fn non_finite_scaled_motion_reads_as_zero_velocity() {
+    let mut store = arrow_store();
+    store.apply_motion(
+        2,
+        protocol::ActorMotionEvent {
+            actor_runtime_id: 77,
+            motion: [f32::MAX, f32::MAX, 0.0],
+            tick: 1,
+        },
+    );
+    let actor = store.get(77).unwrap();
+    assert_eq!(actor.velocity, [0.0; 3]);
+    assert_eq!(actor.native_velocity(), [f32::MAX, f32::MAX, 0.0]);
 }

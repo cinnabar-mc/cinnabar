@@ -165,6 +165,7 @@ fn patterned_world_shields_follow_pack_replacement_and_draw_one_copy() {
             native_origin: view.position,
             camera: None,
             frustum: None,
+            mod_transform: None,
         };
         let prepared =
             DroppedItemPublisher::dropped_model(&mut cache, &icons, None, None, None, &preparation)
@@ -215,6 +216,7 @@ fn dropped_and_framed_shields_keep_the_authored_model() {
         native_origin: views[0].position,
         camera: None,
         frustum: None,
+        mod_transform: None,
     };
     let mut cache = ModelCache::default();
     cache.begin_frame();
@@ -314,6 +316,7 @@ fn refused_world_shield_retains_patterns_and_plain_icon_fallbacks() {
             native_origin: views[0].position,
             camera: None,
             frustum: None,
+            mod_transform: None,
         };
         let prepared =
             DroppedItemPublisher::dropped_model(&mut cache, &icons, None, None, None, &preparation)
