@@ -382,8 +382,10 @@ impl SemanticHud {
         }
         let visible = |text: &&TimedText| clock.before(text.expires_millis);
         let [popup, jukebox] = popups(player, runtime);
-        let title = runtime.hud().title().filter(visible);
-        let subtitle = runtime.hud().subtitle().filter(visible);
+        // The title factory feeds resource-pack controls as well as the native title,
+        // and pack controls own their display lifetime after the native fade.
+        let title = runtime.hud().title_request();
+        let subtitle = runtime.hud().subtitle_request();
         let mut changed = refresh_title(&mut self.model.title, title, subtitle);
         changed |= refresh_controller_text(&mut self.model.title_text, runtime.hud().title_text());
         changed |=
