@@ -76,6 +76,41 @@ func TestGophertunnelResourcePackTransportAPI(t *testing.T) {
 	}
 }
 
+// TestGophertunnelCacheKeyMatchesArchiveAtAnotherAdvertisedSize pins the fork fix: servers such as
+// Realms advertise one pack size and send an archive of another, and a cache hit must still match.
+func TestGophertunnelCacheKeyMatchesArchiveAtAnotherAdvertisedSize(t *testing.T) {
+	pack, err := resource.ReadBytes(cacheArchive(t, "557aceac-4555-4734-90a7-325380966c3c"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := minecraft.ResourcePackCacheKey{
+		UUID:    pack.UUID(),
+		Version: pack.Version(),
+		Size:    uint64(pack.Size()) + 123,
+	}
+	if !key.Matches(pack) {
+		t.Fatal("cache key rejected an archive of another size than advertised")
+	}
+}
+
+func cacheArchive(t *testing.T, id string) []byte {
+	t.Helper()
+	var archive bytes.Buffer
+	zw := zip.NewWriter(&archive)
+	manifest, err := zw.Create("manifest.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = manifest.Write([]byte(`{"format_version":2,"header":{"name":"t","description":"t","uuid":"` + id + `","version":[1,0,0],"min_engine_version":[1,0,0]},"modules":[{"type":"resources","uuid":"ffeeddcc-bbaa-9988-7766-554433221100","version":[1,0,0]}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return archive.Bytes()
+}
+
 // TestGophertunnelReadsRootPackManifest pins the fork's manifest lookup: a pack whose archive lists an
 // asset folder's manifest.json before its root manifest, as OneBlock's Marketplace pack does, keeps
 // the root manifest's identity so its URL download matches the advertised pack.

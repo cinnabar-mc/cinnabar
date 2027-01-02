@@ -25,9 +25,10 @@ func canonicalVersion(text string) string {
 	return numeric
 }
 
-// matches checks the archive's complete identity before installing or lending its bytes.
+// matches checks the archive's identity before installing or lending its bytes.
+// Servers may advertise a different size than the archive they send, so size is not identity.
 func matches(key minecraft.ResourcePackCacheKey, pack *resource.Pack) bool {
-	if pack == nil || key.UUID != pack.UUID() || key.Size != uint64(pack.Size()) {
+	if pack == nil || key.UUID != pack.UUID() {
 		return false
 	}
 	version, err := archiveVersion(pack)

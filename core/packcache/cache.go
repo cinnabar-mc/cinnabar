@@ -226,7 +226,7 @@ func (c *Cache) Load(ctx context.Context, key minecraft.ResourcePackCacheKey) (*
 	}
 	defer release()
 	path := filepath.Join(c.root, name)
-	pack, ok, err := readVerified(ctx, path, key)
+	pack, ok, err := readVerified(ctx, path, key, c.quota)
 	if err != nil {
 		return nil, err
 	}
@@ -237,7 +237,7 @@ func (c *Cache) Load(ctx context.Context, key minecraft.ResourcePackCacheKey) (*
 		c.drop(name, path)
 		return nil, nil
 	}
-	c.touch(name, path, key.Size, pack.Checksum())
+	c.touch(name, path, uint64(pack.Size()), pack.Checksum())
 	return pack, nil
 }
 
@@ -251,18 +251,21 @@ func (c *Cache) Store(ctx context.Context, key minecraft.ResourcePackCacheKey, p
 	if !matches(key, pack) {
 		return errors.New("packcache: resource pack does not match key")
 	}
-	if key.Size > c.quota {
+	// Servers such as Realms advertise one size and send an archive of another:
+	// the object is keyed by identity and holds the archive bytes as sent.
+	size := uint64(pack.Size())
+	if size > c.quota {
 		return errors.New("packcache: object exceeds quota")
 	}
 	dest := filepath.Join(c.root, name)
-	existing, ok, err := readVerified(ctx, dest, key)
+	existing, ok, err := readVerified(ctx, dest, key, c.quota)
 	if err != nil {
 		return err
 	}
 	processMu.Lock()
 	recorded := c.index[name]
 	if ok && existing.Checksum() == pack.Checksum() && (!recorded.verified || recorded.checksum == pack.Checksum()) {
-		c.touch(name, dest, key.Size, pack.Checksum())
+		c.touch(name, dest, size, pack.Checksum())
 		processMu.Unlock()
 		return nil
 	}
@@ -271,27 +274,27 @@ func (c *Cache) Store(ctx context.Context, key minecraft.ResourcePackCacheKey, p
 		return errors.New("packcache: replacement deferred while archive is pinned")
 	}
 	c.drop(name, dest)
-	if err := c.evict(key.Size); err != nil {
+	if err := c.evict(size); err != nil {
 		processMu.Unlock()
 		return err
 	}
-	c.record(name, entry{size: key.Size, used: c.clock()}) // reserves the quota while writing unlocked
+	c.record(name, entry{size: size, used: c.clock()}) // reserves the quota while writing unlocked
 	processMu.Unlock()
-	if err := c.writeObject(ctx, key, pack, dest); err != nil {
+	if err := c.writeObject(ctx, key, pack, size, dest); err != nil {
 		processMu.Lock()
 		c.forget(name)
 		processMu.Unlock()
 		return err
 	}
 	processMu.Lock()
-	c.touch(name, dest, key.Size, pack.Checksum())
+	c.touch(name, dest, size, pack.Checksum())
 	processMu.Unlock()
 	return nil
 }
 
 // writeObject publishes pack at dest through a private temporary file. Nothing is fsynced: a torn
 // object fails verification on load and is downloaded again.
-func (c *Cache) writeObject(ctx context.Context, key minecraft.ResourcePackCacheKey, pack *resource.Pack, dest string) error {
+func (c *Cache) writeObject(ctx context.Context, key minecraft.ResourcePackCacheKey, pack *resource.Pack, size uint64, dest string) error {
 	temp, err := os.CreateTemp(c.root, tempPrefix)
 	if err != nil {
 		return fmt.Errorf("packcache: create temporary object: %w", err)
@@ -302,8 +305,8 @@ func (c *Cache) writeObject(ctx context.Context, key minecraft.ResourcePackCache
 		temp.Close()
 		return err
 	}
-	n, copyErr := copyContext(ctx, temp, io.NewSectionReader(pack, 0, int64(key.Size)), key.Size)
-	if copyErr == nil && n != key.Size {
+	n, copyErr := copyContext(ctx, temp, io.NewSectionReader(pack, 0, int64(size)), size)
+	if copyErr == nil && n != size {
 		copyErr = errors.New("packcache: archive changed while storing")
 	}
 	closeErr := temp.Close()
@@ -317,7 +320,7 @@ func (c *Cache) writeObject(ctx context.Context, key minecraft.ResourcePackCache
 		if !errors.Is(err, fs.ErrExist) {
 			return fmt.Errorf("packcache: publish object: %w", err)
 		}
-		if existing, ok, verifyErr := readVerified(ctx, dest, key); verifyErr != nil {
+		if existing, ok, verifyErr := readVerified(ctx, dest, key, c.quota); verifyErr != nil {
 			return verifyErr
 		} else if !ok || existing.Checksum() != pack.Checksum() {
 			return errors.New("packcache: existing object differs from selected archive")
@@ -495,16 +498,15 @@ func (c *Cache) record(name string, next entry) {
 }
 
 func objectName(key minecraft.ResourcePackCacheKey) (string, error) {
-	if key.UUID == [16]byte{} || key.Size > uint64(^uint(0)>>1) || key.Size > math.MaxInt64 || len(key.Version) == 0 || len(key.Version) > maxVersionBytes || !utf8.ValidString(key.Version) {
+	if key.UUID == [16]byte{} || len(key.Version) == 0 || len(key.Version) > maxVersionBytes || !utf8.ValidString(key.Version) {
 		return "", errors.New("packcache: invalid resource pack key")
 	}
 	key.Version = canonicalVersion(key.Version)
 	h := sha256.New()
 	h.Write(key.UUID[:])
-	var lengths [10]byte
-	binary.BigEndian.PutUint16(lengths[:2], uint16(len(key.Version)))
-	binary.BigEndian.PutUint64(lengths[2:], key.Size)
-	h.Write(lengths[:])
+	var length [2]byte
+	binary.BigEndian.PutUint16(length[:], uint16(len(key.Version)))
+	h.Write(length[:])
 	h.Write([]byte(key.Version))
 	return hex.EncodeToString(h.Sum(nil)) + objectSuffix, nil
 }
@@ -517,7 +519,9 @@ func validObjectName(name string) bool {
 	return err == nil
 }
 
-func readVerified(ctx context.Context, path string, key minecraft.ResourcePackCacheKey) (*resource.Pack, bool, error) {
+// readVerified reads the archive at path, of at most limit bytes, and reports whether it is the pack key
+// names. Its size may differ from the size advertised in key.
+func readVerified(ctx context.Context, path string, key minecraft.ResourcePackCacheKey, limit uint64) (*resource.Pack, bool, error) {
 	info, err := os.Lstat(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, false, nil
@@ -525,21 +529,22 @@ func readVerified(ctx context.Context, path string, key minecraft.ResourcePackCa
 	if err != nil {
 		return nil, false, fmt.Errorf("packcache: inspect object: %w", err)
 	}
-	if !regularNoLink(info) || info.Size() < 0 || uint64(info.Size()) != key.Size {
+	if !regularNoLink(info) || info.Size() < 0 || uint64(info.Size()) > limit {
 		return nil, false, nil
 	}
+	size := uint64(info.Size())
 	f, err := openRegular(path)
 	if err != nil {
 		return nil, false, nil
 	}
 	defer f.Close()
-	data := make([]byte, 0, int(key.Size))
-	w := &sliceWriter{data: &data, limit: key.Size}
-	n, err := copyContext(ctx, w, f, key.Size)
+	data := make([]byte, 0, int(size))
+	w := &sliceWriter{data: &data, limit: size}
+	n, err := copyContext(ctx, w, f, size)
 	if err != nil {
 		return nil, false, err
 	}
-	if n != key.Size {
+	if n != size {
 		return nil, false, nil
 	}
 	pack, err := resource.ReadBytes(data)

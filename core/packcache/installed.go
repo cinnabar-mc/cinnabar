@@ -13,8 +13,9 @@ import (
 
 // Installed serves resource packs the player already installed before falling back to another cache.
 // The vanilla client checks its pack repository for each offered UUID and version before downloading.
-// Installed matches the same identity, plus the advertised size that gophertunnel requires of every
-// cache hit. It never writes to the installed directory: downloads are stored in the fallback cache.
+// Installed matches the same identity, using the advertised size only to skip archives that cannot
+// be the offered pack without parsing them. It never writes to the installed directory: downloads
+// are stored in the fallback cache.
 type Installed struct {
 	dir  string
 	next minecraft.ResourcePackCache
