@@ -865,7 +865,12 @@ fn an_offer_this_client_cannot_run_is_never_asked_about() {
     let mut runtime = app.world_mut().resource_mut::<UiRuntimeResource>();
     let extension = &mut runtime.session.experiences;
     extension.select_destination("127.0.0.1:19132");
-    extension.marker = Some(std::sync::Arc::from(&b"{}"[..]));
+    let marker = include_bytes!("../../../../tools/localserver/cinnabarext/testdata/marker.json");
+    assert!(
+        VerifiedOffer::read(marker, "127.0.0.1:19132").is_ok(),
+        "the offer itself is one a client would take"
+    );
+    extension.marker = Some(std::sync::Arc::from(&marker[..]));
     app.update();
 
     let extension = &app

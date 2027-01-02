@@ -734,10 +734,7 @@ fn a_failed_callback_drops_its_transaction_and_frees_the_helper() {
         assert!(instance.helper.is_some(), "strike {strike}");
         assert_eq!(instance.helper.as_ref().unwrap().dispatched.len(), strike);
     }
-    assert_eq!(
-        live.text(),
-        "Cinnabar: server code running. F9: disable"
-    );
+    assert_eq!(live.text(), "Cinnabar: server code running. F9: disable");
 }
 
 /// `MAX_GUEST_STRIKES` failures within `GUEST_STRIKE_WINDOW_MS` stop the client part, which the
