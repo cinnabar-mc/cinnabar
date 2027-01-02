@@ -1167,3 +1167,27 @@ fn publisher_update_after_deferred_teleport_keeps_its_scope() {
     assert!(!stream.publisher.provisional_rebase);
     assert!(stream.publisher.cohort.is_some());
 }
+
+/// A destination column admitted after a deferred teleport stays required across its rebase.
+#[test]
+fn deferred_teleport_keeps_destination_required_columns() {
+    let mut stream = stream_after_publisher_shrink();
+    let pending = ChunkKey::new(0, -32, -32);
+    let destination = ChunkKey::new(0, -9, -16);
+    announce_landing_column(&mut stream, 4, pending);
+    stream.submit(5, landing_teleport()).unwrap();
+    stream
+        .submit(
+            6,
+            request_level_chunk_event(
+                0,
+                destination.x,
+                destination.z,
+                LevelChunkMode::LimitedRequests { highest: 1 },
+                1,
+            ),
+        )
+        .unwrap();
+    complete_pending_decode_jobs(&mut stream);
+    assert_eq!(stream.required_columns(), &BTreeSet::from([destination]));
+}

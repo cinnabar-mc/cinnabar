@@ -14,11 +14,18 @@ impl WorldStream {
 
         // Vanilla keeps chunk data across a teleport and drops only what the moved view no
         // longer covers, so overlap stays presented.
+        let required = std::mem::take(&mut self.publisher.required_columns);
         self.publisher.center = Some(center);
         // The same resumable scan retires the old view before the next ordered commit.
         self.retention.retention_due = true;
         self.retention.retention_cursor = None;
         self.publisher.begin_local_rebase();
+        // A column announced for the destination before this deferred rebase still belongs
+        // to the provisional view.
+        self.publisher.required_columns = required
+            .into_iter()
+            .filter(|key| self.column_is_data_interesting(*key))
+            .collect();
         self.reset_light_column_waits();
     }
 
