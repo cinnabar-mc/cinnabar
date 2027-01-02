@@ -101,6 +101,19 @@ fn paint_hover_text(text: &str) -> Vec<ui::UiNode> {
 }
 
 #[test]
+fn whitespace_format_and_invisible_hover_text_draws_no_tooltip() {
+    for text in [" ", "§r §r", "\n", "§r", "\u{200b}", "§r\u{fe0f}"] {
+        let nodes = paint_hover_text(text);
+        assert!(
+            nodes
+                .iter()
+                .all(|node| matches!(node.visual(), UiVisual::None)),
+            "{text:?} must not paint a tooltip box or text"
+        );
+    }
+}
+
+#[test]
 fn zero_sized_hover_control_paints_a_tooltip_at_the_pointer() {
     let nodes = paint_hover_text("Details");
     assert!(

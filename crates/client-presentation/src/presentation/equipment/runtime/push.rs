@@ -243,20 +243,26 @@ impl EquipmentRuntime {
         item_artwork(self, |runtime, source| {
             let (index, key, placement, location) = match source {
                 ItemArtwork::SessionCube => {
-                    let (index, placement, location) =
-                        runtime.session_held_block(&item.identifier)?;
+                    let (index, placement, location) = runtime.session_held_block(
+                        &item.identifier,
+                        item.metadata,
+                        item.variant.block_runtime_id,
+                    )?;
                     (index, MeshKey::SessionBlock(index), placement, location)
                 }
                 ItemArtwork::SessionSprite => {
                     let (identifier, metadata) = runtime.session_icon_key(item);
-                    let (index, placement, location) =
-                        runtime.session_sprite(identifier, metadata)?;
+                    let (index, placement, location) = runtime.session_sprite(
+                        identifier,
+                        metadata,
+                        item.variant.block_runtime_id,
+                    )?;
                     (index, MeshKey::Session(index), placement, location)
                 }
                 ItemArtwork::StartupCube => {
-                    if let Some(&(rig, location, span)) =
-                        HeldBlockEntity::from_item(&item.identifier)
-                            .and_then(|kind| runtime.block_entities.held.models.get(&kind))
+                    let (identifier, _) = session::worn_visual_identity(item);
+                    if let Some(&(rig, location, span)) = HeldBlockEntity::from_item(identifier)
+                        .and_then(|kind| runtime.block_entities.held.models.get(&kind))
                     {
                         return Some((rig, location, true, span));
                     }
@@ -289,7 +295,9 @@ impl EquipmentRuntime {
         item: &WornItem,
     ) -> Option<(EntityRigId, ActorArtworkLocation, [f32; 2])> {
         let (identifier, metadata) = self.session_icon_key(item);
-        if let Some((index, placement, location)) = self.session_sprite(identifier, metadata) {
+        if let Some((index, placement, location)) =
+            self.session_sprite(identifier, metadata, item.variant.block_runtime_id)
+        {
             let mesh = self.mesh_for(MeshKey::Session(index), index, placement)?;
             return Some((mesh, location, glint_span(placement.uv_rect(), false)));
         }
@@ -347,7 +355,7 @@ impl EquipmentRuntime {
     pub(super) fn held_icon_dimensions(&self, item: &WornItem) -> Option<[u16; 2]> {
         let (identifier, metadata) = self.session_icon_key(item);
         let sprite = self
-            .session_sprite(identifier, metadata)
+            .session_sprite(identifier, metadata, item.variant.block_runtime_id)
             .and_then(|(index, _, _)| self.session_sprite_pixels(index))
             .or_else(|| {
                 self.held_icon_index(item)

@@ -559,7 +559,10 @@ impl DroppedItemPublisher<'_, '_> {
                 )
             }
             ItemArtwork::StartupCube => {
-                if let Some((key, shape, model)) = special::model(held_models, identifier) {
+                if let Some((key, shape, model)) = special::model(
+                    held_models,
+                    special::identifier(identifier, &view.item.identity),
+                ) {
                     let model = DroppedItemModel::Block(model.clone());
                     if let Some(prepared) = preparation.model(cache, &key, shape, |cache| {
                         cache.model(

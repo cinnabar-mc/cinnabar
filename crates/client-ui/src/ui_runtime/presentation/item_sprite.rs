@@ -107,6 +107,8 @@ impl UiPresentationRuntime {
 
     /// The admitted six-face sheet for this pack item variant, falling back to variant zero.
     pub fn session_block_sheet(&self, identifier: &str, metadata: u32) -> Option<IconRef> {
+        let (identifier, metadata) = assets::facts::legacy_color_variant(identifier, metadata)
+            .map_or((identifier, metadata), |variant| (variant, 0));
         self.images
             .session_icons
             .sheets

@@ -19,7 +19,7 @@ impl EquipmentRuntime {
         {
             return (strip.frames_identifier, frame);
         }
-        (&item.identifier, item.metadata)
+        super::session::worn_visual_identity(item)
     }
 
     /// The vanilla icon sprite a held `item` draws: a dial's current strip frame when its

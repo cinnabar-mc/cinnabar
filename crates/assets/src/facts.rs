@@ -26,6 +26,8 @@ pub use properties_generated::BlockProperty;
 
 mod block_aux;
 mod dropped_item;
+mod legacy_item_aux;
+pub use legacy_item_aux::{LegacyColorSibling, legacy_color_sibling, legacy_color_variant};
 pub mod entity;
 mod item;
 pub use dropped_item::{DroppedItemPresentation, dropped_item_presentation};

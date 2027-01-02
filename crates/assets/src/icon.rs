@@ -286,6 +286,11 @@ impl RuntimeIconCatalog {
     /// a render-time atlas reference.
     #[must_use]
     pub fn lookup_index(&self, identifier: &str, metadata: u32) -> Option<usize> {
+        if let Some(variant) = crate::facts::legacy_color_variant(identifier, metadata)
+            && let Some(index) = self.lookup_exact_index(variant, 0)
+        {
+            return Some(index);
+        }
         self.lookup_exact_index(identifier, metadata).or_else(|| {
             (metadata != 0)
                 .then(|| self.lookup_exact_index(identifier, 0))
