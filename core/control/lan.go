@@ -3,6 +3,7 @@ package control
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"sync"
 	"unicode/utf8"
 
@@ -61,19 +62,30 @@ func (l *lanListings) page(ctx context.Context, lan LANServices, params *lanWorl
 // lanWorldsPage fits as many worlds from offset as one control frame holds. A world too large
 // for a frame on its own is sent with its display text shortened; its join address is kept.
 func lanWorldsPage(snapshot uint64, worlds []bridgecontract.LANWorld, offset int) lanWorldsResultV1 {
-	result := lanWorldsResultV1{SchemaVersion: bridgecontract.ControlSchemaVersion, Snapshot: snapshot, Worlds: []bridgecontract.LANWorld{}}
-	for _, world := range worlds[offset:] {
-		result.Worlds = append(result.Worlds, world)
-		if encodedLen(result) <= frameBudget {
-			continue
-		}
-		result.Worlds = result.Worlds[:len(result.Worlds)-1]
-		if len(result.Worlds) == 0 {
-			result.Worlds = append(result.Worlds, shortenedLANWorld(world))
-		}
-		break
+	result := lanWorldsResultV1{SchemaVersion: bridgecontract.ControlSchemaVersion, Snapshot: snapshot}
+	if offset == len(worlds) {
+		result.Worlds = []bridgecontract.LANWorld{}
+		return result
 	}
-	if end := offset + len(result.Worlds); end < len(worlds) {
+
+	// Measure the envelope with the first row. Each further row adds only a comma
+	// and its JSON bytes. Next uses the frame's reserved headroom.
+	end := offset + 1
+	result.Worlds = worlds[offset:end]
+	remaining := frameBudget - encodedLen(result)
+	if remaining < 0 {
+		result.Worlds = []bridgecontract.LANWorld{shortenedLANWorld(worlds[offset])}
+	} else {
+		for end < len(worlds) {
+			remaining -= 1 + encodedLen(&worlds[end])
+			if remaining < 0 {
+				break
+			}
+			end++
+		}
+		result.Worlds = slices.Clone(worlds[offset:end])
+	}
+	if end < len(worlds) {
 		result.Next = end
 	}
 	return result

@@ -116,4 +116,79 @@ func TestLANWorldsShortensAnOversizedWorld(t *testing.T) {
 	if len(page.Worlds[0].LevelName) > maxLANTextBytes || encodedLen(page) > frameBudget {
 		t.Fatalf("level name of %d bytes, page of %d", len(page.Worlds[0].LevelName), encodedLen(page))
 	}
+
+	prefix := strings.Repeat("a", maxLANTextBytes-1)
+	world.ServerName = prefix + "界"
+	worlds := []bridgecontract.LANWorld{{Address: "lan/6"}, world, {Address: "lan/8"}}
+	first := lanWorldsPage(1, worlds, 0)
+	if first.Next != 1 || len(first.Worlds) != 1 || first.Worlds[0] != worlds[0] {
+		t.Fatal("an oversized row must start its own page")
+	}
+	page = lanWorldsPage(1, worlds, first.Next)
+	if page.Next != 2 || len(page.Worlds) != 1 || page.Worlds[0].Address != world.Address ||
+		page.Worlds[0].ServerName != prefix || worlds[1] != world {
+		t.Fatal("shortening must preserve the join address, rune boundary, snapshot and next offset")
+	}
+}
+
+// Page sizing counts the encoded rows and separators before the continuation offset is set.
+func TestLANWorldsPageBoundary(t *testing.T) {
+	const snapshot = ^uint64(0)
+	worlds := []bridgecontract.LANWorld{
+		{Address: "lan/1"},
+		{Address: "lan/2", LevelName: "🌎\n", Players: 10},
+		{Address: "lan/3", ServerName: "<&>\"\\\u2028\xff", Hardcore: true},
+		{Address: "lan/4"},
+	}
+	want := lanWorldsResultV1{
+		SchemaVersion: bridgecontract.ControlSchemaVersion, Snapshot: snapshot, Worlds: worlds[1:3],
+	}
+	worlds[2].LevelName = strings.Repeat("x", frameBudget-encodedLen(want))
+	want.Next = 3
+	page := lanWorldsPage(snapshot, worlds, 1)
+	var gotJSON, wantJSON bytes.Buffer
+	if err := writeResponse(&gotJSON, response{JSONRPC: bridgecontract.JSONRPCVersion, ID: snapshot, Result: page}); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeResponse(&wantJSON, response{JSONRPC: bridgecontract.JSONRPCVersion, ID: snapshot, Result: want}); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(gotJSON.Bytes(), wantJSON.Bytes()) {
+		t.Fatalf("exact fit returned %d rows, next %d, want 2 rows and next 3", len(page.Worlds), page.Next)
+	}
+	page.Worlds[0].Address = "changed"
+	if worlds[1].Address != "lan/2" {
+		t.Fatal("editing a page changed the snapshot")
+	}
+
+	worlds[2].LevelName += "x"
+	page = lanWorldsPage(snapshot, worlds, 1)
+	if page.Next != 2 || len(page.Worlds) != 1 || page.Worlds[0] != worlds[1] {
+		t.Fatalf("one byte over returned %d rows, next %d, want 1 row and next 2", len(page.Worlds), page.Next)
+	}
+}
+
+// BenchmarkLANWorldsPage measures fitting every page of a single discovery snapshot.
+func BenchmarkLANWorldsPage(b *testing.B) {
+	for _, n := range []int{1, 2, 3, 30, 100, 300, 1000} {
+		worlds := make([]bridgecontract.LANWorld, n)
+		for i := range worlds {
+			worlds[i] = bridgecontract.LANWorld{
+				Address: fmt.Sprintf("lan/%019d", i+1), LevelName: fmt.Sprintf("My World %03d", i),
+				ServerName: fmt.Sprintf("Player%07d", i), GameMode: "Survival", Players: 1, MaxPlayers: 8, Version: "1.26.70",
+			}
+		}
+		b.Run(fmt.Sprint(n), func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				for offset := 0; offset < n; {
+					page := lanWorldsPage(1, worlds, offset)
+					if len(page.Worlds) == 0 {
+						b.Fatal("empty page")
+					}
+					offset += len(page.Worlds)
+				}
+			}
+		})
+	}
 }
