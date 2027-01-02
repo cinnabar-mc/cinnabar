@@ -121,3 +121,79 @@ fn high_bit_windows_and_generic_containers_open_and_reject_oob_slots() {
     assert_eq!(virtual_ledger.virtual_container_title(), Some("Menu"));
     assert_eq!(virtual_ledger.storage_stack(0), Some(&stack(91, 1)));
 }
+
+fn open_window(window_type: i8) -> InventoryEvent {
+    InventoryEvent::Open(ContainerOpenEvent {
+        container: ContainerIdentity::window(5),
+        window_type,
+        position: [2, 64, 2],
+        runtime_entity_id: -1,
+    })
+}
+
+fn window_slot(slot: u16) -> InventoryEvent {
+    InventoryEvent::Slot(InventorySlotEvent {
+        identity: SlotIdentity {
+            container: ContainerIdentity::window(5),
+            slot,
+        },
+        stack: stack(i32::from(slot) + 100, 1),
+        storage_item: None,
+    })
+}
+
+fn window_content(count: usize) -> InventoryEvent {
+    InventoryEvent::Content(InventoryContentEvent {
+        container: ContainerIdentity::window(5),
+        slots: Arc::from(vec![stack(9, 1); count]),
+        storage_item: NetworkItemStack::empty(),
+    })
+}
+
+#[test]
+fn a_chest_sent_slot_by_slot_grows_until_its_content_settles_the_size() {
+    let mut ledger = ledger_with_slot_zero();
+    ledger.apply(&open_window(GENERIC_STORAGE_WINDOW_TYPE));
+    ledger.apply(&window_slot(3));
+    assert_eq!(ledger.storage_slot_count(), Some(SMALL_STORAGE_SLOT_COUNT));
+    ledger.apply(&window_slot(40));
+    assert_eq!(ledger.storage_slot_count(), Some(54));
+    assert_eq!(ledger.storage_stack(3), Some(&stack(103, 1)));
+    assert_eq!(ledger.storage_stack(40), Some(&stack(140, 1)));
+    // A lower slot never shrinks it.
+    ledger.apply(&window_slot(4));
+    assert_eq!(ledger.storage_slot_count(), Some(54));
+
+    for count in [SMALL_STORAGE_SLOT_COUNT, 54] {
+        ledger.apply(&window_content(count));
+        assert_eq!(ledger.storage_slot_count(), Some(count));
+        ledger.apply(&window_slot(60));
+        assert_eq!(ledger.storage_slot_count(), Some(count));
+    }
+}
+
+#[test]
+fn a_repeated_open_keeps_item_blocks_and_restarts_other_windows() {
+    for (window_type, count) in [
+        (GENERIC_STORAGE_WINDOW_TYPE, 54),
+        (protocol::WINDOW_TYPE_HOPPER, 5),
+        (protocol::WINDOW_TYPE_DISPENSER, 9),
+        (protocol::WINDOW_TYPE_DROPPER, 9),
+    ] {
+        let mut ledger = ledger_with_slot_zero();
+        ledger.apply(&open_window(window_type));
+        ledger.apply(&window_content(count));
+        let generation = ledger.storage_generation();
+        ledger.apply(&open_window(window_type));
+        assert_eq!(ledger.storage_generation(), generation, "{window_type}");
+        assert_eq!(ledger.storage_stack(0), Some(&stack(9, 1)), "{window_type}");
+    }
+    for window_type in [protocol::WINDOW_TYPE_FURNACE, protocol::WINDOW_TYPE_ANVIL] {
+        let mut ledger = ledger_with_slot_zero();
+        ledger.apply(&open_window(window_type));
+        let generation = ledger.storage_generation();
+        assert!(generation.is_some(), "{window_type}");
+        ledger.apply(&open_window(window_type));
+        assert_ne!(ledger.storage_generation(), generation, "{window_type}");
+    }
+}

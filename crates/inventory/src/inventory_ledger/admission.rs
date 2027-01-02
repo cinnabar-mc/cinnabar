@@ -397,11 +397,14 @@ impl PlayerInventoryLedger {
         if matches!(self.personal, Some(super::PersonalWindow::Open { .. })) {
             return;
         }
-        // Servers and menu plugins (e.g. InvMenu hoppers/containers) may repeat an open
-        // without sending the already-known container contents again.
+        // Servers may repeat an open of a block that holds items without sending its
+        // already-known contents again.
         if self.storage.as_ref().is_some_and(|storage| {
             !storage.closing
-                && storage.kind != protocol::WindowKind::Lectern
+                && matches!(
+                    storage.kind.open_cells(),
+                    Some(protocol::OpenCells::Generic(_))
+                )
                 && storage.window_id != protocol::DYNAMIC_STORAGE_WINDOW_ID
                 && open
                     .container
@@ -484,6 +487,7 @@ impl PlayerInventoryLedger {
             block_container: None,
             superseded_identity: None,
             closing: false,
+            sized_by_slots: false,
         });
         self.confirmed.clear_storage();
     }
