@@ -295,12 +295,17 @@ impl UiRuntime {
         player_runtime: &player_state::PlayerState,
         menu: Option<&dyn MenuScene>,
     ) -> bool {
-        self.scenes(player_runtime, SceneHost::of(menu, self))
-            .scenes()
-            .iter()
-            .rev()
-            .take_while(|scene| scene.key != Scene::Gameplay)
-            .all(|scene| !scene.settings.absorbs_input)
+        let mut receives = true;
+        self.visit_scenes_in(
+            player_runtime,
+            SceneHost::of(menu, self),
+            &self.screen_settings,
+            |scene, settings| {
+                // Visit bottom to top. Only screens above gameplay can take its input.
+                receives = scene == Scene::Gameplay || (receives && !settings.absorbs_input);
+            },
+        );
+        receives
     }
 
     /// The scene that takes keyboard and pointer input: the top of the stack. Gameplay stands for

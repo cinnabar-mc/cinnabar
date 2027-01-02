@@ -56,6 +56,8 @@ impl UiPresentationRuntime {
             },
             local_player_identity: Default::default(),
             publication: FramePublication {
+                gameplay_only: false,
+                preview_visible: false,
                 rejected_frames: 0,
                 revision: 0,
                 last_input: None,

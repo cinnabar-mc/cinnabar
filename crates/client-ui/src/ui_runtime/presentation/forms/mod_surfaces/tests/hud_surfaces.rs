@@ -187,6 +187,7 @@ fn crosshair_bounds_follow_the_safe_hud_root_even_when_hidden() {
                     metrics,
                     physical.map(|axis| axis as f32 / dpi),
                     true,
+                    &mut None,
                 )
                 .unwrap();
                 assert_eq!(nodes.is_empty(), hidden, "only hidden cursors omit draws");
@@ -277,6 +278,7 @@ fn a_pack_image_crosshair_reports_its_artwork_across_hiding_and_replays() {
                 metrics,
                 [1280., 720.],
                 crosshair,
+                &mut None,
             )
             .unwrap();
             assert_eq!(nodes.is_empty(), crosshair && hidden);

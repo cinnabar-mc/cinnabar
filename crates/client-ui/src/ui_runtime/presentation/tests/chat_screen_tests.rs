@@ -9,6 +9,26 @@ use super::engine_hud_tests::{engine_presentation, engine_presentation_with};
 use super::*;
 use ui_screens::chat_screen::ChatHit;
 
+#[test]
+fn repeated_settings_still_restore_touch_mode_and_track_dropdowns() {
+    let Some(mut presentation) = engine_presentation() else {
+        return;
+    };
+    let settings = Arc::new(SettingsOptions::default());
+    let snapshot = || (Arc::clone(&settings), None);
+    presentation.set_chat_settings_snapshot(snapshot());
+    assert!(!presentation.set_chat_settings_snapshot(snapshot()));
+    assert!(presentation.set_chat_settings_snapshot((Arc::clone(&settings), Some(1))));
+    assert!(presentation.set_chat_settings_snapshot(snapshot()));
+    assert!(presentation.set_touch_control_mode(semantic_input::TouchControlMode::Classic));
+    assert!(presentation.set_chat_settings_snapshot(snapshot()));
+    assert_eq!(
+        presentation.touch_control_mode(),
+        settings.touch_control_mode()
+    );
+    assert!(!presentation.set_chat_settings_snapshot(snapshot()));
+}
+
 /// Selects the built-in Java-style chat for checks specific to that layout.
 fn java_chat_presentation() -> Option<UiPresentationRuntime> {
     let mut presentation = engine_presentation()?;

@@ -28,6 +28,7 @@ struct Current {
     _tables: Translator,
     raw: Option<RawSources>,
     images: BTreeMap<String, RemoteImage>,
+    loading: bool,
     model: FormModel,
 }
 
@@ -89,6 +90,19 @@ fn status(image: RemoteImage) -> RemoteImage {
 }
 
 impl ModelCache {
+    /// A loading image can complete between display samples, before it has an atlas entry.
+    pub(in crate::ui_runtime::presentation::forms) fn download_finished(
+        &self,
+        remote: impl Fn(&str) -> RemoteImage,
+    ) -> bool {
+        self.current.as_ref().is_some_and(|current| {
+            current.loading
+                && current.images.iter().any(|(url, image)| {
+                    *image == RemoteImage::Loading && remote(url) != RemoteImage::Loading
+                })
+        })
+    }
+
     /// Polls each distinct URL once and publishes all changes in a single model refresh.
     pub(in crate::ui_runtime::presentation::forms) fn get(
         &mut self,
@@ -141,6 +155,7 @@ impl ModelCache {
             {
                 self.builds += 1;
             }
+            let images = images.into_inner();
             self.current = Some(Box::new(Current {
                 identity: entry.identity,
                 in_game: runtime.session_id() != 0,
@@ -151,16 +166,13 @@ impl ModelCache {
                 language: runtime.text_generation(),
                 _tables: runtime.translator(),
                 raw: raw.get().then(|| RawSources::capture(runtime)),
-                images: images.into_inner(),
+                loading: images.values().any(|image| *image == RemoteImage::Loading),
+                images,
                 model,
             }));
         }
         let current = self.current.as_ref()?;
-        let loading = current
-            .images
-            .values()
-            .any(|image| *image == RemoteImage::Loading);
-        Some((&current.model, loading))
+        Some((&current.model, current.loading))
     }
 }
 

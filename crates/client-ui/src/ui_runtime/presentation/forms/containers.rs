@@ -26,6 +26,12 @@ use crate::ui_runtime::{
 };
 use assets::entity::mount::MountEquipment;
 
+enum ContainerPass<'a> {
+    Paint,
+    Prewarm,
+    Opening(&'a mut bool),
+}
+
 /// The client's authority as the container screens read it.
 pub(crate) struct ContainerAuthority<'a> {
     player: &'a player_state::PlayerState,
@@ -367,9 +373,52 @@ impl UiPresentationRuntime {
                 next,
                 metrics,
                 size,
-                false,
+                ContainerPass::Paint,
             )
             .map(|frame| (frame, layout));
+    }
+
+    /// Keeps the previous publication intact until the new screen can paint its own hit map.
+    pub(in crate::ui_runtime::presentation) fn opening_container(
+        &mut self,
+        player: &player_state::PlayerState,
+        runtime: &UiRuntime,
+        physical: [u32; 2],
+        dpi: ui::DpiScale,
+    ) -> bool {
+        if cfg!(target_arch = "wasm32")
+            || !runtime.inventory_open()
+            || self.projections.container.is_some()
+            || self.publication.last_input.is_none()
+        {
+            self.screens.containers.cancel_opening();
+            return false;
+        }
+        let block = self.hud.hud_frame.window_text.block_entity.as_deref();
+        let Some(layout @ (ScreenLayout::Station(_) | ScreenLayout::Personal { .. })) =
+            screen_layout(player, runtime, block)
+        else {
+            self.screens.containers.cancel_opening();
+            return false;
+        };
+        let safe = self.safe_area;
+        let size = [
+            (physical[0] as f32 / dpi.get() - safe.left() - safe.right()).max(0.),
+            (physical[1] as f32 / dpi.get() - safe.top() - safe.bottom()).max(0.),
+        ];
+        let mut pending = false;
+        self.render_container(
+            player,
+            runtime,
+            layout,
+            None,
+            &mut Vec::new(),
+            &mut 1,
+            self.text_metrics(physical, dpi),
+            size,
+            ContainerPass::Opening(&mut pending),
+        );
+        pending
     }
 
     /// Prepares the closed inventory's resolution, layout and textures without painting it or
@@ -411,7 +460,7 @@ impl UiPresentationRuntime {
             &mut next,
             metrics,
             size,
-            true,
+            ContainerPass::Prewarm,
         );
         self.projections.preparing_inventory = self.engine_inventory_preparation_pending();
     }
@@ -449,7 +498,7 @@ impl UiPresentationRuntime {
         next: &mut u32,
         metrics: TextMetrics,
         [width, height]: [f32; 2],
-        prepare: bool,
+        pass: ContainerPass<'_>,
     ) -> Option<EngineFrame> {
         let window_text = &self.hud.hud_frame.window_text;
         let renderer = self.engine.as_deref()?;
@@ -469,12 +518,17 @@ impl UiPresentationRuntime {
                 .map_or_else(|| title_key.to_owned(), |title| title.to_string())
         });
         let mut source = ContainerAuthority::new(player_runtime, runtime);
+        let prepare = !matches!(pass, ContainerPass::Paint);
         if !prepare {
             let blink = &mut self.screens.container_caret;
             source.show_caret(|revision| blink.tracked(revision, &self.time.clock));
         }
         let items = container_frame(&self.hud.hud_frame);
-        let id_aux = id_aux_icons(&source, &items, |id| self.item_icon(id, 0));
+        let id_aux = if prepare {
+            Vec::new()
+        } else {
+            id_aux_icons(&source, &items, |id| self.item_icon(id, 0))
+        };
         // The hovered item's full tooltip (name, enchantments, lore) replaces its
         // bound name, so hovering changes no data.
         let tooltip = runtime
@@ -517,6 +571,18 @@ impl UiPresentationRuntime {
             dynamic_renderer: PreviewRenderer::handles,
             id_aux: &id_aux,
         };
+        if let ContainerPass::Opening(pending) = pass {
+            *pending = self.screens.containers.opening_pending(
+                renderer,
+                &source,
+                &items,
+                input,
+                &paint_frame,
+                || super::layout_resources(runtime, &self.text.font),
+            );
+            time.holds_until(Some(f64::INFINITY));
+            return None;
+        }
         let element = ui::mod_hud::VanillaElement::ItemTooltips;
         // The hover text over a tab or button names no item.
         self.screens.containers.hide_item_tooltip = runtime
@@ -525,15 +591,7 @@ impl UiPresentationRuntime {
             .is_none_or(|hit| hit.is_item_cell())
             .then(|| self.screens.mod_ui.hidden_hud_elements().contains(element));
         let drawn = if prepare {
-            let translator = runtime.translator();
-            let resources = ui_engine::engine::layout_task::LayoutResources {
-                font: Arc::clone(&self.text.font),
-                layouts: ui::TextLayoutCache::new(
-                    super::super::TEXT_CACHE_ENTRIES,
-                    super::super::TEXT_CACHE_BYTES,
-                ),
-                translate: Arc::new(move |key| translator.lookup(key)),
-            };
+            let resources = super::layout_resources(runtime, &self.text.font);
             self.screens.containers.prepare(
                 renderer,
                 &source,
@@ -606,8 +664,7 @@ impl UiPresentationRuntime {
             || self.screens.containers.retains_prepared_inventory_inputs()
     }
 
-    /// Whether the closed inventory still owns unfinished preparation work, which only builds
-    /// service.
+    /// Whether the closed inventory still owns preparation work awaiting installation.
     pub(in crate::ui_runtime::presentation) fn engine_inventory_preparation_pending(&self) -> bool {
         self.screens.containers.inventory_preparation_pending()
     }

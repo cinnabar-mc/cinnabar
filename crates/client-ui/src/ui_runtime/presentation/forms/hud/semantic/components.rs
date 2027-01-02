@@ -79,25 +79,44 @@ pub(super) fn world_text_lines(
     (position, days)
 }
 
-/// Copies the existing ordered scoreboard projection into bounded template values.
-pub(super) fn sidebar_model(scoreboard: &PresentedScoreboard) -> Sidebar {
-    Sidebar {
-        title: bounded_visible_text(&scoreboard.title).to_owned(),
-        rows: scoreboard
-            .rows
-            .iter()
-            .map(|row| {
-                let score = match &row.value {
-                    PresentedScoreValue::Text(text) => bounded_visible_text(text).to_owned(),
-                    PresentedScoreValue::Hearts {
-                        full_hearts,
-                        half_heart,
-                    } => (u32::from(*full_hearts) * 2 + u32::from(*half_heart)).to_string(),
-                };
-                (bounded_visible_text(&row.label).to_owned(), score)
-            })
-            .collect(),
+/// Reuses row storage and invalidates bindings only for visible changes in display order.
+pub(super) fn refresh_sidebar(
+    model: &mut Option<Sidebar>,
+    scoreboard: Option<&PresentedScoreboard>,
+) -> bool {
+    let Some(scoreboard) = scoreboard else {
+        return model.take().is_some();
+    };
+    let mut changed = model.is_none();
+    let sidebar = model.get_or_insert_with(Sidebar::default);
+    changed |= update_text(&mut sidebar.title, bounded_visible_text(&scoreboard.title));
+    changed |= sidebar.rows.len() != scoreboard.rows.len();
+    sidebar
+        .rows
+        .resize_with(scoreboard.rows.len(), Default::default);
+    for ((label, score), row) in sidebar.rows.iter_mut().zip(&scoreboard.rows) {
+        changed |= update_text(label, bounded_visible_text(&row.label));
+        changed |= match &row.value {
+            PresentedScoreValue::Text(text) => update_text(score, bounded_visible_text(text)),
+            PresentedScoreValue::Hearts {
+                full_hearts,
+                half_heart,
+            } => {
+                let halves = u32::from(*full_hearts) * 2 + u32::from(*half_heart);
+                update_text(score, &halves.to_string())
+            }
+        };
     }
+    changed
+}
+
+/// Keeps the existing allocation when a scoreboard cell changes.
+fn update_text(current: &mut String, value: &str) -> bool {
+    if current == value {
+        return false;
+    }
+    value.clone_into(current);
+    true
 }
 
 /// Formats one retained boss bar without changing its stable store ordering.

@@ -5,6 +5,7 @@
 //! earliest such instant is how long the frame, with every other input unchanged, would be built
 //! again exactly.
 
+use json_ui::HudCadence;
 use std::cell::Cell;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
@@ -15,7 +16,7 @@ const END_SLACK: f64 = 1e-6;
 #[derive(Debug)]
 pub struct FrameClock {
     now: u64,
-    pub(super) hud_step_millis: u64,
+    display: Option<HudCadence>,
     /// `now` in seconds; tests may set sub-millisecond times.
     now_seconds: f64,
     /// Draw-only glyph changes can be patched while the other deadlines still hold.
@@ -32,7 +33,7 @@ impl Clone for FrameClock {
     fn clone(&self) -> Self {
         Self {
             now: self.now,
-            hud_step_millis: self.hud_step_millis,
+            display: self.display,
             now_seconds: self.now_seconds,
             glyph_seed: self.glyph_seed,
             holds_until: AtomicU64::new(self.holds_until.load(Relaxed)),
@@ -50,15 +51,12 @@ impl Default for FrameClock {
 
 impl super::UiPresentationRuntime {
     /// Changes only continuous motion deadlines. An unknown display retains the default cadence.
-    /// A known period rounds down, so every refresh of the display reaches a new sample.
     pub fn set_hud_refresh(&mut self, refresh: Option<render_model::FrameRate>) -> bool {
-        let step = refresh.map_or(json_ui::Animator::HUD_STEP_MILLIS, |rate| {
-            (rate.period_nanos() / 1_000_000).clamp(1, 1_000 / 60)
-        });
-        if self.time.clock.hud_step_millis == step {
+        let display = refresh.map(|rate| HudCadence::from_millihertz(rate.millihertz()));
+        if self.time.clock.display == display {
             return false;
         }
-        self.time.clock.hud_step_millis = step;
+        self.time.clock.display = display;
         self.forget_built_frame();
         true
     }
@@ -69,7 +67,7 @@ impl FrameClock {
     pub const fn new(now_millis: u64) -> Self {
         Self {
             now: now_millis,
-            hud_step_millis: json_ui::Animator::HUD_STEP_MILLIS,
+            display: None,
             now_seconds: now_millis as f64 / 1_000.0,
             glyph_seed: None,
             holds_until: AtomicU64::new(u64::MAX),
@@ -116,7 +114,7 @@ impl FrameClock {
     #[track_caller]
     pub(super) fn hud_millis(&self) -> u64 {
         let sample = self.hud_sample(self.now);
-        self.holds_until(sample.saturating_add(self.hud_step_millis));
+        self.holds_until(self.cadence().next(self.now));
         sample
     }
 
@@ -129,13 +127,33 @@ impl FrameClock {
 
     /// The last continuous motion sample, without subscribing a settled surface to ticks.
     pub(super) fn hud_sample(&self, now: u64) -> u64 {
-        now - now % self.hud_step_millis
+        self.cadence().sample(now)
     }
 
-    /// Glyph rolls share slow displays' motion grid and keep their own ceiling otherwise.
-    pub(super) fn glyph_step(&self) -> u64 {
-        self.hud_step_millis
-            .max(super::frame::OBFUSCATION_STEP_MILLIS)
+    /// Grid shared by screen clocks, held paints and texture retries.
+    pub(super) fn cadence(&self) -> HudCadence {
+        self.display.unwrap_or_default()
+    }
+
+    /// Slow displays roll once per refresh. Faster displays sample the glyph clock on refresh.
+    pub(super) fn glyph_roll(&self, now: u64) -> u64 {
+        let step = super::frame::OBFUSCATION_STEP_MILLIS;
+        match self.display {
+            Some(grid) if grid.next(0) >= step => grid.index(now),
+            Some(grid) => grid.sample(now) / step,
+            None => now / step,
+        }
+    }
+
+    /// Subscribe a screen without draw-only glyph patches to the next visible glyph change.
+    pub(super) fn watch_glyphs(&self, seed: u64) {
+        let step = super::frame::OBFUSCATION_STEP_MILLIS;
+        let next = seed.saturating_add(1).saturating_mul(step);
+        self.holds_until(match self.display {
+            Some(grid) if grid.next(0) >= step => grid.next(self.now),
+            Some(grid) => grid.next(next - 1),
+            None => next,
+        });
     }
 
     /// A clock at exactly `seconds`, for tests that step screens by fractions of a millisecond.
@@ -284,8 +302,13 @@ impl EngineTime<'_> {
     pub fn holds_until(self, seconds: Option<f64>) {
         self.reported.set(true);
         match seconds {
-            // The first whole millisecond to reach it; the cast saturates, so infinity is forever.
-            Some(seconds) => self.clock.holds_until((seconds * 1_000.0).ceil() as u64),
+            // Compare in the same units as the animator. Multiplication can round an
+            // exact grid edge just above its millisecond, or a later end down to it.
+            Some(seconds) => {
+                let ms = (seconds * 1_000.0) as u64;
+                let later = ms as f64 / 1_000.0 < seconds;
+                self.clock.holds_until(ms.saturating_add(u64::from(later)));
+            }
             None => self.clock.changes_every_frame(),
         }
     }
@@ -316,6 +339,30 @@ impl super::UiPresentationRuntime {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A fast display samples the slower glyph clock without adding a second wakeup.
+    #[test]
+    fn glyph_deadlines_match_the_first_refresh_with_a_new_seed() {
+        for (rate, expected) in [(75_000, 75), (144_000, 100), (240_000, 100)] {
+            let mut clock = FrameClock {
+                display: Some(HudCadence::from_millihertz(rate)),
+                ..FrameClock::default()
+            };
+            let mut seed = clock.glyph_roll(0);
+            clock.watch_glyphs(seed);
+            for now in 1..=1_000 {
+                let current = clock.glyph_roll(now);
+                assert_eq!(clock.holds_at(now), current == seed);
+                if current != seed {
+                    assert_eq!(clock.hud_sample(now), now);
+                    clock.restart(now);
+                    clock.watch_glyphs(current);
+                    seed = current;
+                }
+            }
+            assert_eq!(seed, expected);
+        }
+    }
 
     #[test]
     fn untouched_clock_holds_forever_and_raw_reads_change_next_frame() {
@@ -388,7 +435,12 @@ mod tests {
     /// The frame that builds is the first whose own time in seconds reaches the paint's end.
     #[test]
     fn paints_hold_until_the_first_millisecond_that_reaches_their_end() {
-        for (seconds, first) in [(2.999_99, 3_000), (3.0, 3_000), (3.000_4, 3_001)] {
+        for (seconds, first) in [
+            (2.015, 2_015),
+            (2.999_99, 3_000),
+            (3.0, 3_000),
+            (3.000_4, 3_001),
+        ] {
             let clock = FrameClock::new(1_000);
             clock.engine().holds_until(Some(seconds));
             assert!(clock.holds_at(first - 1), "{seconds}");

@@ -226,6 +226,7 @@ struct HeldSprite {
 struct Packing {
     source: Arc<SessionIcons>,
     done: crossbeam_channel::Receiver<Option<PackedIcons>>,
+    ready: std::task::Poll<Option<PackedIcons>>,
 }
 
 /// Inline packing bounds both copied texels and the allocated page to one minimal page.
@@ -355,17 +356,18 @@ pub(super) fn observe(runtime: &mut UiPresentationRuntime, icons: Option<&Arc<Se
         install(runtime, None, None);
         return;
     };
-    let packing = match runtime.images.session_icons.packing.take() {
+    let mut packing = match runtime.images.session_icons.packing.take() {
         Some(packing) if Arc::ptr_eq(&packing.source, icons) => packing,
         _ => {
+            let page = session_page(runtime);
             if inline_pack_fits(icons) {
-                install(runtime, Some(icons), pack(icons, 0));
+                install(runtime, Some(icons), pack(icons, page));
                 return;
             }
             let (sender, done) = crossbeam_channel::bounded(1);
             let source = Arc::clone(icons);
             let work = move || {
-                let _ = sender.send(pack(&source, 0));
+                let _ = sender.send(pack(&source, page));
             };
             #[cfg(not(target_arch = "wasm32"))]
             rayon::spawn(work);
@@ -374,40 +376,68 @@ pub(super) fn observe(runtime: &mut UiPresentationRuntime, icons: Option<&Arc<Se
             Packing {
                 source: Arc::clone(icons),
                 done,
+                ready: std::task::Poll::Pending,
             }
         }
     };
-    match packing.done.try_recv() {
-        Ok(packed) => install(runtime, Some(icons), packed),
-        Err(crossbeam_channel::TryRecvError::Empty) => {
-            runtime.images.session_icons.packing = Some(packing)
+    packing.poll();
+    match packing.ready {
+        std::task::Poll::Ready(page) => install(runtime, Some(icons), page),
+        std::task::Poll::Pending => runtime.images.session_icons.packing = Some(packing),
+    }
+}
+
+impl Packing {
+    /// Stage the result until a build checks its source. A failed worker supplies no page.
+    fn poll(&mut self) {
+        if self.ready.is_pending() {
+            self.ready = match self.done.try_recv() {
+                Ok(page) => std::task::Poll::Ready(page),
+                Err(crossbeam_channel::TryRecvError::Empty) => std::task::Poll::Pending,
+                Err(crossbeam_channel::TryRecvError::Disconnected) => std::task::Poll::Ready(None),
+            };
         }
-        // A worker that died packed nothing; the set installs without a page.
-        Err(crossbeam_channel::TryRecvError::Disconnected) => install(runtime, Some(icons), None),
     }
 }
 
 impl SessionIconPage {
-    /// Whether the session's icons are still being packed on a worker.
-    pub(super) fn packing(&self) -> bool {
+    /// Keep publication polling until the worker returns or disconnects.
+    pub(super) fn packing_pending(&self) -> bool {
         self.packing.is_some()
+    }
+
+    /// Whether a build can install the pending icon set.
+    pub(super) fn packing_ready(&mut self) -> bool {
+        self.packing.as_mut().is_some_and(|packing| {
+            packing.poll();
+            packing.ready.is_ready()
+        })
     }
 }
 
-/// Installs `icons` with their page packed at relative page 0, onto the session icon page.
+/// Session slots follow the current static atlas.
+fn session_page(runtime: &UiPresentationRuntime) -> u16 {
+    (runtime.images.textures.dynamic_start() + ui_engine::pages::SESSION_ICON_PAGE) as u16
+}
+
+/// Install prepared meshes directly unless the atlas moved during packing.
 fn install(
     runtime: &mut UiPresentationRuntime,
     icons: Option<&Arc<SessionIcons>>,
     packed: Option<PackedIcons>,
 ) {
-    let page_index =
-        (runtime.images.textures.dynamic_start() + ui_engine::pages::SESSION_ICON_PAGE) as u16;
-    let packed = icons
-        .zip(packed)
-        .map(|(icons, packed)| (icons, packed.on_page(page_index)));
+    let page_index = session_page(runtime);
+    let mut packed = icons.zip(packed);
     let models = packed
-        .as_ref()
-        .map(|(icons, packed)| block_cubes(icons, packed))
+        .as_mut()
+        .map(|(icons, packed)| {
+            if packed.page_index != page_index {
+                packed.rebase(page_index);
+                block_cubes(icons, packed)
+            } else {
+                std::mem::take(&mut packed.models)
+            }
+        })
         .unwrap_or_default();
     let world_cells = packed
         .as_ref()
@@ -485,6 +515,8 @@ fn inline_pack_fits(icons: &SessionIcons) -> bool {
 
 /// The session page's pixels and where each icon and block sheet landed on it.
 struct PackedIcons {
+    page_index: u16,
+    models: BTreeMap<IconKey, Arc<UiMesh>>,
     page: UiTexturePage,
     refs: IconRefs,
     /// Second cells of the icons whose art differs in the world.
@@ -496,7 +528,7 @@ struct PackedIcons {
 
 impl PackedIcons {
     /// The same placements on UI page `page`.
-    fn on_page(mut self, page: u16) -> Self {
+    fn rebase(&mut self, page: u16) {
         for icon in self
             .refs
             .values_mut()
@@ -507,7 +539,6 @@ impl PackedIcons {
         {
             icon.page = page;
         }
-        self
     }
 
     /// Each inventory cell with a separate world cell, and that cell.
@@ -713,13 +744,17 @@ fn pack(icons: &SessionIcons, page_index: u16) -> Option<PackedIcons> {
         row_height = row_height.max(padded[1]);
     }
     let page = UiTexturePage::owned([side, side], rgba8.into()).ok()?;
-    Some(PackedIcons {
+    let mut packed = PackedIcons {
+        page_index,
+        models: BTreeMap::new(),
         page,
         refs,
         world,
         sheets,
         thumbnails,
-    })
+    };
+    packed.models = block_cubes(icons, &packed);
+    Some(packed)
 }
 
 /// The largest square session page the device and UI atlas allow, a power of two.
