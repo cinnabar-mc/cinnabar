@@ -133,3 +133,92 @@ fn locator_bar_paints_server_markers_in_survival_and_creative() {
         assert!(customs(presentation.hud_draw_nodes(), LOCATOR_RENDERER).is_empty());
     }
 }
+
+#[test]
+fn locator_distance_dots_scale_with_native_extents() {
+    let Some(mut presentation) =
+        engine_presentation_with(super::super::super::forms::pack_harness::font())
+    else {
+        eprintln!(
+            "skipping locator_distance_dots_scale_with_native_extents: missing UI carrier; run make assets"
+        );
+        return;
+    };
+    let mut player = player_state::PlayerState::new(1);
+    player
+        .facts
+        .publish_player_game_mode(PlayerGameMode::Survival);
+    let mut runtime = UiRuntime::new(1);
+    select_slot(&mut player, &mut runtime);
+    full_stats(&mut player, &mut runtime, 1);
+    presentation.hud_frame_mut().locator_view = Some(LocatorView {
+        position: [0.0; 3],
+        forward: [0.0, 0.0, 1.0],
+        vertical_fov: std::f32::consts::PI / 3.0,
+        ..Default::default()
+    });
+    let near_color = [12, 200, 55, 255];
+    let far_color = [200, 55, 12, 255];
+    let waypoint = |id, color, texture, size, position| LocatorEvent::Waypoint {
+        id: uuid::Uuid::from_u128(id),
+        replace: true,
+        update: Some(LocatorWaypointUpdate {
+            visible: Some(true),
+            position: Some((position, 0)),
+            texture: Some(Arc::from(texture)),
+            size: Some(size),
+            color: Some(color),
+            ..Default::default()
+        }),
+    };
+    runtime
+        .apply(
+            &mut player,
+            crate::ui_runtime::SequencedUiEvent {
+                session_id: 1,
+                fifo_sequence: 2,
+                local_millis: 20,
+                server_tick: None,
+                event: protocol::UiEvent::Locator(vec![
+                    waypoint(
+                        1,
+                        near_color,
+                        "textures/ui/locator_bar_dot_1",
+                        [1.0, 1.0],
+                        [0.0, 0.0, 10.0],
+                    ),
+                    waypoint(
+                        2,
+                        far_color,
+                        "textures/ui/locator_bar_dot_3",
+                        [0.2, 0.2],
+                        [-3.0, 0.0, 10.0],
+                    ),
+                ]),
+            },
+        )
+        .unwrap();
+    let input = build(&player, &mut presentation, &runtime, 20);
+    super::super::super::forms::snapshot::write(&input, "locator-distance-dots");
+    let height = |color: [u8; 4]| {
+        let (min, max) = input
+            .vertices
+            .iter()
+            .filter(|vertex| vertex.color == color)
+            .map(|vertex| vertex.position[1])
+            .fold((f32::INFINITY, f32::NEG_INFINITY), |(min, max), y| {
+                (min.min(y), max.max(y))
+            });
+        assert!(
+            min.is_finite() && max > min,
+            "marker color {color:?} drew no quad"
+        );
+        max - min
+    };
+    let near = height(near_color);
+    let far = height(far_color);
+    assert!(
+        (near / far - 7.0 / 3.0).abs() < 0.01,
+        "distance dots must use native extents: near {near} px, far {far} px"
+    );
+}
