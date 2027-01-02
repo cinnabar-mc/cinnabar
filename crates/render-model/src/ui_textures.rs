@@ -31,7 +31,10 @@ pub const MAX_UI_DYNAMIC_PAGES: usize = UI_PACK_EQUIPMENT_PAGE_OFFSET + MAX_UI_P
 pub const UI_DYNAMIC_PAGE_SIDE: u32 = 256;
 /// Fixed dynamic slot carrying the original player skin, not a projected thumbnail.
 pub const UI_PLAYER_SKIN_PAGE_OFFSET: usize = 1;
-pub const UI_MODEL_ATLAS_PAGE_OFFSET: usize = UI_PLAYER_SKIN_PAGE_OFFSET + 1;
+/// The launcher's own skin, which menu models wear while a server dresses the player in another.
+pub const UI_SELECTED_SKIN_PAGE_OFFSET: usize = UI_PLAYER_SKIN_PAGE_OFFSET + 1;
+pub const UI_MODEL_ATLAS_PAGE_OFFSET: usize = UI_SELECTED_SKIN_PAGE_OFFSET + 1;
+const UI_SKIN_PAGES: usize = UI_MODEL_ATLAS_PAGE_OFFSET - UI_PLAYER_SKIN_PAGE_OFFSET;
 /// Model-source pages for item cubes, equipment, held artwork and actor flames. Version-matched
 /// vanilla carriers fill nine pages with mip-aligned item sources and a tenth with flames; the
 /// remainder is headroom for optional block meshes before they fall back to thumbnails.
@@ -119,14 +122,15 @@ const UI_SERVER_IMAGE_SLOTS: std::ops::Range<usize> =
 pub const MAX_UI_NATIVE_SHEET_SIDE: u32 = MAX_UI_TEXTURE_SIDE * 4;
 /// Growth beyond blank extents of bounded skin, model, session-icon, sheet and selected model
 /// slots, plus every server image slot, whose empty pages the fixed budget leaves out.
-pub const MAX_UI_NATIVE_TEXTURE_GROWTH_BYTES: usize = (render_api::MAX_STANDARD_SKIN_SIDE as usize
+pub const MAX_UI_NATIVE_TEXTURE_GROWTH_BYTES: usize = (UI_SKIN_PAGES
+    * render_api::MAX_STANDARD_SKIN_SIDE as usize
     * render_api::MAX_STANDARD_SKIN_SIDE as usize
     + MAX_UI_MODEL_ATLAS_PAGES * model_atlas_texels()
     + MAX_UI_TEXTURE_SIDE as usize * MAX_UI_TEXTURE_SIDE as usize
     + UI_SESSION_GLYPH_PAGES
         * UI_SESSION_GLYPH_PAGE_SIDE as usize
         * UI_SESSION_GLYPH_PAGE_SIDE as usize
-    - (MAX_UI_MODEL_ATLAS_PAGES + UI_SESSION_GLYPH_PAGES + 2)
+    - (UI_SKIN_PAGES + MAX_UI_MODEL_ATLAS_PAGES + UI_SESSION_GLYPH_PAGES + 1)
         * UI_DYNAMIC_PAGE_SIDE as usize
         * UI_DYNAMIC_PAGE_SIDE as usize)
     * UiTextureFormat::Rgba8.bytes_per_texel()
@@ -821,7 +825,7 @@ fn valid_dynamic_dimensions(
             && width.is_power_of_two()
             && (UI_DYNAMIC_PAGE_SIDE..=UI_SESSION_GLYPH_PAGE_SIDE).contains(&width);
     }
-    if offset == UI_PLAYER_SKIN_PAGE_OFFSET {
+    if [UI_PLAYER_SKIN_PAGE_OFFSET, UI_SELECTED_SKIN_PAGE_OFFSET].contains(&offset) {
         let classic = render_api::CLASSIC_SKIN_SIDE as u32;
         return (width == classic && height == classic / 2)
             || (width == height

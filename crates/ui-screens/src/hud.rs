@@ -419,7 +419,8 @@ impl HudScreens {
             clocks: Some(clocks),
             ..ScreenArt::default()
         };
-        let mut items = ItemRenderer { icons, id_aux: &[] };
+        let rows = Arc::clone(&data);
+        let mut items = ItemRenderer::new(icons, &[], Some(&*rows));
         let untouched = ViewState::default();
         let (screen, retained, view) = if crosshair {
             (&mut self.crosshair, &mut self.crosshair_paint, &untouched)

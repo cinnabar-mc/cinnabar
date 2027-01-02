@@ -303,8 +303,9 @@ impl UiPresentationRuntime {
                 return None;
             }
         };
-        if let Some(view) = preview_view.get() {
-            self.preview.player_preview_view = view;
+        if let Some(request) = preview_view.get() {
+            self.preview.player_preview_view =
+                self.preview.screen_turn.view(request, &self.time.clock);
         }
         let origin = [self.safe_area.left(), self.safe_area.top()];
         if !view.popup_open()

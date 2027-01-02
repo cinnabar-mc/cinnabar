@@ -800,6 +800,8 @@ mod live_doll_tests;
 #[cfg(test)]
 mod redraw_tests;
 #[cfg(test)]
+mod screen_doll_tests;
+#[cfg(test)]
 pub(super) mod tests;
 #[cfg(test)]
 mod ui_context_tests;

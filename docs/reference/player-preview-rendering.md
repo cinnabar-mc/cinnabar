@@ -86,6 +86,13 @@ A paper doll with `use_live_player` draws the same captured actor as the live re
 UI controllers and equipment, under the doll's authored turn and tilt. A server may give the
 player a skin with its own geometry and canvas, which the menu model, built from the launcher's
 skin, does not fit. While no frame has captured the actor, the doll keeps the menu model.
+Any other doll draws the menu model with the launcher skin's own texture, even while the session's
+skin differs.
+
+`rotation: auto` turns a doll from its `starting_rotation` while it shows. `rotation: gesture_x`
+turns it with a drag that starts on the control tracking the gesture
+(`gesture_tracking_button`), or on the doll where none does; a container screen keeps that turn
+until it closes. Server forms draw both renderers as container screens do.
 
 `player_preview/geometry.rs` emits normalized JSON-UI triangle geometry from the shared biped
 base/overlay vertices and current native view transforms. The old virtual preview dimensions

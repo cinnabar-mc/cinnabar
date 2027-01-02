@@ -291,6 +291,9 @@ struct PlayerPreviewState {
     player_preview_view: player_preview::PreviewView,
     /// How the HUD's own player renderer last asked to show the model.
     hud_preview_view: player_preview::PreviewView,
+    /// Dolls turning by themselves on a screen and on the HUD.
+    screen_turn: player_preview::AutoTurn,
+    hud_turn: player_preview::AutoTurn,
     menu_preview_model: player_preview::model::MenuPreviewModel,
     menu_preview: player_preview::controller::MenuPreview,
     player_preview_drawn: Option<(

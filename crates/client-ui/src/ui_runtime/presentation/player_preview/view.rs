@@ -47,6 +47,18 @@ impl PreviewView {
         matches!(self, Self::Live { .. } | Self::LiveDoll { .. })
     }
 
+    /// The same view with a doll's body turned `degrees` further. Other views turn by themselves.
+    pub(super) fn turned(mut self, degrees: f32) -> Self {
+        if let Self::Doll { yaw, .. }
+        | Self::DollLook { yaw, .. }
+        | Self::LiveDoll { yaw, .. }
+        | Self::SkinSelector { yaw, .. } = &mut self
+        {
+            *yaw += degrees;
+        }
+        self
+    }
+
     /// Fits a second silhouette inside the control while preserving the native solo frame.
     pub(in crate::ui_runtime::presentation) fn fit_pair(
         self,

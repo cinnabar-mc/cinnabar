@@ -708,6 +708,8 @@ fn slot_item(slot: &HudSlot) -> CollectionItem {
             "#item_id_aux",
             Scalar::Int(i64::from(slot.id_aux.unwrap_or(-1))),
         )
+        // Older packs show their item renderer through this.
+        .with("#show_item", Scalar::Bool(slot.icon.is_some()))
         .with("#slot_selected", Scalar::Bool(slot.selected))
         .with(
             "#inventory_stack_count",

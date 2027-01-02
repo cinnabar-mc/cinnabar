@@ -491,6 +491,11 @@ impl Binder<'_> {
         {
             reads.add(Data::Global, &format!("#radio:{name}"), None);
         }
+        if declaration.plain_toggle
+            && let Some(name) = super::radio::held_name(control)
+        {
+            reads.add(Data::Global, &name, None);
+        }
         if let Some(feed) = control.factory.as_ref().and_then(|f| f.name.as_deref()) {
             reads.add(Data::Feed, feed, None);
         }

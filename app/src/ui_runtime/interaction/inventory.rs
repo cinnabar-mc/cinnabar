@@ -564,6 +564,18 @@ pub(super) fn apply_inventory_pointer(
     } else {
         false
     };
+    // A drag on a pack's doll turns it and, like a scrollbar's, touches no cell.
+    let doll_owned = gui.is_some_and(|gui| {
+        let starts = primary_pressed
+            && !scrollbar_owned
+            && !mod_owned
+            && hit.is_none()
+            && presentation.container_doll_at(gui);
+        runtime
+            .screen_state_mut()
+            .drag_doll(gui[0], starts, primary_released)
+    });
+    let scrollbar_owned = scrollbar_owned || doll_owned;
     for key in presses {
         if key.usage().is_some_and(|code| {
             dispatch_bound_inventory_hotbar(

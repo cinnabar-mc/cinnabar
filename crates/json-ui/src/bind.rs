@@ -546,6 +546,8 @@ impl<'a> Binder<'a> {
         }
         if declaration.radio_group {
             radio::apply(self.data, control, &scope, &mut own, &mut native);
+        } else if declaration.plain_toggle {
+            radio::hold(self.data, control, &mut own, &mut native);
         }
         let mut reads = self.own_reads(&declaration, control, src.name(), &scope);
         if let Some(scoped) = selection {

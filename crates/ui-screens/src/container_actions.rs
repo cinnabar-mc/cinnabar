@@ -87,7 +87,8 @@ pub enum Widget {
     },
     /// A book reader or editor button.
     Reader(ReaderButton),
-    /// A server pack's radio tab on a storage screen: its group key and place in the group.
+    /// A server pack's toggle on a storage screen: its group key and place in the group, or for a
+    /// plain toggle its own key and one to check it, zero to clear it.
     StorageRadio {
         group: u64,
         index: u16,

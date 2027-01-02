@@ -22,7 +22,10 @@ impl UiPresentationRuntime {
             .gui_models
             .screen_model_drawn
             .load(std::sync::atomic::Ordering::Relaxed);
-        if on_screen || !self.doll_draws_captured_actor(view, true) {
+        if on_screen
+            || self.preview.hud_turn.turning()
+            || !self.doll_draws_captured_actor(view, true)
+        {
             return None;
         }
         // The controls around the doll did not change, so the build's admission still stands.

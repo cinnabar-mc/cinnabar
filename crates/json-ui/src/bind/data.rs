@@ -205,6 +205,12 @@ impl DataSource {
             .insert(format!("#radio:{toggle_name}"), Scalar::Num(index as f64));
     }
 
+    /// Hold the plain toggles named `toggle_name` checked or not, over what their bindings answer.
+    pub fn set_toggle(&mut self, toggle_name: &str, checked: bool) {
+        Arc::make_mut(&mut self.globals)
+            .insert(super::radio::held_key(toggle_name), Scalar::Bool(checked));
+    }
+
     /// Publish `values` in the bag of controls named `name`, as their components
     /// do (a scroll view's `#scrolled_to_end`), for `view` bindings to read.
     pub fn set_control_values(
@@ -284,6 +290,13 @@ impl DataSource {
     /// Leaves unused cells in the named fixed-dimension collection grid uninstantiated.
     pub fn limit_grid_to_collection(&mut self, name: impl Into<String>) {
         self.limited_grid_collection = Some(name.into());
+    }
+
+    /// Every item of every collection.
+    pub fn items(&self) -> impl Iterator<Item = &CollectionItem> {
+        self.collections
+            .values()
+            .flat_map(|items| (0..items.len()).filter_map(|index| items.get(index)))
     }
 
     /// What the collection item `region` is in answers for `name`, read from the same list its

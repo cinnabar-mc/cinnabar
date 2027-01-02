@@ -15,7 +15,7 @@ fn found(globals: &str, controls: &str, definitions: &str) -> bool {
         "ui/extra.json",
         &format!(r#"{{"namespace":"extra",{definitions}}}"#),
     );
-    has_player_model(&catalog)
+    has_player_model(&catalog, &HUD_SCREENS)
 }
 
 /// A definition of namespace `extra` drawing a live player.

@@ -117,23 +117,18 @@ fn rows(
             });
             let supplied = player.inventory.can_supply_furnace_result(recipe);
             let selected = player.inventory.ledger().furnace_result_selected(recipe);
-            CollectionItem::default()
+            let background = if supplied {
+                crate::recipe_book::ITEM_BACKGROUND
+            } else {
+                crate::recipe_book::RECIPE_DISABLED
+            };
+            crate::recipe_book::with_background(CollectionItem::default(), background)
+                .with("#show_item", Scalar::Bool(icon.is_some()))
                 .with("#item_renderer_data", renderer)
                 .with("#recipe_book_total_items", Scalar::Num(total))
                 .with("#recipe_craftable_count", Scalar::Text(String::new()))
                 .with("#recipe_hover_text", Scalar::Text(String::new()))
                 .with("#is_recipe_selected_slot", Scalar::Bool(selected))
-                .with(
-                    "#container_item_background_texture",
-                    Scalar::Text(
-                        if supplied {
-                            "textures/ui/recipe_book_item_bg"
-                        } else {
-                            "textures/ui/recipe_book_red_button"
-                        }
-                        .to_owned(),
-                    ),
-                )
         })
         .collect()
 }

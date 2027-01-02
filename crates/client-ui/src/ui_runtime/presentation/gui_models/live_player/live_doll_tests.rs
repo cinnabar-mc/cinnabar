@@ -39,7 +39,7 @@ fn geometry(identifier: &str) -> String {
 }
 
 /// The session skin: one flat colour per part on the faces `geometry` unwraps, the rest clear.
-fn session_pixels() -> Vec<u8> {
+pub(super) fn session_pixels() -> Vec<u8> {
     let mut pixels = vec![0; SESSION_SIDE * SESSION_SIDE * 4];
     for ([x, y], [width, height], color) in [
         ([0, 0], [32, 16], [224, 172, 130, 255]),
@@ -62,7 +62,7 @@ fn session_pixels() -> Vec<u8> {
 }
 
 /// A session whose server gave the local player its own skin, already prepared and posed.
-fn session() -> chunk_pipeline::WorldStream {
+pub(super) fn session() -> chunk_pipeline::WorldStream {
     let catalog = player_catalog_geometry(geometry("geometry.test_player").into_bytes());
     let mut stream = player_stream(Arc::clone(&catalog), catalog);
     let skin = protocol::PlayerSkin::Standard(render_api::StandardSkin {
@@ -102,16 +102,21 @@ fn session() -> chunk_pipeline::WorldStream {
     stream
 }
 
+/// The launcher's own skin: a classic canvas of one colour the session's skin has nowhere.
+pub(super) fn launcher_pixels() -> Vec<u8> {
+    [10, 200, 90, 255].repeat(64 * 64)
+}
+
 /// The client in that session: the launcher's classic skin models the menu doll while the
 /// preview's texture is the session's.
-fn presentation(stream: &chunk_pipeline::WorldStream) -> UiPresentationRuntime {
+pub(super) fn presentation(stream: &chunk_pipeline::WorldStream) -> UiPresentationRuntime {
     let mut ui = UiPresentationRuntime::new(ui_engine::test_support::fixture_font()).unwrap();
     ui.gui_models.enabled = true;
     let classic = render_api::StandardSkin {
         geometry: None,
         width: 64,
         height: 64,
-        rgba8: vec![255; 64 * 64 * 4].into(),
+        rgba8: launcher_pixels().into(),
         cape: None,
     };
     test_time::eventually("the menu model is prepared", || {
@@ -131,7 +136,10 @@ fn presentation(stream: &chunk_pipeline::WorldStream) -> UiPresentationRuntime {
 }
 
 /// The properties of the pack's dolls, `live` being `use_live_player`.
-fn properties(live: Option<bool>, rotation: &str) -> std::collections::BTreeMap<String, Value> {
+pub(super) fn properties(
+    live: Option<bool>,
+    rotation: &str,
+) -> std::collections::BTreeMap<String, Value> {
     let mut data: std::collections::BTreeMap<_, _> = [
         ("use_selected_skin", json!(false)),
         ("camera_tilt_degrees", json!(TILT)),
@@ -280,6 +288,50 @@ fn a_live_doll_without_a_fresh_capture_keeps_the_menu_model() {
     }
 }
 
+/// Opens the personal inventory over a pack whose screen holds only `controls`.
+pub(super) fn open_inventory(
+    ui: &mut UiPresentationRuntime,
+    controls: Value,
+) -> (player_state::PlayerState, crate::ui_runtime::UiRuntime) {
+    ui.enable_json_ui_inline(crate::test_support::container_carrier())
+        .unwrap();
+    ui.gui_scale_preference = Some(3);
+    let mut player = player_state::PlayerState::new(1);
+    let mut runtime = crate::test_support::inventory_session(&mut player);
+    runtime.toggle_inventory(&mut player, None);
+    let screen = json!({"namespace": "crafting", "inventory_screen": {
+        "type": "screen", "controls": controls
+    }});
+    runtime.set_server_ui(Some(Arc::new(
+        crate::ui_runtime::presentation::ServerUiPack {
+            ui_layers: vec![vec![(
+                "ui/crafting.json".into(),
+                screen.to_string().into_bytes(),
+            )]],
+            ..Default::default()
+        },
+    )));
+    ui.hud.hud_frame.player_preview = ui.player_preview_icon();
+    (player, runtime)
+}
+
+/// Builds one frame at `now` milliseconds.
+pub(super) fn build(
+    ui: &mut UiPresentationRuntime,
+    player: &player_state::PlayerState,
+    runtime: &crate::ui_runtime::UiRuntime,
+    now: u64,
+) {
+    ui.build(
+        player,
+        runtime,
+        now,
+        [720, 480],
+        ui::DpiScale::new(1.0).unwrap(),
+    )
+    .unwrap();
+}
+
 /// The property reaches the doll through a pack's own inventory screen, in the first frame it
 /// shows. The screen's two dolls draw beside the HUD's model.
 #[test]
@@ -292,35 +344,11 @@ fn a_pack_inventory_screen_draws_its_live_dolls_from_the_session_player() {
         doll["offset"] = json!([left, 0]);
         json!({rotation: doll})
     };
-    let screen = json!({"namespace": "crafting", "inventory_screen": {
-        "type": "screen", "controls": [doll("auto", -40), doll("gesture_x", 40)]
-    }});
     let stream = session();
     let mut ui = presentation(&stream);
-    ui.enable_json_ui_inline(crate::test_support::container_carrier())
-        .unwrap();
-    ui.gui_scale_preference = Some(3);
-    let mut player = player_state::PlayerState::new(1);
-    let mut runtime = crate::test_support::inventory_session(&mut player);
-    runtime.toggle_inventory(&mut player, None);
-    runtime.set_server_ui(Some(Arc::new(
-        crate::ui_runtime::presentation::ServerUiPack {
-            ui_layers: vec![vec![(
-                "ui/crafting.json".into(),
-                screen.to_string().into_bytes(),
-            )]],
-            ..Default::default()
-        },
-    )));
-    ui.hud.hud_frame.player_preview = ui.player_preview_icon();
-    ui.build(
-        &player,
-        &runtime,
-        0,
-        [720, 480],
-        ui::DpiScale::new(1.0).unwrap(),
-    )
-    .unwrap();
+    let (player, runtime) =
+        open_inventory(&mut ui, json!([doll("auto", -40), doll("gesture_x", 40)]));
+    build(&mut ui, &player, &runtime, 0);
     let frame = ui.publication.last_frame.as_ref().unwrap();
     let drawn: Vec<_> = frame
         .nodes

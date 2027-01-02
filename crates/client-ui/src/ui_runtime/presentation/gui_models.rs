@@ -50,6 +50,7 @@ mod tests;
 
 /// Reserved dynamic page offsets: original skin, then bounded model-source atlases.
 pub(super) const SKIN_PAGE: usize = render_model::UI_PLAYER_SKIN_PAGE_OFFSET;
+pub(super) const SELECTED_SKIN_PAGE: usize = render_model::UI_SELECTED_SKIN_PAGE_OFFSET;
 pub(super) const MODEL_PAGE: usize = render_model::UI_MODEL_ATLAS_PAGE_OFFSET;
 pub(super) const MODEL_PAGES: usize = render_model::MAX_UI_MODEL_ATLAS_PAGES;
 
@@ -713,10 +714,22 @@ impl UiPresentationRuntime {
 
     /// The whole skin texture the player's model samples.
     fn skin_icon(&self) -> Option<IconRef> {
-        let [width, height] = self.gui_models.skin.as_ref()?.dimensions();
+        self.skin_page_icon(SKIN_PAGE, self.gui_models.skin.as_ref()?)
+    }
+
+    /// The texture of the skin the menu model was built from.
+    fn menu_skin_icon(&self) -> Option<IconRef> {
+        match self.selected_skin() {
+            Some(skin) => self.skin_page_icon(SELECTED_SKIN_PAGE, skin),
+            None => self.skin_icon(),
+        }
+    }
+
+    fn skin_page_icon(&self, offset: usize, page: &UiTexturePage) -> Option<IconRef> {
+        let [width, height] = page.dimensions();
         Some(IconRef {
             color_mask: None,
-            page: (self.images.textures.dynamic_start() + SKIN_PAGE) as u16,
+            page: (self.images.textures.dynamic_start() + offset) as u16,
             uv: [0, 0, width.try_into().ok()?, height.try_into().ok()?],
             glint: false,
         })
@@ -727,7 +740,11 @@ impl UiPresentationRuntime {
         &self,
         view: player_preview::PreviewView,
     ) -> Option<player_preview::geometry::MeshSources<'_>> {
-        let skin = self.skin_icon()?;
+        let skin = if view == player_preview::PreviewView::Hud {
+            self.skin_icon()?
+        } else {
+            self.menu_skin_icon()?
+        };
         let armor = std::array::from_fn(|slot| {
             let texture = self.preview.player_preview_gear.armor[slot].as_ref()?;
             self.gui_models

@@ -40,6 +40,8 @@ mod crosshair_tests;
 #[cfg(test)]
 mod hunger_control_tests;
 #[cfg(test)]
+mod legacy_items_tests;
+#[cfg(test)]
 mod mob_effects_tests;
 
 /// Java's per-line chat background opacity.
@@ -358,7 +360,8 @@ impl UiPresentationRuntime {
             drew.view = preview_view.get();
         }
         drew.preview = player_preview;
-        if let Some(view) = drew.view {
+        if let Some(request) = drew.view {
+            let view = self.preview.hud_turn.view(request, &self.time.clock);
             self.preview.hud_preview_view = view;
             self.preview.player_preview_view = view;
         }
@@ -458,7 +461,7 @@ impl UiPresentationRuntime {
 #[derive(Default)]
 pub(in crate::ui_runtime::presentation) struct HudRendererInputs {
     preview: Option<ui::IconRef>,
-    view: Option<super::super::player_preview::PreviewView>,
+    view: Option<super::super::player_preview::PreviewRequest>,
 }
 
 #[cfg(any(test, feature = "test-support"))]

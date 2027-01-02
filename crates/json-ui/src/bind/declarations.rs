@@ -3,7 +3,7 @@
 use std::cell::RefCell;
 use std::sync::{Arc, Weak};
 
-use super::{Binding, Src, bag, spec};
+use super::{Binding, Src, bag, radio, spec};
 use crate::lru::Lru;
 use crate::tree::ResolvedControl;
 
@@ -15,6 +15,8 @@ pub(super) struct Declaration {
     pub(super) observes_scroll: bool,
     pub(super) uses_visibility: bool,
     pub(super) radio_group: bool,
+    /// A named toggle outside any radio group, which a screen may hold checked.
+    pub(super) plain_toggle: bool,
 }
 
 struct Entry {
@@ -45,8 +47,8 @@ pub(super) fn get(src: &Src) -> Arc<Declaration> {
             bags: bag::Bags::new(control),
             observes_scroll: spec::observes_scroll(control, &bindings),
             uses_visibility: bindings.iter().any(Binding::uses_visibility),
-            radio_group: control.properties.get("radio_toggle_group")
-                == Some(&serde_json::Value::Bool(true)),
+            radio_group: radio::in_group(control),
+            plain_toggle: radio::is_plain(control),
             bindings,
             diagnostics,
         });

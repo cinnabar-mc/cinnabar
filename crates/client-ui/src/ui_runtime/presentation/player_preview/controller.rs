@@ -8,7 +8,14 @@ use {
     ui::FONT_DESIGN_PIXEL_TEXELS,
 };
 
-const DRAG_DEGREES_PER_GUI_PIXEL: f32 = 1.0;
+pub(crate) const DRAG_DEGREES_PER_GUI_PIXEL: f32 = 1.0;
+
+/// How a player renderer's `rotation` says its model turns.
+pub(crate) fn rotation(
+    data: &std::collections::BTreeMap<String, serde_json::Value>,
+) -> Option<&str> {
+    data.get("rotation")?.as_str()
+}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MenuPreviewConfig {
@@ -42,8 +49,7 @@ impl MenuPreviewConfig {
         Self {
             starting_rotation: number("starting_rotation").unwrap_or(0.0) as f32,
             camera_tilt_degrees: number("camera_tilt_degrees").unwrap_or(0.0) as f32,
-            gesture_rotation: data.get("rotation").and_then(serde_json::Value::as_str)
-                == Some("gesture_x"),
+            gesture_rotation: rotation(data) == Some("gesture_x"),
             fit_to_control: false,
             idle_animation: false,
             live_player: data
@@ -176,27 +182,14 @@ impl MenuPreview {
 }
 
 impl PreviewView {
+    /// Adds the turn of a gesture, which only the views that take one show.
     pub(crate) fn with_menu_rotation(self, rotation: f32) -> Self {
         match self {
-            Self::DollLook { yaw, tilt, offset } => Self::DollLook {
-                yaw: yaw + rotation,
-                tilt,
-                offset,
-            },
-            Self::LiveDoll {
-                yaw,
-                tilt,
-                offset: Some(offset),
-            } => Self::LiveDoll {
-                yaw: yaw + rotation,
-                tilt,
-                offset: Some(offset),
-            },
-            Self::SkinSelector { yaw, tilt, offset } => Self::SkinSelector {
-                yaw: yaw + rotation,
-                tilt,
-                offset,
-            },
+            Self::DollLook { .. }
+            | Self::SkinSelector { .. }
+            | Self::LiveDoll {
+                offset: Some(_), ..
+            } => self.turned(rotation),
             _ => self,
         }
     }

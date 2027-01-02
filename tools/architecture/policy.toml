@@ -1741,16 +1741,6 @@ literal = "banner"
 reason = "Generated bridge messaging artwork marker, checked against contract.json by bridgegen."
 
 [[identifier_literal_exceptions]]
-path = "crates/client-ui/src/ui_runtime/presentation/forms/preview_renderer.rs"
-literal = "rotation"
-reason = "JSON-UI renderer property key, not an actor identity."
-
-[[identifier_literal_exceptions]]
-path = "crates/client-ui/src/ui_runtime/presentation/player_preview/controller.rs"
-literal = "rotation"
-reason = "JSON-UI renderer property key, not an actor identity."
-
-[[identifier_literal_exceptions]]
 path = "crates/experience-runtime/src/callback.rs"
 literal = "minecraft:air"
 reason = "Experience protocol sentinel for an empty block or inventory cell."

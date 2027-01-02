@@ -429,10 +429,13 @@ pub(crate) fn prepare_ui_runtime(
     // frame reads when it draws the model.
     let live = presentation.bypass_change_detection();
     live.begin_live_capture();
-    // A screen's live renderer draws the same animated actor as the HUD doll. A container screen
-    // or a pack's HUD may show its own from this very frame, so neither waits for a drawn one.
+    let form_model = !menu_visible && live.form_may_draw_player_model(&runtime);
+    // A screen's live renderer draws the same animated actor as the HUD doll. A container screen,
+    // a server form or a pack's HUD may show its own from this very frame, so none waits for a
+    // drawn one.
     if hud_doll
         || runtime.emotes().is_open()
+        || form_model
         || (!menu_visible && (runtime.inventory_open() || live.hud_may_draw_player_model()))
     {
         live.set_cosmetic_motion(hand_rig.cosmetic_motion());
@@ -494,7 +497,11 @@ pub(crate) fn prepare_ui_runtime(
         ready: preview_ready,
         skin,
         pose,
-        shown: runtime.inventory_open() || menu_visible || hud_doll || runtime.emotes().is_open(),
+        shown: runtime.inventory_open()
+            || menu_visible
+            || hud_doll
+            || form_model
+            || runtime.emotes().is_open(),
         hands: first_person && !hide_hand && !hand_rig.hand_is_active() && !java_held_item,
     };
     client_shell::ui_resources::update(&mut runtime, |runtime| {

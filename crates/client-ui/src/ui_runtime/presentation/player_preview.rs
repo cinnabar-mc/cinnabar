@@ -22,8 +22,10 @@ pub(super) mod hats;
 pub(super) mod model;
 pub(super) mod selection;
 mod skin;
+mod turn;
 mod view;
 pub use cape::render_cape_thumbnail;
+pub(crate) use controller::DRAG_DEGREES_PER_GUI_PIXEL;
 pub use controller::MenuPreviewConfig;
 pub use equipment::{
     PreviewEquipment, PreviewHandItem, PreviewHeldModel, PreviewHeldPlacement, PreviewTexture,
@@ -32,6 +34,7 @@ pub use model::render_skin_thumbnail;
 use render_model::{ActorVertex, standard_biped_overlay_vertices, standard_biped_vertices};
 pub use selection::PreviewEquipmentOwner;
 pub use skin::local_preview_skin;
+pub(crate) use turn::{AutoTurn, PreviewRequest};
 pub use view::PreviewView;
 
 impl UiPresentationRuntime {

@@ -447,3 +447,73 @@ fn survival_rows_are_reused_until_what_a_row_shows_changes() {
     assert!(!Arc::ptr_eq(&first, cache.as_ref().unwrap().rows()));
     assert_ne!(background(&cache), craftable);
 }
+
+/// Packs from before the texture binding pick a row's art by number, as the vanilla
+/// `crafting.cell_image_recipe_*` controls do. Without one every row drew as missing.
+#[test]
+fn rows_number_their_background_as_the_vanilla_cell_controls_do() {
+    let numbered = |player: &player_state::PlayerState, runtime: &UiRuntime| {
+        let mut cache = None;
+        book_data(
+            &ContainerAuthority::new(player, runtime),
+            &mut DataSource::new(),
+            &container_frame(&HudFrame::default()),
+            &mut Vec::new(),
+            true,
+            &mut cache,
+        );
+        let rows = Arc::clone(cache.as_ref().unwrap().rows());
+        rows.iter()
+            .map(|row| {
+                let text = |name: &str| match row.values.get(name) {
+                    Some(json_ui::Scalar::Text(text)) => {
+                        text.rsplit('/').next().unwrap().to_owned()
+                    }
+                    Some(json_ui::Scalar::Int(index)) => index.to_string(),
+                    other => format!("{other:?}"),
+                };
+                let texture = text("#container_item_background_texture");
+                (texture, text("#container_item_background"))
+            })
+            .collect::<std::collections::BTreeSet<_>>()
+    };
+    let expected = |pairs: &[(&str, &str)]| {
+        pairs
+            .iter()
+            .map(|(texture, index)| ((*texture).to_owned(), (*index).to_owned()))
+            .collect::<std::collections::BTreeSet<_>>()
+    };
+    let (mut player, mut runtime) = survival_book(4, 16);
+    assert_eq!(
+        numbered(&player, &runtime),
+        expected(&[("recipe_book_item_bg", "0")])
+    );
+    set_logs(&mut player, &mut runtime, 0);
+    assert_eq!(
+        numbered(&player, &runtime),
+        expected(&[("recipe_book_red_button", "5")])
+    );
+    let mut player = player_state::PlayerState::new(1);
+    let mut runtime = crate::test_support::creative_with(&mut player, 48);
+    // Only an item the session knows heads a group; the fixture folds one and unfolds another.
+    runtime
+        .inventory_ledger_mut(&mut player)
+        .apply_registry(&protocol::ItemRegistryEvent {
+            entries: protocol::vanilla_item_registry(),
+        });
+    runtime.perform_pointer_action(
+        &mut player,
+        crate::ui_runtime::inventory_drag::PointerAction::Click(
+            ui_screens::container_actions::InventoryCellHit::CreativeTab(0),
+        ),
+    );
+    assert_eq!(
+        numbered(&player, &runtime),
+        expected(&[
+            ("recipe_book_item_bg", "0"),
+            ("recipe_book_light_button", "1"),
+            ("recipe_book_dark_button_pressed", "2"),
+            ("recipe_book_dark_button", "3"),
+        ])
+    );
+}
