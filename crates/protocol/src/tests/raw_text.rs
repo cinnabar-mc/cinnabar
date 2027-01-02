@@ -508,6 +508,172 @@ fn resolver_substitutes_scores_translations_and_skips_selectors() {
 }
 
 #[test]
+fn marked_rawtext_translation_keys_localize_formatting_and_arguments() {
+    use std::sync::Arc;
+
+    let translate =
+        |key: &str| (key == "multiplayer.player.joined").then(|| Arc::from("%s joined the game"));
+    let resolver = protocol::RawTextResolver {
+        reader_name: "Reader",
+        translate: &translate,
+        score: &|_, _| None,
+        selector: &|_| None,
+    };
+    let document = parse_raw_text(
+        r#"{"rawtext":[{"translate":"§e%multiplayer.player.joined","with":{"rawtext":[{"text":"ThirteenALJ"}]}}]}"#,
+    )
+    .unwrap();
+    let resolved = document.resolve(&resolver);
+    assert_eq!(resolved.text, "§eThirteenALJ joined the game");
+    assert_eq!(resolved.unknown_translations, 0);
+
+    let unknown =
+        parse_raw_text(r#"{"rawtext":[{"translate":"§e%missing.player.joined"}]}"#).unwrap();
+    let resolved = unknown.resolve(&resolver);
+    assert_eq!(resolved.text, "§e%missing.player.joined");
+    assert_eq!(resolved.unknown_translations, 1);
+}
+
+#[test]
+fn marked_rawtext_translation_keys_stream_within_the_output_budget() {
+    use std::sync::Arc;
+
+    let document = parse_raw_text(&format!(
+        r#"{{"rawtext":[{{"translate":"{}"}}]}}"#,
+        "%k ".repeat(5_000)
+    ))
+    .unwrap();
+    let expanded: Arc<str> = "a".repeat(1024 * 1024).into();
+    let translate = |key: &str| (key == "k").then(|| Arc::clone(&expanded));
+    let resolver = protocol::RawTextResolver {
+        reader_name: "Reader",
+        translate: &translate,
+        score: &|_, _| None,
+        selector: &|_| None,
+    };
+    let (resolved, allocations) = test_alloc::measure(|| document.resolve(&resolver));
+    assert_eq!(resolved.text.len(), MAX_RAW_TEXT_OUTPUT_BYTES);
+    assert!(resolved.truncated);
+    assert_eq!(resolved.unknown_translations, 0);
+    assert!(
+        allocations.bytes <= MAX_RAW_TEXT_OUTPUT_BYTES * 8,
+        "{allocations:?}"
+    );
+}
+
+#[test]
+fn marked_rawtext_translation_keys_keep_output_within_the_expansion_budget() {
+    use std::sync::Arc;
+
+    let document = parse_raw_text(&format!(
+        r#"{{"rawtext":[{{"translate":"{}"}}]}}"#,
+        "%k ".repeat(5_000)
+    ))
+    .unwrap();
+    let template: Arc<str> = "%s".repeat(512).into();
+    let translate = |key: &str| (key == "k").then(|| Arc::clone(&template));
+    let resolved = document.resolve(&protocol::RawTextResolver {
+        reader_name: "Reader",
+        translate: &translate,
+        score: &|_, _| None,
+        selector: &|_| None,
+    });
+    assert_eq!(resolved.text, " ".repeat(5_000));
+    assert!(!resolved.truncated);
+    assert_eq!(resolved.unknown_translations, 0);
+}
+
+#[test]
+fn marked_rawtext_translation_keys_bound_empty_substitution_work() {
+    use std::cell::Cell;
+    use std::sync::Arc;
+
+    let document = parse_raw_text(&format!(
+        r#"{{"rawtext":[{{"translate":"{}"}}]}}"#,
+        "%k ".repeat(5_000)
+    ))
+    .unwrap();
+    let template: Arc<str> = "%s".repeat(4_096).into();
+    let lookups = Cell::new(0);
+    let translate = |key: &str| {
+        (key == "k").then(|| {
+            lookups.set(lookups.get() + 1);
+            Arc::clone(&template)
+        })
+    };
+    let resolved = document.resolve(&protocol::RawTextResolver {
+        reader_name: "Reader",
+        translate: &translate,
+        score: &|_, _| None,
+        selector: &|_| None,
+    });
+    let allowance = 2 * protocol::MAX_FORM_TEXT_EXPANSION_BYTES;
+    let max_tokens = allowance.div_ceil(8_193) + 3;
+    assert!(lookups.get() <= max_tokens, "{} lookups", lookups.get());
+    assert!(resolved.truncated);
+    assert_eq!(resolved.text, " ".repeat(allowance / 8_193));
+    assert_eq!(resolved.unknown_translations, 0);
+}
+
+#[test]
+fn marked_rawtext_translation_keeps_literals_when_lookahead_truncates() {
+    use std::sync::Arc;
+
+    let key = format!("%head {}", "%k ".repeat(4_200));
+    let document = parse_raw_text(&format!(
+        r#"{{"rawtext":[{{"translate":"{key}","with":[""]}}]}}"#
+    ))
+    .unwrap();
+    let head: Arc<str> = "%.xf %1".into();
+    let k: Arc<str> = "%1".repeat(4_096).into();
+    let translate = |key: &str| match key {
+        "head" => Some(Arc::clone(&head)),
+        "k" => Some(Arc::clone(&k)),
+        _ => None,
+    };
+    let resolved = document.resolve(&protocol::RawTextResolver {
+        reader_name: "Reader",
+        translate: &translate,
+        score: &|_, _| None,
+        selector: &|_| None,
+    });
+    assert_eq!(resolved.text, "%.xf ");
+    assert!(resolved.truncated);
+    assert_eq!(resolved.unknown_translations, 0);
+}
+
+#[test]
+fn marked_rawtext_translation_reserves_arguments_seen_by_lookahead() {
+    use std::sync::Arc;
+
+    let key = format!("{}%tail", "%k ".repeat(2_049));
+    let document = parse_raw_text(&format!(
+        r#"{{"rawtext":[{{"translate":"{key}","with":["","B"]}}]}}"#
+    ))
+    .unwrap();
+    let k: Arc<str> = "%1".repeat(4_096).into();
+    let tail: Arc<str> = "%s".into();
+    let translate = |key: &str| match key {
+        "k" => Some(Arc::clone(&k)),
+        "tail" => Some(Arc::clone(&tail)),
+        _ => None,
+    };
+    let resolved = document.resolve(&protocol::RawTextResolver {
+        reader_name: "Reader",
+        translate: &translate,
+        score: &|_, _| None,
+        selector: &|_| None,
+    });
+    assert!(
+        resolved.text.starts_with('B'),
+        "{}",
+        &resolved.text[..16.min(resolved.text.len())]
+    );
+    assert!(resolved.truncated);
+    assert_eq!(resolved.unknown_translations, 0);
+}
+
+#[test]
 fn resolver_output_is_bounded_and_missing_scores_degrade_to_empty_counted_text() {
     use std::sync::Arc;
 

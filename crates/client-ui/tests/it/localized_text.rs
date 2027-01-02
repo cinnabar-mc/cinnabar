@@ -237,3 +237,49 @@ fn large_server_translation_streams_through_text_and_death_consumers() {
         assert_eq!(runtime.death_reason(), expected);
     }
 }
+
+#[test]
+fn rawtext_join_and_leave_keys_localize_with_formatting_and_marker() {
+    let entries = [
+        ("multiplayer.player.joined", "%s joined the game"),
+        ("multiplayer.player.left", "%s left the game"),
+    ]
+    .map(|(key, value)| assets::LangEntry {
+        key: key.into(),
+        value: value.into(),
+    });
+    let bytes = assets::encode_lang_catalog([9; 32], [10; 32], &entries).unwrap();
+    let mut player_runtime = player_state::PlayerState::new(1);
+    let mut runtime = UiRuntime::new(1);
+    runtime.set_lang_catalog(Arc::new(
+        assets::RuntimeLangCatalog::decode(&bytes).unwrap(),
+    ));
+    for (sequence, (json, expected)) in [
+        (
+            r#"{"rawtext":[{"translate":"§e%multiplayer.player.joined","with":{"rawtext":[{"text":"ThirteenALJ"}]}}]}"#,
+            "§eThirteenALJ joined the game",
+        ),
+        (
+            r#"{"rawtext":[{"translate":"§e%multiplayer.player.left","with":{"rawtext":[{"text":"Ukraine 9895"}]}}]}"#,
+            "§eUkraine 9895 left the game",
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        runtime
+            .apply(
+                &mut player_runtime,
+                envelope(
+                    1,
+                    sequence as u64 + 1,
+                    raw_text_event(json),
+                ),
+            )
+            .unwrap();
+        assert_eq!(
+            runtime.chat().messages().back().unwrap().message.as_ref(),
+            expected
+        );
+    }
+}
