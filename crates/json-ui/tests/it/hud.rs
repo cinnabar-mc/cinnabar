@@ -193,11 +193,16 @@ fn catalog_for(dir: &Path) -> Catalog {
 }
 
 fn render_full(model: &HudModel, java: bool) -> Option<json_ui::ScreenRender> {
-    render_in(model, java, &hud_context(&Context::desktop()))
+    render_in(model, java, &hud_context(&Context::desktop()), None)
 }
 
-/// The HUD screen under `context`, over the built-in pack when `java` is set.
-fn render_in(model: &HudModel, java: bool, context: &Context) -> Option<json_ui::ScreenRender> {
+/// The HUD screen under `context`, with an optional pack patch above the built-in layers.
+fn render_in(
+    model: &HudModel,
+    java: bool,
+    context: &Context,
+    patch: Option<&[u8]>,
+) -> Option<json_ui::ScreenRender> {
     let dir = pack()?;
     let mut catalog = catalog_for(&dir);
     if java {
@@ -210,6 +215,9 @@ fn render_in(model: &HudModel, java: bool, context: &Context) -> Option<json_ui:
         );
         let notes = &catalog.diagnostics()[before..];
         assert!(notes.is_empty(), "java pack diagnostics: {notes:?}");
+    }
+    if let Some(patch) = patch {
+        catalog.apply_pack([("ui/hud_screen.json", patch)]);
     }
     let textures = PackTextures::new(dir);
     let env = LayoutEnv {
@@ -629,7 +637,7 @@ fn bedrock_hotbar_flag_raises_the_java_hud_to_the_vanilla_hotbar() {
     let (Some(vanilla), Some(flush), Some(raised)) = (
         render_with(&model(), false),
         render_with(&model(), true),
-        render_in(&model(), true, &raised_context),
+        render_in(&model(), true, &raised_context, None),
     ) else {
         return;
     };
@@ -695,7 +703,7 @@ fn touch_inventory_button_widens_the_java_status_rows_and_bars() {
     let context = hud_context(&Context::desktop()).with_flag("cinnabar_touch_hotbar", true);
     let (Some(plain), Some(touch)) = (
         render_with(&model(), true),
-        render_in(&touch_model, true, &context),
+        render_in(&touch_model, true, &context, None),
     ) else {
         return;
     };
@@ -711,21 +719,60 @@ fn touch_inventory_button_widens_the_java_status_rows_and_bars() {
         x(&touch, "hunger_renderer"),
         x(&plain, "hunger_renderer") + 10.0
     );
-    // The bar paints in slices; its extent is their union.
-    let bar = |nodes: &[DrawNode]| {
-        let slices = || {
-            named(nodes, "empty_progress_bar")
-                .into_iter()
-                .filter(|node| node.dest.y > 200.0)
-        };
-        let left = slices().map(|node| node.dest.x).fold(f64::MAX, f64::min);
-        let right = slices()
-            .map(|node| node.dest.x + node.dest.w)
-            .fold(f64::MIN, f64::max);
-        [left, right - left]
+    assert_eq!(xp_bar(&plain), [149.0, 182.0]);
+    assert_eq!(xp_bar(&touch), [139.0, 202.0]);
+}
+
+/// Left edge and width of the XP bar's slices, excluding the boss bar.
+fn xp_bar(nodes: &[DrawNode]) -> [f64; 2] {
+    let slices = || {
+        named(nodes, "empty_progress_bar")
+            .into_iter()
+            .filter(|node| node.dest.y > 200.0)
     };
-    assert_eq!(bar(&plain), [149.0, 182.0]);
-    assert_eq!(bar(&touch), [139.0, 202.0]);
+    let left = slices().map(|node| node.dest.x).fold(f64::MAX, f64::min);
+    let right = slices()
+        .map(|node| node.dest.x + node.dest.w)
+        .fold(f64::MIN, f64::max);
+    [left, right - left]
+}
+
+#[test]
+fn touch_pack_without_inventory_button_aligns_status_and_xp_with_nine_slots() {
+    let patch = br#"{
+        "namespace": "hud",
+        "centered_gui_elements_at_bottom_middle_touch": { "ignored": true },
+        "centered_gui_elements_at_bottom_middle": { "bindings": [] },
+        "hotbar_elipses_panel_right_content": { "ignored": true }
+    }"#;
+    let mut touch = model();
+    touch.touch_inventory = true;
+    let context = hud_context(&Context::desktop()).with_flag("cinnabar_touch_hotbar", true);
+    for name in [None, Some("A selected item wider than the hotbar")] {
+        touch.item_name = name.map(|text| Timed {
+            text: text.into(),
+            born: 0.0,
+        });
+        let Some(render) = render_in(&touch, true, &context, Some(patch)) else {
+            return;
+        };
+        let nodes = &render.nodes;
+        let x = |renderer| custom(nodes, renderer)[0].dest.x;
+        assert_eq!(x("hotbar_slots_renderer"), 150.0, "nine centered slots");
+        let left = named(nodes, "start_cap_image")[0].dest.x;
+        let right = named(nodes, "end_cap_image")
+            .into_iter()
+            .map(|node| node.dest.x + node.dest.w)
+            .reduce(f64::max)
+            .expect("right hotbar edge");
+        assert_eq!(xp_bar(nodes), [left, right - left], "{name:?}");
+        assert_eq!(x("heart_renderer"), left);
+        assert_eq!(x("armor_renderer"), left);
+        assert_eq!(x("hunger_renderer"), right - 1.0);
+        if let Some(name) = name {
+            assert!(text_node(nodes, name).dest.w > right - left);
+        }
+    }
 }
 
 // The tip text rides its own `hud_tip_text` slot: it draws beside, not over, the

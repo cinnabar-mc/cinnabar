@@ -147,9 +147,9 @@ closes_when = "Both import."
 [[gap]]
 id = "platform-hud-touch-width"
 kind = "unverified"
-paths = ["crates/client-ui/src/ui_runtime/presentation/hud_layout/status_rows.rs"]
-summary = "Status rows beside the touch utility dropdown use the full hotbar width, without a native touch frame."
-closes_when = "A phone frame matches."
+paths = ["assets/java-hud/ui/hud_screen.json", "crates/client-ui/src/ui_runtime/presentation/hud_layout/status_rows.rs"]
+summary = "Touch status rows and the XP bar lack matched phone captures with the inventory button visible and with a pack that removes it."
+closes_when = "Phone captures confirm alignment with both hotbar widths."
 
 # Local worlds
 [[gap]]

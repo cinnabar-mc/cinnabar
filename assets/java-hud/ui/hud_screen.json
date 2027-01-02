@@ -23,7 +23,7 @@
         "requires": "$cinnabar_bedrock_hotbar",
         "$cinnabar_hotbar_lift": "$cinnabar_bedrock_hotbar_lift"
       },
-      // As vanilla's touch layout does, the status rows and bars span the inventory button too.
+      // Measure the hotbar with the inventory button only when the pack leaves it visible.
       {
         "requires": "$cinnabar_touch_hotbar",
         "$cinnabar_bottom_width": "$cinnabar_touch_hotbar_width"
@@ -99,15 +99,22 @@
       { "hotbar_panel@hud.hotbar_panel": {} },
       { "java_offhand@hud.java_offhand_slot": {} },
       {
-        "item_text_factory": {
-          "type": "factory",
-          "size": [ "100%", 0 ],
-          "anchor_from": "bottom_middle",
-          "anchor_to": "bottom_middle",
-          "control_ids": {
-            "item_text": "@hud.java_item_name_text",
-            "jukebox_text": "@hud.jukebox_popup_text"
-          }
+        // The factory creates siblings. A nine-slot parent keeps long labels from widening
+        // the status rows and gives them a baseline width when the hotbar is hidden.
+        "item_text_panel": {
+          "type": "panel",
+          "size": [ "$cinnabar_hotbar_width", "100%" ],
+          "controls": [
+            {
+              "item_text_factory": {
+                "type": "factory",
+                "control_ids": {
+                  "item_text": "@hud.java_item_name_text",
+                  "jukebox_text": "@hud.jukebox_popup_text"
+                }
+              }
+            }
+          ]
         }
       }
     ],
@@ -285,9 +292,8 @@
     "$durability_bar_offset": [ 0.5, 5.5 ]
   },
 
-  // Factory creations are siblings of the factory, so its offset does not
-  // position them. Keep the hotbar clearance on the spawned item root; the
-  // native template still owns centering, text binding and fade animations.
+  // Keep the hotbar clearance on the spawned item root. The native template
+  // still owns centering, text binding and fade animations.
   "java_item_name_text@hud.item_name_text_root": {
     "$cinnabar_item_name_y": -36,
     "variables": [

@@ -13,12 +13,11 @@ pub struct HudPlacement {
     /// The hotbar, everything stacked on it, and the chat raised to vanilla Bedrock's hotbar
     /// height rather than flush with the bottom edge as in Java.
     pub bedrock_hotbar: bool,
-    /// The hotbar ends in the touch inventory button, so the status rows and bars stacked on it
-    /// span that button too.
+    /// Touch controls are enabled. The pack decides whether the inventory button takes space.
     pub touch_hotbar: bool,
 }
 
-/// The pack flag set while the hotbar ends in the touch inventory button.
+/// The pack flag for the touch layout.
 const TOUCH_HOTBAR_FLAG: &str = "cinnabar_touch_hotbar";
 
 impl HudPlacement {
@@ -42,13 +41,13 @@ impl HudPlacement {
         }
     }
 
-    /// This placement with the hotbar ending, or not, in the touch inventory button.
+    /// Selects the touch layout independently of the video settings.
     pub const fn with_touch_hotbar(mut self, touch_hotbar: bool) -> Self {
         self.touch_hotbar = touch_hotbar;
         self
     }
 
-    /// The placement `options` selects, without the touch inventory button.
+    /// The placement `options` selects before applying touch controls.
     pub fn from_settings(options: &SettingsOptions) -> Self {
         Self::new(
             options.chat_at_top(),
