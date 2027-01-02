@@ -82,6 +82,45 @@ fn stack_lore_follows_its_name_in_the_hover_text() {
     );
 }
 
+// Server packs carry page data in the trim of a menu item: it has no formatting codes and no tooltip.
+#[test]
+fn cells_answer_the_trim_material_as_the_item_carries_it() {
+    let names = Default::default();
+    let mut icons = Vec::new();
+    let mut cells = Cells {
+        names: &names,
+        facts: &inventory::SessionItemFacts::default(),
+        icons: &mut icons,
+    };
+    let mut material = |material: Option<&str>| {
+        let extra_data = material.map_or_else(Default::default, |material| {
+            protocol::apply_item_trim(
+                &[],
+                &render_api::ItemTrim {
+                    material: material.into(),
+                    pattern: "coast".into(),
+                },
+            )
+            .unwrap()
+        });
+        let stack = NetworkItemStack {
+            network_id: 1,
+            count: 1,
+            extra_data,
+            ..NetworkItemStack::empty()
+        };
+        cells.cell(Some(&stack), None, None).values["#armor_trim_material"].clone()
+    };
+    for text in ["quartz", "page 3 of 8"] {
+        assert_eq!(material(Some(text)), json_ui::Scalar::Text(text.to_owned()));
+    }
+    assert_eq!(material(None), json_ui::Scalar::Text(String::new()));
+    assert_eq!(
+        cells.cell(None, None, None).values["#armor_trim_material"],
+        json_ui::Scalar::Text(String::new()),
+    );
+}
+
 // Plutonium's market pack pads `price` to 20 bytes and `count` to 6 in one custom name, then cuts
 // them out of the hover text by byte offset, counting the six bytes before the name.
 #[test]
