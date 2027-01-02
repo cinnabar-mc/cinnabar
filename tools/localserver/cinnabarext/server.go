@@ -49,7 +49,8 @@ type Config struct {
 	// AllowedCapabilities rejects bundles requesting capabilities outside this set; nil allows all implemented capabilities.
 	AllowedCapabilities *Permissions
 	// DeliveryURL is the public HTTPS directory clients download bundles from, each served as
-	// BundleName, for example https://mods.example.com/bundles. Empty offers bundles only to
+	// BundleName, for example https://mods.example.com/bundles. Its host is a name, not an IP
+	// address. Empty offers bundles only to
 	// clients that already hold them.
 	DeliveryURL string
 	// MediaOrigins are canonical HTTPS origins added to the offer for media descriptor URLs.
@@ -229,15 +230,28 @@ func BundleName(b Bundle) string {
 	return b.Digest + bundleSuffix
 }
 
-// deliveryOrigin is the origin of a delivery directory, in the form the client compares.
+// deliveryOrigin is the origin of a delivery directory as the client writes it: lower case and
+// without the default port. It takes a host name only, since clients refuse private addresses. Its
+// errors leave the URL out, which may hold credentials.
 func deliveryOrigin(directory string) (string, error) {
 	u, err := url.Parse(directory)
-	if err != nil || u.Scheme != "https" || u.User != nil || u.RawQuery != "" || u.ForceQuery ||
-		strings.Contains(directory, "#") || !canonicalHost(u.Hostname()) || u.Port() == "443" ||
-		strings.HasSuffix(u.Host, ":") || u.Host != strings.ToLower(u.Host) {
-		return "", fmt.Errorf("delivery URL %q is not an HTTPS directory such as https://mods.example.com/bundles", directory)
+	if err != nil || u.Scheme != "https" || u.User != nil || strings.ContainsAny(directory, "?#") {
+		return "", errors.New("the delivery URL is not an HTTPS directory such as https://mods.example.com/bundles")
 	}
-	return "https://" + u.Host, nil
+	host := strings.ToLower(u.Hostname())
+	if _, err := netip.ParseAddr(host); err == nil || !canonicalHost(host) {
+		return "", errors.New("the delivery URL needs a host name such as mods.example.com")
+	}
+	port := uint64(443)
+	if u.Port() != "" {
+		if port, err = strconv.ParseUint(u.Port(), 10, 16); err != nil || port == 0 {
+			return "", errors.New("the delivery URL has an invalid port")
+		}
+	}
+	if port == 443 {
+		return "https://" + host, nil
+	}
+	return "https://" + host + ":" + strconv.FormatUint(port, 10), nil
 }
 
 // checkAudience accepts host:port only in the form the client canonicalizes an address to: a

@@ -169,18 +169,49 @@ func TestNewServerOffersMediaOriginsAndSurfaceMemory(t *testing.T) {
 	}
 }
 
-// A delivery directory names every package by its digest and puts only its origin in the scope.
+// A delivery directory names every package by its digest, and the scope holds its origin as the
+// client writes it.
 func TestNewServerOffersTheDeliveryDirectory(t *testing.T) {
-	for _, directory := range []string{"https://mods.example.com:8443/a/b", "https://mods.example.com:8443/a/b/"} {
-		s, _ := testServer(t, func(cfg *Config) { cfg.DeliveryURL = directory })
+	for _, c := range []struct{ directory, origin string }{
+		{"https://mods.example.com", "https://mods.example.com"},
+		{"https://mods.example.com:8443/a/b", "https://mods.example.com:8443"},
+		{"https://mods.example.com:8443/a/b/", "https://mods.example.com:8443"},
+		{"https://mods.example.com:443/a", "https://mods.example.com"},
+		{"https://Mods.Example.com:08443/a", "https://mods.example.com:8443"},
+	} {
+		s, _ := testServer(t, func(cfg *Config) { cfg.DeliveryURL = c.directory })
 		offer, _ := markerOffer(t, s.Marker())
-		if want := []string{"https://mods.example.com:8443"}; !slices.Equal(offer.Scope.Origins, want) {
-			t.Errorf("%s: origins %v, want %v", directory, offer.Scope.Origins, want)
+		if !slices.Equal(offer.Scope.Origins, []string{c.origin}) {
+			t.Errorf("%s: origins %v, want %s", c.directory, offer.Scope.Origins, c.origin)
 		}
 		for _, p := range offer.Packages {
-			if want := "https://mods.example.com:8443/a/b/" + p.Digest + ".cxb"; p.URL != want {
-				t.Errorf("%s: package URL %s, want %s", directory, p.URL, want)
+			if want := strings.TrimSuffix(c.directory, "/") + "/" + p.Digest + ".cxb"; p.URL != want {
+				t.Errorf("%s: package URL %s, want %s", c.directory, p.URL, want)
 			}
+		}
+	}
+}
+
+// Startup refuses a delivery URL the client would refuse, without repeating it: it may hold
+// credentials.
+func TestNewServerRejectsDeliveryURLs(t *testing.T) {
+	for _, c := range []struct{ directory, reason string }{
+		{"http://mods.example.com", "HTTPS directory"},
+		{"https://a:secret@mods.example.com", "HTTPS directory"},
+		{"https://mods.example.com/?key=secret", "HTTPS directory"},
+		{"https://mods.example.com/#secret", "HTTPS directory"},
+		{"https:///secret", "host name"},
+		{"https://192.168.1.2/secret", "host name"},
+		{"https://[2001:db8::1]/secret", "host name"},
+		{"https://mods.example.com:0/secret", "invalid port"},
+		{"https://mods.example.com:65536/secret", "invalid port"},
+		{"https://mods.example.com/secret" + strings.Repeat("a", MaxURLBytes), "over the client's"},
+	} {
+		cfg, _ := testConfig(t)
+		cfg.DeliveryURL = c.directory
+		_, err := New(cfg)
+		if err == nil || !strings.Contains(err.Error(), c.reason) || strings.Contains(err.Error(), "secret") {
+			t.Errorf("%.60s: error %v, want %q", c.directory, err, c.reason)
 		}
 	}
 }
@@ -205,16 +236,6 @@ func TestNewServerRejects(t *testing.T) {
 		{"no bundles", func(cfg *Config) { cfg.Bundles = nil }},
 		{"too many bundles", tooMany},
 		{"a bundle twice", func(cfg *Config) { cfg.Bundles = append(cfg.Bundles, cfg.Bundles[0]) }},
-		{"a delivery URL over HTTP", func(cfg *Config) { cfg.DeliveryURL = "http://mods.example.com" }},
-		{"a delivery URL without a host", func(cfg *Config) { cfg.DeliveryURL = "https:///bundles" }},
-		{"a delivery URL in upper case", func(cfg *Config) { cfg.DeliveryURL = "https://Mods.example.com" }},
-		{"a delivery URL with the default port", func(cfg *Config) { cfg.DeliveryURL = "https://mods.example.com:443" }},
-		{"a delivery URL with credentials", func(cfg *Config) { cfg.DeliveryURL = "https://a:b@mods.example.com" }},
-		{"a delivery URL with a query", func(cfg *Config) { cfg.DeliveryURL = "https://mods.example.com/?a=b" }},
-		{"a delivery URL with a fragment", func(cfg *Config) { cfg.DeliveryURL = "https://mods.example.com/#a" }},
-		{"a delivery URL too long for the client", func(cfg *Config) {
-			cfg.DeliveryURL = "https://mods.example.com/" + strings.Repeat("a", MaxURLBytes)
-		}},
 		{"no key", func(cfg *Config) { cfg.Key = nil }},
 	} {
 		t.Run(c.name, func(t *testing.T) {
