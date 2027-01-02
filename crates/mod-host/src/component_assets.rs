@@ -1,6 +1,6 @@
 //! Optional static presentation data admitted separately from executable component bytes.
 
-use crate::{MAX_COMPONENT_BYTES, MAX_COMPONENT_SOURCE_BYTES};
+use crate::{MAX_COMPONENT_BYTES, MAX_COMPONENT_SOURCE_BYTES, package::Package};
 use anyhow::{Context, Result, bail, ensure};
 use std::{borrow::Cow, collections::BTreeSet, io::Read, sync::Arc};
 use ui::mod_panel::{PanelBundle, ValidPanelBundle};
@@ -13,6 +13,15 @@ pub(super) struct ComponentAssets<'a> {
     pub(super) logo: Option<Arc<[u8]>>,
     pub(super) title: Option<Arc<str>>,
     pub(super) notices: Option<Arc<str>>,
+    /// The verified package a single-file mod carries beside its own code.
+    pub(super) package: Option<Package>,
+}
+
+/// Admitted sections whose contents have not been read.
+#[derive(Default)]
+struct Unread<'a> {
+    panel: Option<PanelSection<'a>>,
+    package: Option<&'a [u8]>,
 }
 
 /// Accounts for each recognized section's ID and two bounded u32 lengths without accepting
@@ -42,20 +51,24 @@ impl<'a> ComponentAssets<'a> {
 
     /// Reads and validates every asset, leaving only the other sections for compilation.
     pub(super) fn read(bytes: &'a [u8]) -> Result<Self> {
-        let (mut assets, panel) = Self::scan(bytes)?;
-        assets.panel_bundle = panel.map(PanelSection::validated).transpose()?;
+        let (mut assets, unread) = Self::scan(bytes)?;
+        assets.panel_bundle = unread.panel.map(PanelSection::validated).transpose()?;
+        assets.package = unread
+            .package
+            .map(|section| Package::read_embedded(section, &assets.executable))
+            .transpose()?;
         Ok(assets)
     }
 
-    /// Returns the bytes to compile, without reading an embedded panel bundle's contents.
+    /// Returns the bytes to compile, without reading an embedded panel bundle or package.
     pub(super) fn executable(bytes: &'a [u8]) -> Result<Cow<'a, [u8]>> {
         Ok(Self::scan(bytes)?.0.executable)
     }
 
     /// Validates singleton top-level assets and excludes only those sections from compilation.
     /// Unknown custom sections remain executable metadata subject to the original byte ceiling.
-    /// A panel bundle is returned unread.
-    fn scan(bytes: &'a [u8]) -> Result<(Self, Option<PanelSection<'a>>)> {
+    /// A panel bundle and a package are returned unread.
+    fn scan(bytes: &'a [u8]) -> Result<(Self, Unread<'a>)> {
         ensure!(
             bytes.len() <= MAX_COMPONENT_SOURCE_BYTES,
             "component source exceeds byte limit"
@@ -67,6 +80,7 @@ impl<'a> ComponentAssets<'a> {
             logo: None,
             title: None,
             notices: None,
+            package: None,
         };
         // Wasmtime also accepts developer WAT fixtures. They have no binary asset sections.
         if !bytes.starts_with(b"\0asm") {
@@ -74,9 +88,9 @@ impl<'a> ComponentAssets<'a> {
                 bytes.len() <= MAX_COMPONENT_BYTES,
                 "component exceeds byte limit"
             );
-            return Ok((assets, None));
+            return Ok((assets, Unread::default()));
         }
-        let mut panel = None;
+        let mut unread = Unread::default();
         let mut depth = 0usize;
         let mut component = false;
         let mut removed = BTreeSet::new();
@@ -109,12 +123,12 @@ impl<'a> ComponentAssets<'a> {
                     if name == mod_api::PANEL_BUNDLE_SECTION
                         || name == mod_api::COMPRESSED_PANEL_BUNDLE_SECTION
                     {
-                        ensure!(panel.is_none(), "duplicate embedded panel bundle");
+                        ensure!(unread.panel.is_none(), "duplicate embedded panel bundle");
                         ensure!(
                             data.len() <= ui::mod_panel::MAX_PANEL_BUNDLE_BYTES,
                             "embedded panel bundle exceeds byte limit"
                         );
-                        panel = Some(PanelSection {
+                        unread.panel = Some(PanelSection {
                             compressed: name == mod_api::COMPRESSED_PANEL_BUNDLE_SECTION,
                             data,
                         });
@@ -144,6 +158,10 @@ impl<'a> ComponentAssets<'a> {
                             "embedded menu title must be a nonempty line"
                         );
                         assets.title = Some(Arc::from(title));
+                    } else if name == mod_api::PACKAGE_SECTION {
+                        ensure!(unread.package.is_none(), "duplicate embedded package");
+                        // The source ceiling bounds the section, and reading it bounds its files.
+                        unread.package = Some(data);
                     } else if name == mod_api::ICON_SECTION {
                         // Library-only metadata: its content never fails a load.
                         ensure!(
@@ -170,7 +188,7 @@ impl<'a> ComponentAssets<'a> {
             assets.executable.len() <= MAX_COMPONENT_BYTES,
             "component exceeds executable byte limit"
         );
-        Ok((assets, panel))
+        Ok((assets, unread))
     }
 }
 

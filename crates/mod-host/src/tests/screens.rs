@@ -93,6 +93,62 @@ fn probe() -> (tempfile::TempDir, ModHost) {
     probe_with(str::to_owned)
 }
 
+/// What a player turning on every permission the probe asks for grants.
+fn probe_grants() -> ModGrants {
+    ModGrants {
+        screen: true,
+        items: true,
+        recipes: true,
+        keys: true,
+        ..ModGrants::default()
+    }
+}
+
+#[test]
+fn a_single_file_package_imports_and_draws_like_its_directory() {
+    let dir = tempfile::tempdir().unwrap();
+    write_probe(dir.path(), str::to_owned);
+    let bytes = crate::package::Package::to_single_file(dir.path()).unwrap();
+    let path = dir.path().join("imported.wasm");
+    std::fs::write(&path, &bytes).unwrap();
+
+    crate::validate_source(&bytes).unwrap();
+    let requested = crate::declarations(&path).unwrap().requested.unwrap();
+    assert_eq!(requested, Some(probe_grants()));
+
+    let mut host = ModHost::load_with_grants(&path, probe_grants()).unwrap();
+    assert_eq!(host.package().unwrap().id, "probe");
+    host.dispatch(vec![ModEvent::ScreenChanged(Some(layout()))])
+        .unwrap();
+    assert_eq!(host.screens().overlay.as_deref(), Some("ui/overlay.json"));
+    assert_eq!(text(&host, "#screen"), "crafting.inventory_screen");
+    host.set_session(session(300, 1)).unwrap();
+    assert_eq!(value(&host, "#items"), Some(&Value::Integer(300)));
+
+    // The manifest asks and the player decides, as for any imported component.
+    let denied = ModHost::load_with_grants(&path, ModGrants::default()).unwrap();
+    assert!(denied.package().is_some());
+    assert!(!denied.grants().screen && denied.screens().overlay.is_none());
+}
+
+#[test]
+fn reloading_a_single_file_package_follows_its_new_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("imported.wasm");
+    let pack = |edit: fn(&str) -> String| {
+        write_probe(dir.path(), edit);
+        let bytes = crate::package::Package::to_single_file(dir.path()).unwrap();
+        std::fs::write(&path, bytes).unwrap();
+    };
+    pack(str::to_owned);
+    let mut host = ModHost::load_with_grants(&path, probe_grants()).unwrap();
+    assert!(!host.reload_if_changed().unwrap());
+    pack(|manifest| manifest.replace(r#""screen", "items", "recipes", "keys""#, r#""screen""#));
+    assert!(host.reload_if_changed().unwrap());
+    assert!(host.package().is_some() && host.grants().screen);
+    assert!(!host.grants().items && host.authorized_grants().items);
+}
+
 fn value<'a>(host: &'a ModHost, name: &str) -> Option<&'a Value> {
     host.screens().data.values.get(name)
 }

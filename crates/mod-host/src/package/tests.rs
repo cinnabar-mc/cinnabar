@@ -471,3 +471,26 @@ fn failed_package_observations_release_the_previous_verified_payload() {
         );
     }
 }
+
+#[test]
+fn a_single_file_holds_a_repeated_texture_once_and_needs_a_binary_component() {
+    let files: &[(&str, &[u8])] = &[("mod.wasm", COMPONENT), ("textures/a.png", b"png")];
+    let dir = write_package(files, |dir| {
+        let path = dir.join(MANIFEST);
+        let text = std::fs::read_to_string(&path).unwrap();
+        let repeated = text.replace(
+            "textures = [\"textures/a.png\"]",
+            "textures = [\"textures/a.png\", \"textures/a.png\"]",
+        );
+        assert_ne!(text, repeated);
+        std::fs::write(path, repeated).unwrap();
+    });
+    let component = Package::to_single_file(dir.path()).unwrap();
+    let package = ComponentAssets::read(&component).unwrap().package.unwrap();
+    assert_eq!(package.component, COMPONENT);
+    assert_eq!(package.files.textures.len(), 2);
+
+    let text = write_package(&[("mod.wasm", b"(component)")], |_| {});
+    let error = format!("{:#}", Package::to_single_file(text.path()).err().unwrap());
+    assert!(error.contains("not a binary component"), "{error}");
+}

@@ -1,4 +1,6 @@
 use super::*;
+use experience_sdk::mod_manifest::API;
+use sha2::{Digest, Sha256};
 
 /// Writes a standard unsigned section length for the original binary fixtures.
 fn length(mut value: usize, bytes: &mut Vec<u8>) {
@@ -42,12 +44,42 @@ fn brotli(data: &[u8]) -> Vec<u8> {
     compressed
 }
 
-/// Valid contents for each known section, so loops over every section admit each one.
-fn section_data(name: &str) -> Vec<u8> {
+/// The section embedding `files` with a manifest that hashes `component` and declares `template`.
+fn package(component: &[u8], template: &[u8], files: &[(&str, &[u8])]) -> Vec<u8> {
+    let hash = |bytes: &[u8]| -> String {
+        Sha256::digest(bytes)
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect()
+    };
+    let manifest = format!(
+        "id = \"demo\"\nversion = \"0.1.0\"\napi = \"{API}\"\npermissions = [\"screen\"]\n\
+         templates = [\"ui/overlay.json\"]\n[files]\n\"mod.wasm\" = \"{}\"\n\
+         \"ui/overlay.json\" = \"{}\"\n",
+        hash(component),
+        hash(template)
+    );
+    let mut data = Vec::new();
+    for (path, bytes) in std::iter::once(&("mod.toml", manifest.as_bytes())).chain(files) {
+        length(path.len(), &mut data);
+        data.extend_from_slice(path.as_bytes());
+        length(bytes.len(), &mut data);
+        data.extend_from_slice(bytes);
+    }
+    data
+}
+
+const TEMPLATE: &[u8] = br#"{"namespace":"demo","overlay":{"type":"panel"}}"#;
+
+/// Valid contents for each known section of `component`, so loops over every section admit each
+/// one.
+fn section_data(name: &str, component: &[u8]) -> Vec<u8> {
     if name == mod_api::PANEL_BUNDLE_SECTION {
         bundle("Local").into_bytes()
     } else if name == mod_api::COMPRESSED_PANEL_BUNDLE_SECTION {
         brotli(bundle("Local").as_bytes())
+    } else if name == mod_api::PACKAGE_SECTION {
+        package(component, TEMPLATE, &[("ui/overlay.json", TEMPLATE)])
     } else {
         b"resource".to_vec()
     }
@@ -89,7 +121,7 @@ fn static_assets_leave_executable_and_unrelated_metadata_bytes_unchanged() {
 #[test]
 fn known_sections_are_singletons_top_level_and_versioned() {
     for name in mod_api::COMPONENT_ASSET_SECTIONS {
-        let data = section_data(name);
+        let data = section_data(name, &wat::parse_str("(component)").unwrap());
         let mut duplicate = wat::parse_str("(component)").unwrap();
         section(&mut duplicate, name, &data);
         section(&mut duplicate, name, &data);
@@ -256,7 +288,7 @@ fn directory_packages_retain_plain_components_and_reject_single_file_static_reso
     assert!(ComponentAssets::read_package(&plain).is_ok());
     for name in mod_api::COMPONENT_ASSET_SECTIONS {
         let mut bytes = plain.clone();
-        section(&mut bytes, name, &section_data(name));
+        section(&mut bytes, name, &section_data(name, &plain));
         assert!(ComponentAssets::read(&bytes).is_ok());
         assert!(ComponentAssets::read_package(&bytes).is_err());
     }
@@ -273,4 +305,76 @@ fn icon_content_never_fails_admission_and_is_stripped() {
             original
         );
     }
+}
+
+#[test]
+fn an_embedded_package_is_verified_like_a_directory_package() {
+    let component = wat::parse_str("(component)").unwrap();
+    let read = |data: &[u8]| {
+        let mut source = component.clone();
+        section(&mut source, mod_api::PACKAGE_SECTION, data);
+        ComponentAssets::read(&source).map(|assets| {
+            assert_eq!(assets.executable.as_ref(), component);
+            assets.package.expect("an embedded package")
+        })
+    };
+    let overlay = ("ui/overlay.json", TEMPLATE);
+    let admitted = read(&package(&component, TEMPLATE, &[overlay])).unwrap();
+    assert_eq!(admitted.manifest.id, "demo");
+    assert_eq!(admitted.component, component);
+    assert_eq!(admitted.files.templates["ui/overlay.json"], TEMPLATE);
+
+    // The manifest decides its own permissions; other requests keep the component's word.
+    let mut source = component.clone();
+    section(
+        &mut source,
+        mod_api::PACKAGE_SECTION,
+        &package(&component, TEMPLATE, &[overlay]),
+    );
+    section(
+        &mut source,
+        crate::REQUESTED_GRANTS_SECTION,
+        br#"{"world_draw":true,"hud":true}"#,
+    );
+    assert_eq!(
+        crate::declarations_snapshot(&source)
+            .unwrap()
+            .requested
+            .unwrap(),
+        Some(crate::ModGrants {
+            screen: true,
+            hud: true,
+            ..Default::default()
+        })
+    );
+
+    for (reason, data) in [
+        (
+            "mod.wasm does not match",
+            package(b"another component", TEMPLATE, &[overlay]),
+        ),
+        (
+            "ui/overlay.json does not match",
+            package(&component, b"{}", &[overlay]),
+        ),
+        ("read ui/overlay.json", package(&component, TEMPLATE, &[])),
+        (
+            "is not a file mod.toml declares",
+            package(&component, TEMPLATE, &[overlay, ("ui/extra.json", b"{}")]),
+        ),
+        (
+            "is not a file mod.toml declares",
+            package(&component, TEMPLATE, &[overlay, ("mod.wasm", &component)]),
+        ),
+        (
+            "is repeated",
+            package(&component, TEMPLATE, &[overlay, overlay]),
+        ),
+    ] {
+        let error = format!("{:#}", read(&data).err().expect(reason));
+        assert!(error.contains(reason), "{reason}: {error}");
+    }
+    let whole = package(&component, TEMPLATE, &[overlay]);
+    assert!(read(&whole[..whole.len() - 1]).is_err());
+    assert!(read(b"").is_err());
 }

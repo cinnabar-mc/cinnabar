@@ -149,16 +149,22 @@ impl ModHost {
         let authorized_grants = grants.clone();
         let declarations = crate::declarations::declarations_snapshot(bytes)?;
         let declared_id = declarations.id;
+        let mut assets = ComponentAssets::read(bytes)?;
+        let embedded = assets.package.take();
         let grants = if matches!(source, Source::Component(_)) {
-            let request = declarations
-                .requested?
-                .map(|request| request.drawing_permissions())
-                .unwrap_or_default();
-            grants.with_drawing_request(request)
+            let requested = declarations.requested?;
+            match &embedded {
+                Some(package) => grants.with_manifest(&package.manifest),
+                None => grants.with_drawing_request(
+                    requested
+                        .map(|request| request.drawing_permissions())
+                        .unwrap_or_default(),
+                ),
+            }
         } else {
             grants
         };
-        let assets = ComponentAssets::read(bytes)?;
+        let declared = embedded.as_ref().map_or(declared, crate::screens::declared);
         grants.validate()?;
         let path = &source.settings_anchor();
         let compiled = crate::compiled::CompiledComponent::get(&source, bytes, &assets.executable)?;
@@ -207,7 +213,7 @@ impl ModHost {
             settings_writer,
             settings_seed,
             pending_events: Vec::new(),
-            package: None,
+            package: embedded.map(loaded),
             declared_id,
             signed_id: None,
             layout: None,
@@ -262,26 +268,32 @@ impl ModHost {
         if self.needs_drawing_restart() {
             self.drawing_restart = DrawingRestart::Attempted;
         }
-        let (bytes, declared) = match &package {
-            Some(package) => (&package.component, declared(package)),
-            None => (&bytes, Declared::default()),
-        };
-        let grants = package.as_ref().map_or_else(
-            || self.authorized_grants.clone(),
-            |package| self.authorized_grants.with_manifest(&package.manifest),
-        );
+        let bytes = package
+            .as_ref()
+            .map_or(&bytes, |package| &package.component);
         let declarations = crate::declarations::declarations_snapshot(bytes)?;
         let declared_id = declarations.id;
-        let grants = if package.is_none() {
-            let request = declarations
-                .requested?
-                .map(|request| request.drawing_permissions())
-                .unwrap_or_default();
-            grants.with_drawing_request(request)
-        } else {
-            grants
+        // A directory package's requests are its manifest's alone.
+        let requested = match &package {
+            Some(_) => None,
+            None => declarations.requested?,
         };
-        let assets = ComponentAssets::read(bytes)?;
+        let mut assets = ComponentAssets::read(bytes)?;
+        let embedded = assets.package.take();
+        let (declared, grants) = match package.as_ref().or(embedded.as_ref()) {
+            Some(package) => (
+                declared(package),
+                self.authorized_grants.with_manifest(&package.manifest),
+            ),
+            None => (
+                Declared::default(),
+                self.authorized_grants.clone().with_drawing_request(
+                    requested
+                        .map(|request| request.drawing_permissions())
+                        .unwrap_or_default(),
+                ),
+            ),
+        };
         let bundle = self
             .panel_bundle_override
             .clone()
@@ -313,9 +325,7 @@ impl ModHost {
         self.declared_id = declared_id;
         self.pending_events.clear();
         self.grants = grants;
-        if let Some(package) = package {
-            self.package = Some(loaded(package));
-        }
+        self.package = package.or(embedded).map(loaded);
         self.queue_settings();
         if self.instance.has_events() {
             let layout = ModEvent::ScreenChanged(self.layout.clone());
@@ -432,6 +442,28 @@ impl ModGrants {
             keys: asked.keys && self.keys,
             inventory: asked.inventory && self.inventory,
             ..self.clone()
+        }
+    }
+
+    /// This request with the manifest's own permissions replacing its requests for them, as
+    /// [`Self::with_manifest`] later admits them. Either may ask for the settings file.
+    pub(crate) fn requested_with(self, manifest: &ModManifest) -> Self {
+        let asked = Self::from_manifest(manifest);
+        Self {
+            screen: asked.screen,
+            world_draw: asked.world_draw,
+            entity_observe: asked.entity_observe,
+            entity_highlight: asked.entity_highlight,
+            render_through_walls: asked.render_through_walls,
+            render_material: asked.render_material,
+            render_post: asked.render_post,
+
+            items: asked.items,
+            recipes: asked.recipes,
+            keys: asked.keys,
+            inventory: asked.inventory,
+            settings: asked.settings || self.settings,
+            ..self
         }
     }
 

@@ -25,6 +25,10 @@ fn main() -> Result<()> {
         [command, flag, grants, source, output] if command == "pack" && flag == "--grants" => {
             packing::pack(source, output, Some(grants))?;
         }
+        [command, flag, directory, output] if command == "pack" && flag == "--package" => {
+            let component = mod_host::package::Package::to_single_file(Path::new(directory))?;
+            std::fs::write(output, component)?;
+        }
         [command, path] if command == "probe" || command == "probe-environment" => {
             let mut host = ModHost::load_with_grants(
                 Path::new(path),
@@ -60,7 +64,7 @@ fn main() -> Result<()> {
         }
         [command, path] if command == "probe-render" => probe_render(Path::new(path))?,
         _ => bail!(
-            "usage: mod-host pack [--grants REQUEST.json | --world packet-mod] CORE.wasm COMPONENT.wasm | probe[-environment] COMPONENT.wasm | probe-render COMPONENT.wasm | bench COMPONENT.wasm | bench-packets COMPONENT.wasm CAPTURE"
+            "usage: mod-host pack [--grants REQUEST.json | --world packet-mod] CORE.wasm COMPONENT.wasm | pack --package DIRECTORY COMPONENT.wasm | probe[-environment] COMPONENT.wasm | probe-render COMPONENT.wasm | bench COMPONENT.wasm | bench-packets COMPONENT.wasm CAPTURE"
         ),
     }
     Ok(())

@@ -1,6 +1,7 @@
 //! A player mod package: a directory with `mod.toml`, the component, its JSON-UI templates and
 //! textures. Every file is read bounded and checked against the manifest's SHA-256 before
-//! anything compiles.
+//! anything compiles. A single-file mod embeds the same files in its component instead of keeping
+//! them beside it, and they pass the same checks.
 
 use crate::{MAX_COMPONENT_BYTES, component_assets::ComponentAssets, local_files::Directory};
 use anyhow::{Context, Result, ensure};
@@ -11,9 +12,13 @@ use server_experience::{
 };
 use sha2::{Digest, Sha256};
 use std::{
+    borrow::Cow,
+    collections::BTreeMap,
+    io,
     path::{Path, PathBuf},
     sync::Arc,
 };
+use wasm_encoder::Encode;
 
 mod observation;
 pub use observation::Observation;
@@ -42,21 +47,76 @@ impl Package {
         Self::read_files(|path, limit| root.read(path, limit))
     }
 
-    /// Verifies one package from bounded reads anchored to the same selected directory.
-    fn read_files(
-        mut read_file: impl FnMut(&Path, usize) -> std::io::Result<Vec<u8>>,
-    ) -> Result<Self> {
+    /// Verifies the package a [`mod_api::PACKAGE_SECTION`] embeds. `component` is the file
+    /// without its asset sections: the exact `mod.wasm` the manifest hashes.
+    pub(crate) fn read_embedded(section: &[u8], component: &[u8]) -> Result<Self> {
+        let files = embedded_files(section)?;
+        let package = Self::read_files(|path, limit| {
+            let bytes = match path.to_str() {
+                Some(COMPONENT) => component,
+                Some(path) => files.get(path).copied().ok_or(io::ErrorKind::NotFound)?,
+                None => return Err(io::ErrorKind::InvalidInput.into()),
+            };
+            if bytes.len() > limit {
+                return Err(io::ErrorKind::InvalidData.into());
+            }
+            Ok(bytes.to_vec())
+        })?;
+        for path in files.keys().filter(|path| **path != MANIFEST) {
+            ensure!(
+                *path != COMPONENT && package.manifest.hash(path).is_some(),
+                "embedded {path} is not a file {MANIFEST} declares"
+            );
+        }
+        Ok(package)
+    }
+
+    /// Verifies the package at `dir` and returns it as one component file, which loads and
+    /// imports like any other component.
+    pub fn to_single_file(dir: &Path) -> Result<Vec<u8>> {
+        let package = Self::read(dir)?;
+        ensure!(
+            package.component.starts_with(b"\0asm"),
+            "{COMPONENT} is not a binary component"
+        );
+        let manifest = Directory::open(dir)
+            .context("open mod package directory")?
+            .read(Path::new(MANIFEST), MAX_MANIFEST_BYTES)?;
+        // A manifest may list a texture twice; the section holds each file once.
+        let templates = package.files.templates.iter();
+        let textures = package.files.textures.iter();
+        let files: BTreeMap<_, _> = templates
+            .chain(textures.map(|(path, bytes)| (path, bytes)))
+            .collect();
+        let mut data = Vec::new();
+        MANIFEST.encode(&mut data);
+        manifest.as_slice().encode(&mut data);
+        for (path, bytes) in files {
+            path.as_str().encode(&mut data);
+            bytes.as_slice().encode(&mut data);
+        }
+        let mut component = package.component;
+        component.push(0);
+        wasm_encoder::CustomSection {
+            name: Cow::Borrowed(mod_api::PACKAGE_SECTION),
+            data: Cow::Owned(data),
+        }
+        .encode(&mut component);
+        ComponentAssets::read(&component).context("the packed component does not load")?;
+        Ok(component)
+    }
+
+    /// Verifies one package from bounded reads of one directory or embedded section.
+    fn read_files(mut read_file: impl FnMut(&Path, usize) -> io::Result<Vec<u8>>) -> Result<Self> {
         let text = read_file(Path::new(MANIFEST), MAX_MANIFEST_BYTES)?;
-        let text = String::from_utf8(text).context("mod.toml is not UTF-8")?;
-        let manifest =
-            ModManifest::parse(&text).map_err(|error| anyhow::anyhow!("{MANIFEST}: {error}"))?;
+        let manifest = parse_manifest(&text)?;
         ensure!(
             manifest.templates.len() <= MAX_TEMPLATES,
             "too many templates"
         );
         ensure!(manifest.textures.len() <= MAX_TEXTURES, "too many textures");
         let mut digest = Sha256::new();
-        digest.update(text.as_bytes());
+        digest.update(&text);
         let mut remaining = MAX_PACKAGE_BYTES - text.len();
         let mut read = |path: &str, limit: usize| -> Result<Vec<u8>> {
             let bytes = read_file(Path::new(path), limit.min(remaining))
@@ -94,6 +154,44 @@ impl Package {
             digest: digest.finalize().into(),
         })
     }
+}
+
+fn parse_manifest(text: &[u8]) -> Result<ModManifest> {
+    let text = std::str::from_utf8(text).context("mod.toml is not UTF-8")?;
+    ModManifest::parse(text).map_err(|error| anyhow::anyhow!("{MANIFEST}: {error}"))
+}
+
+/// The manifest a [`mod_api::PACKAGE_SECTION`] embeds, without checking the files it declares.
+pub(crate) fn embedded_manifest(section: &[u8]) -> Result<ModManifest> {
+    let files = embedded_files(section)?;
+    let text = files
+        .get(MANIFEST)
+        .with_context(|| format!("embedded package has no {MANIFEST}"))?;
+    ensure!(
+        text.len() <= MAX_MANIFEST_BYTES,
+        "{MANIFEST} exceeds byte limit"
+    );
+    parse_manifest(text)
+}
+
+/// Splits a [`mod_api::PACKAGE_SECTION`] into its files by path.
+fn embedded_files(section: &[u8]) -> Result<BTreeMap<&str, &[u8]>> {
+    let mut reader = wasmparser::BinaryReader::new(section, 0);
+    let mut files = BTreeMap::new();
+    while !reader.eof() {
+        ensure!(
+            files.len() <= MAX_TEMPLATES + MAX_TEXTURES,
+            "too many embedded package files"
+        );
+        let path = reader.read_string()?;
+        let size = reader.read_var_u32()?;
+        let bytes = reader.read_bytes(size as usize)?;
+        ensure!(
+            files.insert(path, bytes).is_none(),
+            "embedded {path} is repeated"
+        );
+    }
+    Ok(files)
 }
 
 /// A manifest path under the package directory; the manifest already refused `..` and
