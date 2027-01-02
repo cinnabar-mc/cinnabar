@@ -5,7 +5,7 @@ use client_runtime::{blob_cache::ClientBlobCacheOwner, network::NetworkHandle};
 use client_shell::ui_resources::UiRuntimeResource;
 use client_shell::{
     menu::{LauncherCoreSlot, MenuRuntime, launcher_account},
-    player_skin::LocalPlayerSkin,
+    player_skin::{LocalPlayerSkin, ProfileSkinSync},
 };
 use session_world::ClientWorld;
 /// Drives the launcher's own services: catalog, saves, settings, the account core and local worlds.
@@ -164,8 +164,28 @@ pub(crate) fn configure_observations(app: &mut App) {
             (
                 publish_presence_observation.before(client_state::ShellFrameSet::Presence),
                 publish_crash_state,
+                sync_cinnabar_profile_skin,
             ),
         );
+}
+
+/// Samples the final dressing-room selection, including when a new account core attaches.
+fn sync_cinnabar_profile_skin(
+    account: Option<Res<launcher_account::LauncherAccount>>,
+    local: Option<Res<LocalPlayerSkin>>,
+    mut sync: Local<ProfileSkinSync>,
+) {
+    let (Some(account), Some(local)) = (account, local) else {
+        return;
+    };
+    if account.is_added() {
+        *sync = ProfileSkinSync::default();
+    } else if !local.is_changed() {
+        return;
+    }
+    if let Some(skin) = sync.changed(&local) {
+        account.set_cinnabar_profile_skin(skin);
+    }
 }
 
 /// Samples session presence at the same end-of-frame boundary as the Discord driver.

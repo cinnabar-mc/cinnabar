@@ -94,6 +94,30 @@ func (server *Server) serveCinnabarAPI(conn net.Conn, id uint64, raw json.RawMes
 	return reply.ok(emptyResultV1{SchemaVersion: 1})
 }
 
+// serveCinnabarProfileSkin admits a complete skin before replacing the account's pending upload.
+func (server *Server) serveCinnabarProfileSkin(conn net.Conn, id uint64, raw json.RawMessage) error {
+	reply := responseWriter{server: server, conn: conn, id: id}
+	var params struct {
+		PNGBase64 string `json:"png_base64"`
+		Slim      *bool  `json:"slim"`
+	}
+	if !decodeStrict(raw, &params) || params.Slim == nil {
+		return reply.invalid()
+	}
+	skin := bridgecontract.CinnabarProfileSkin{PNGBase64: params.PNGBase64, Slim: *params.Slim}
+	if !cinnabarapi.ValidProfileSkin(skin) {
+		return reply.invalid()
+	}
+	api, ok := server.cinnabarAPI().(interface {
+		SetProfileSkin(bridgecontract.CinnabarProfileSkin)
+	})
+	if !ok {
+		return reply.fail(codeServiceFailed, "Service unavailable")
+	}
+	api.SetProfileSkin(skin)
+	return reply.ok(emptyResultV1{SchemaVersion: bridgecontract.ControlSchemaVersion})
+}
+
 // serveCinnabarLookup forwards one bounded identifier batch and answers with its Cinnabar subset.
 func (server *Server) serveCinnabarLookup(conn net.Conn, id uint64, raw json.RawMessage) error {
 	reply := responseWriter{server: server, conn: conn, id: id}

@@ -12,6 +12,10 @@ use launcher::install_layout::InstallLayout;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub mod catalog;
+#[cfg(not(target_arch = "wasm32"))]
+mod profile;
+#[cfg(not(target_arch = "wasm32"))]
+pub use profile::ProfileSkinSync;
 
 /// Session-only fallback entries retain the identity supplied by the browser host.
 const SESSION_SKIN_ID_PREFIX: &str = "session:";
@@ -59,6 +63,8 @@ impl LocalPlayerSkin {
         };
         let mut skin = Self::from_rgba8(rgba8, side, display_name);
         let catalog = catalog::load_equipped(layout, &skin);
+        let substituted_default =
+            !has_asset && catalog.selected_skin().is_some_and(|entry| entry.id == "current");
         let selected = catalog.selected_skin().and_then(|selected| {
             if !has_asset && selected.id == "current" {
                 catalog
@@ -77,7 +83,7 @@ impl LocalPlayerSkin {
             skin.skin_id = selected_skin_id(selected);
             skin.engine_version = selected.engine_version.clone();
         }
-        skin.default_fallback = !has_asset && selected.is_some_and(|entry| entry.id == "current");
+        skin.default_fallback = substituted_default;
         skin.cosmetics = cosmetics::resolve(&catalog.selected_cosmetics, cosmetics::owns);
         skin
     }

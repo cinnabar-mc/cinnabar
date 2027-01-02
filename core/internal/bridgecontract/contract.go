@@ -191,6 +191,10 @@ const (
 	MethodCinnabarAPI = "cinnabar_api.v1"
 	// MethodCinnabarPlayers: Control method for nearby Cinnabar emotes and cosmetics.
 	MethodCinnabarPlayers = "cinnabar_players.v1"
+	// MethodCinnabarProfileSkin: Control method for replacing the local profile skin.
+	MethodCinnabarProfileSkin = "cinnabar_profile_skin.v1"
+	// CinnabarProfileSkinMaxBytes: Maximum decoded size of a profile skin PNG.
+	CinnabarProfileSkinMaxBytes = 10240
 	// MethodCinnabarLink: Redeem a website code through the current verified game connection.
 	MethodCinnabarLink = "cinnabar_link.v1"
 	// MethodCinnabarMods: Control method for the authenticated marketplace library.
@@ -447,6 +451,14 @@ type CinnabarRelease struct {
 	Build uint64 `json:"build"`
 	// PublishedAt: When the API recorded the release.
 	PublishedAt string `json:"published_at"`
+}
+
+// CinnabarProfileSkin: A still classic skin for the visible player's linked profile.
+type CinnabarProfileSkin struct {
+	// PNGBase64: PNG bytes in standard base64.
+	PNGBase64 string `json:"png_base64"`
+	// Slim: Whether the skin uses slim arms.
+	Slim bool `json:"slim"`
 }
 
 // CinnabarPlayerState: Nearby subscriptions, local playback and the selected slot loadout.

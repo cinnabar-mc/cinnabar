@@ -284,6 +284,12 @@ pub const METHOD_CINNABAR_API: &str = "cinnabar_api.v1";
 /// Control method for nearby Cinnabar emotes and cosmetics.
 pub const METHOD_CINNABAR_PLAYERS: &str = "cinnabar_players.v1";
 
+/// Control method for replacing the local profile skin.
+pub const METHOD_CINNABAR_PROFILE_SKIN: &str = "cinnabar_profile_skin.v1";
+
+/// Maximum decoded size of a profile skin PNG.
+pub const CINNABAR_PROFILE_SKIN_MAX_BYTES: usize = 10240;
+
 /// Redeem a website code through the current verified game connection.
 pub const METHOD_CINNABAR_LINK: &str = "cinnabar_link.v1";
 
@@ -704,6 +710,15 @@ pub struct CinnabarRelease {
     pub build: u64,
     /// When the API recorded the release.
     pub published_at: String,
+}
+
+/// A still classic skin for the visible player's linked profile.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct CinnabarProfileSkin {
+    /// PNG bytes in standard base64.
+    pub png_base64: String,
+    /// Whether the skin uses slim arms.
+    pub slim: bool,
 }
 
 /// Nearby subscriptions, local playback and the selected slot loadout.

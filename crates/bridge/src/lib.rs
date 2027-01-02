@@ -14,7 +14,8 @@ mod cinnabar_api;
 #[cfg(not(target_arch = "wasm32"))]
 pub use cinnabar_api::{
     CinnabarApiConfig, CinnabarLookup, WebsiteLinkStatus, cinnabar_mods, configure_cinnabar_api,
-    link_website, lookup_cinnabar_players, remove_cinnabar_mod, sync_cinnabar_players,
+    link_website, lookup_cinnabar_players, remove_cinnabar_mod, set_cinnabar_profile_skin,
+    sync_cinnabar_players,
 };
 /// Shared values and wire enums for the Rust and Go bridge.
 #[cfg_attr(target_arch = "wasm32", allow(dead_code))]

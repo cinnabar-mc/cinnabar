@@ -99,6 +99,7 @@ type Client struct {
 	ownershipXUID   string
 	ownedCosmetics  []string
 	modLibrary      []bridgecontract.CinnabarModEntry
+	profileSkin     bridgecontract.CinnabarProfileSkin
 	live            *session // authenticated session; guarded by mu
 }
 
@@ -108,6 +109,8 @@ type session struct {
 	modLibrary      []bridgecontract.CinnabarModEntry // guarded by Client.mu
 	ownershipXUID   string
 	ownedCosmetics  []string
+	skinDirty       chan struct{}
+	skinSent        bridgecontract.CinnabarProfileSkin // writer only
 	loadoutDirty    chan struct{}
 	loadoutSent     bool
 	loadoutSlots    []bridgecontract.CinnabarCosmeticSlot
@@ -200,6 +203,10 @@ func (c *Client) Configure(config Config) {
 			c.reconnect()
 		}
 	case c.live != nil:
+		// A quick hide and show can coalesce before the writer observes the hidden state.
+		if !previous.Visible && config.Visible {
+			c.queueProfileSkin(c.live)
+		}
 		c.live.markDirty()
 	}
 }
@@ -375,6 +382,7 @@ func (c *Client) session(ctx context.Context, config Config) (bool, string, erro
 	defer conn.CloseNow()
 	s := &session{
 		conn: conn, out: make(chan outgoingFrame, 8), dirty: make(chan struct{}, 1),
+		skinDirty:    make(chan struct{}, 1),
 		loadoutDirty: make(chan struct{}, 1), loadouts: make(map[string]bridgecontract.CinnabarRemoteLoadout),
 		emoteDirty: make(chan struct{}, 1), emotes: make(map[string]receivedEmote),
 		parameters: c.parameters, visible: config.Visible, pending: make(map[uint32]chan lookupReply), closed: make(chan struct{}),
@@ -384,6 +392,7 @@ func (c *Client) session(ctx context.Context, config Config) (bool, string, erro
 	s.ownedCosmetics = append([]string(nil), c.ownedCosmetics...)
 	s.modLibrary = append([]bridgecontract.CinnabarModEntry(nil), c.modLibrary...)
 	c.live = s
+	c.queueProfileSkin(s)
 	if c.config.Visible != config.Visible || c.config.played() != s.played {
 		s.dirty <- struct{}{}
 	}
@@ -543,6 +552,10 @@ func (c *Client) write(ctx context.Context, stop context.CancelFunc, s *session)
 		case <-ctx.Done():
 			return
 		case frame = <-s.out:
+		case <-s.skinDirty:
+			if frame.payload = c.profileSkinPayload(s); frame.payload == nil {
+				continue
+			}
 		case <-s.loadoutDirty:
 			frame.payload = c.loadoutPayload(s)
 		case <-s.emoteDirty:
@@ -564,6 +577,10 @@ func (c *Client) write(ctx context.Context, stop context.CancelFunc, s *session)
 			s.markDirty()
 			c.mu.Lock()
 			s.loadoutSent = false
+			s.skinSent = bridgecontract.CinnabarProfileSkin{}
+			if visible {
+				c.queueProfileSkin(s)
+			}
 			c.mu.Unlock()
 			visibilityChanged = true
 			frame.payload, _ = json.Marshal(visibilityMessage{Type: typeVisibility, Visible: visible})

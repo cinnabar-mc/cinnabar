@@ -2820,6 +2820,7 @@ version = "0.4.6"
 dependencies = [
  "ash",
  "assets",
+ "base64",
  "bevy",
  "block2 0.6.2",
  "bridge",

@@ -29,6 +29,7 @@ const (
 	typeRelease           = "release"
 	typeEmote             = "emote"
 	typeLoadout           = "loadout"
+	typeProfileSkin       = "profile_skin"
 	typeCosmeticOwnership = "cosmetic_ownership"
 	typeEmoteState        = "emote_state"
 	typeServerPlay        = "server_play"
