@@ -373,7 +373,9 @@ impl ContainerScreen {
                     cache, catalog, baseline, reference, &context, &data, &view, root, env, text,
                 )?;
                 let animator = &mut engine.animator();
-                cache.as_mut()?.animate(env, animator, now, Some(clocks))
+                cache
+                    .as_mut()?
+                    .animate(env, animator, now, Some(clocks), &view)
             };
             let reusable = self.painted_hide == hide
                 && self
@@ -462,9 +464,8 @@ fn library<'a>(
     }
 }
 
-/// The last container screen's resolved tree, its binding and its layout, each
-/// kept while its inputs stay the same: a hover, press or focus change only
-/// filters the laid-out nodes, and a screen sitting open reuses it all.
+/// The last container screen's resolved tree, binding and layout. Hover, press and
+/// focus filter the laid-out nodes and select which size animations to run.
 struct ScreenCache {
     catalog: Arc<json_ui::Catalog>,
     reference: &'static str,
@@ -530,11 +531,12 @@ impl ScreenCache {
         animator: &mut json_ui::Animator,
         now: f64,
         clocks: Option<&std::collections::BTreeMap<String, f64>>,
+        view: &ViewState,
     ) -> Option<Arc<json_ui::FormRender>> {
         let skipped = self.non_finite;
         let changed =
             self.measures
-                .sample_animations(animator, now, clocks, env, &mut self.non_finite);
+                .sample_animations(animator, now, clocks, env, view, &mut self.non_finite);
         if skipped == 0 && self.non_finite > 0 {
             tracing::warn!(
                 target: "json_ui",
@@ -543,11 +545,10 @@ impl ScreenCache {
             );
         }
         if changed {
-            let (view, layout, _) = self.laid.as_ref()?;
-            let (view, layout) = (view.clone(), *layout);
+            let layout = self.laid.as_ref()?.1;
             let tree = self.bound_tree()?;
             let render =
-                json_ui::render_bound_gated(tree, layout.root(), env, &view, &mut self.measures);
+                json_ui::render_bound_gated(tree, layout.root(), env, view, &mut self.measures);
             self.placed += self.measures.placed();
             // Cells and scroll state an animation newly shows bind next frame.
             let grid_moved = self.binding.show_grid_cells(&render.report);
@@ -557,7 +558,7 @@ impl ScreenCache {
                 self.data = None;
             }
             self.layouts += 1;
-            self.laid = Some((view, layout, Arc::new(render)));
+            self.laid = Some((view.clone(), layout, Arc::new(render)));
         }
         self.laid.as_ref().map(|(_, _, render)| Arc::clone(render))
     }

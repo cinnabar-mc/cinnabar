@@ -377,8 +377,8 @@ impl MeasureCache {
         }
     }
 
-    /// Samples at `now` the size and offset animations the tree's last layout showed, except those
-    /// a gated one shows only in some hover, press or focus states.
+    /// Samples the last layout's size and offset animations at `now`. The current `view`
+    /// selects the active state even when the layout was reused across interaction changes.
     /// Returns whether one changed a length: the same tree must then be laid out again, placing
     /// only those controls, their ancestors and whatever they resize or move. Lengths that are
     /// not finite are ignored and add to `skipped`.
@@ -388,12 +388,13 @@ impl MeasureCache {
         now: f64,
         clocks: Option<&BTreeMap<String, f64>>,
         env: &LayoutEnv,
+        view: &crate::ViewState,
         skipped: &mut u64,
     ) -> bool {
         let mut programs = std::mem::take(&mut self.placements.programs);
         animator.record_layout(|animator| {
             for program in programs.values_mut() {
-                program.sample(animator, now, clocks, env, skipped);
+                program.sample(animator, now, clocks, env, view, skipped);
             }
         });
         let changed = programs.values().any(|program| program.pending());
@@ -410,7 +411,7 @@ impl MeasureCache {
             }
             self.begin_tick();
             programs.retain(|trail, program| {
-                if program.gated() {
+                if program.return_to_paint() {
                     self.set_lengths(trail.iter().copied(), Lengths::default());
                     self.geometry
                         .undrive(*trail.last().expect("a trail starts at the root"));

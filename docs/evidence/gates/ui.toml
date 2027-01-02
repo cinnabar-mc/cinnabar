@@ -745,8 +745,16 @@ id = "ui-animated-layout"
 kind = "defect"
 gate = "P5.6-FORMS"
 paths = ["crates/json-ui/src/anim", "crates/json-ui/src/layout.rs"]
-summary = "Anchored offsets, widget-owned controls, what a container shows only on hover, press or focus, and screens other than server forms, the HUD, toasts and containers animate only at paint; destroy_at_end leaves its space, sizes in %cm, %sm or keywords and complex dependencies are unverified, and no event, loop or HUD capture exists."
+summary = "Paint alone handles anchored offsets, widget-owned controls, container state visuals that start at a nonzero size and screens outside server forms, the HUD, toasts and containers, while destroy_at_end leaves its space, sizes in %cm, %sm or keywords and complex dependencies are unverified, and no event, loop or HUD capture exists."
 closes_when = "Layout follows animation as retail."
+
+[[gap]]
+id = "ui-container-state-animations"
+kind = "unverified"
+gate = "P5.6-FORMS"
+paths = ["crates/json-ui/src/layout/geometry.rs", "crates/ui-screens/src/containers.rs"]
+summary = "Container button faces opening from zero lack a matched retail capture through hover and selection changes."
+closes_when = "The same button states and opening animations match retail."
 
 [[gap]]
 id = "ui-screen-transitions"
