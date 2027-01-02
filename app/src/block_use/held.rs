@@ -101,10 +101,10 @@ pub(super) fn maintain_block_use(
     if vetoed {
         use_phase.pressed = false;
     }
-    let attacking = crate::ordered_interactions::build_held(
+    let attacking = crate::ordered_interactions::mining_held(
         context.ordered.as_deref(),
         &context.input,
-        Action::Attack,
+        context.food_hold.touch.as_deref(),
     );
     if attacking {
         runtime.clear_press();

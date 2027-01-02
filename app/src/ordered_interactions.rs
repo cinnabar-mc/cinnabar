@@ -208,6 +208,22 @@ pub(crate) fn build_held(
             .is_none_or(|(runtime, _)| runtime.frames.build_action_active(action))
 }
 
+/// A slide to Place gives the same finger's newer build action priority while both buttons
+/// remain held. Separate fingers keep their usual priority.
+pub(crate) fn mining_held(
+    runtime: Option<&InteractionRuntime>,
+    input: &SemanticInputSnapshot,
+    touch: Option<&crate::semantic_controls::SemanticTouchTargets>,
+) -> bool {
+    let placing = input.phase(Action::Use).held
+        && input
+            .snapshot()
+            .is_some_and(|s| s.input_mode == semantic_input::InputMode::Touch)
+        && touch.and_then(|t| t.slide.as_ref()).and_then(|s| s.hit_id)
+            == Some(semantic_input::touch::USE);
+    !placing && build_held(runtime, input, Action::Attack)
+}
+
 /// Reads unconsumed action events in their original order, unless the batch is quarantined.
 pub(crate) fn later_button_events<'a>(
     runtime: Option<&InteractionRuntime>,

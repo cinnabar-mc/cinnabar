@@ -5,6 +5,62 @@ use semantic_input::{
     ControllerFrame, DeviceFrame, InputMode, KeyboardMouseFrame, TouchContact, touch,
 };
 
+#[test]
+fn attack_slide_with_an_empty_hand_keeps_mining_stone() {
+    use crate::semantic_controls::SemanticTouchTargets;
+    use client_interaction::survival_mining::SurvivalMiningRuntime;
+
+    let (mut world, _captured) = fixture();
+    let stone = [4, 2, 6];
+    set_blocks(&mut world, [4.5, 2.62, 8.5], &[(stone, "minecraft:stone")]);
+    world.init_resource::<crate::melee::MeleeTarget>();
+    world.init_resource::<client_presentation::aim_assist::AimAssistFrame>();
+    world.init_resource::<client_presentation::camera::ServerCameraView>();
+    world.init_resource::<SemanticTouchTargets>();
+    world.resource_mut::<BlockUseRuntime>().clear_picks();
+    world
+        .run_system_cached(super::retain_block_use_pick)
+        .unwrap();
+    let contact = |contact_id, hit_id| TouchContact {
+        contact_id,
+        activity_sequence: 0,
+        position: [0.8, 0.8],
+        delta: [0.; 2],
+        hit_id: Some(hit_id),
+    };
+    for slide in [false, true] {
+        let mut touches = vec![contact(1, touch::ATTACK)];
+        if slide {
+            attack_progress_tests::ticks(&mut world, 102, 103);
+            touches.push(contact(2, touch::USE));
+            world.resource_mut::<SemanticTouchTargets>().slide = Some(contact(1, touch::USE));
+        }
+        let snapshot = world
+            .resource_mut::<crate::semantic_controls::SemanticInputRuntime>()
+            .route_and_finalize(DeviceFrame {
+                touches,
+                ..Default::default()
+            })
+            .unwrap();
+        world
+            .resource_mut::<client_state::SemanticInputSnapshot>()
+            .replace(snapshot);
+        world.run_system_cached(produce_block_use).unwrap();
+        assert!(!world.resource::<BlockUseRuntime>().press_consumed());
+        world
+            .run_system_cached(crate::melee::produce_attacks)
+            .unwrap();
+        assert_eq!(
+            world
+                .resource::<SurvivalMiningRuntime>()
+                .destroying_target()
+                .map(|(pos, _)| pos),
+            Some(stone),
+            "slide={slide}"
+        );
+    }
+}
+
 /// Publishes the touch Use button through the same router as physical contacts.
 pub(super) fn touch_use(world: &mut World, held: bool) -> semantic_input::ActionSnapshot {
     let snapshot = world

@@ -4,6 +4,7 @@ use super::{MeleeContext, MeleeTarget, selected_attack_timing};
 use crate::survival_mining::{DestroyPick, observe_destroy_target};
 use bevy::prelude::{Res, ResMut, Vec3};
 use client_interaction::{
+    block_use::BlockUseRuntime,
     item_use::ItemUseRuntime,
     melee::MeleeRuntime,
     movement::{LocomotionState, MovementTicker},
@@ -31,6 +32,7 @@ impl HeldMining {
         target: &MeleeTarget,
         runtime: &MeleeRuntime,
         item_use: &ItemUseRuntime,
+        block_use: Option<&BlockUseRuntime>,
         focused: bool,
     ) -> Self {
         let active = gameplay::survival_mining::mining_active(
@@ -47,8 +49,16 @@ impl HeldMining {
                 Action::Attack,
             )
             .any(|event| !event.pressed);
+        // A Place slide tries Use first. If nothing takes the press, Attack keeps mining.
+        let used = block_use.is_some_and(|use_state| {
+            use_state.press_consumed() || use_state.last_success_destination().is_some()
+        });
         let button = !released
-            && crate::ordered_interactions::build_held(ordered, &context.input, Action::Attack);
+            && crate::ordered_interactions::mining_held(
+                ordered,
+                &context.input,
+                context.touch.as_deref().filter(|_| used),
+            );
         let request = context.mod_interaction.as_ref();
         // An item in use ignores a held Attack as it ignores a press, so no held mining starts
         // or continues; queued work already accepted still drains and an existing destroy aborts.
@@ -166,6 +176,7 @@ pub(crate) fn predict_held_break(
     target: Res<MeleeTarget>,
     mut runtime: ResMut<MeleeRuntime>,
     item_use: Res<ItemUseRuntime>,
+    block_use: Option<Res<BlockUseRuntime>>,
     movement: Res<MovementTicker>,
     mut mining: ResMut<SurvivalMiningRuntime>,
 ) {
@@ -179,7 +190,15 @@ pub(crate) fn predict_held_break(
     };
     let focused =
         !context.focus.menu_visible && context.windows.single().is_ok_and(|window| window.focused);
-    let held = HeldMining::read(&player, &context, &target, &runtime, &item_use, focused);
+    let held = HeldMining::read(
+        &player,
+        &context,
+        &target,
+        &runtime,
+        &item_use,
+        block_use.as_deref(),
+        focused,
+    );
     // A release or a new press this frame decides the tick once it is dispatched.
     if !held.attack
         || (!held.directed && runtime.actor_in_front())

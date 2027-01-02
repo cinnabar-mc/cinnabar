@@ -198,12 +198,8 @@ fn toggle_world() -> (World, client_session::CapturedPackets) {
     (world, captured)
 }
 
-/// Advance one tick and check the sprint and crouch requests sent to the server.
-fn assert_movement_tick(
-    world: &mut World,
-    input: SemanticInputSnapshot,
-    expected: PlayerInputFlags,
-) {
+/// Advances one tick and reads the movement requests queued for the server.
+fn movement_tick(world: &mut World, input: SemanticInputSnapshot) -> PlayerInputFlags {
     use client_interaction::movement::MovementTicker;
     world.insert_resource(input);
     world
@@ -213,7 +209,16 @@ fn assert_movement_tick(
         .run_system_cached(crate::movement::advance_local_physics)
         .unwrap();
     let packets = world.resource::<MovementTicker>().pending_snapshots();
-    let flags = packets.last().unwrap().flags;
+    packets.last().unwrap().flags
+}
+
+/// Advance one tick and check the sprint and crouch requests sent to the server.
+fn assert_movement_tick(
+    world: &mut World,
+    input: SemanticInputSnapshot,
+    expected: PlayerInputFlags,
+) {
+    let flags = movement_tick(world, input);
     let mask = PlayerInputFlags::SPRINT_DOWN
         | PlayerInputFlags::SNEAKING
         | PlayerInputFlags::PERSIST_SNEAK;
@@ -231,6 +236,155 @@ fn painted_control(app: &App, control: u16) -> (Vec2, semantic_input::TouchBound
             (hit.hit_id == control).then(|| (Vec2::from_array(at) * size, hit.bounds))
         })
         .expect("the painted control takes touches")
+}
+
+/// Presses Attack in the crosshair layout and finds the destination button.
+fn held_attack(button: u16) -> (App, Entity, Vec2) {
+    let mut presentation = client_ui::test_support::mini_hud_presentation();
+    presentation.set_touch_control_mode(semantic_input::TouchControlMode::Crosshair);
+    let (mut app, window) = touch_app(presentation);
+    let (attack, _) = painted_control(&app, semantic_input::touch::ATTACK);
+    let (destination, _) = painted_control(&app, button);
+    touch(&mut app, window, TouchPhase::Started, attack);
+    assert!(
+        app.world()
+            .resource::<SemanticInputSnapshot>()
+            .phase(Action::Attack)
+            .pressed
+    );
+    (app, window, destination)
+}
+
+/// Drags the attacking finger directly onto another painted crosshair control.
+fn attack_slide(button: u16) -> (App, Entity, Vec2) {
+    let (mut app, window, destination) = held_attack(button);
+    touch(&mut app, window, TouchPhase::Moved, destination);
+    let input = app.world().resource::<SemanticInputSnapshot>();
+    assert!(input.phase(Action::Attack).held && !input.phase(Action::Attack).pressed);
+    (app, window, destination)
+}
+
+#[test]
+fn attack_slide_starts_one_jump() {
+    let (mut app, _, _) = attack_slide(semantic_input::touch::JUMP);
+    let input = app.world().resource::<SemanticInputSnapshot>();
+    assert!(input.phase(Action::Jump).pressed);
+    assert_eq!(input.look_delta(), [0.; 2]);
+    let (mut world, _captured) = toggle_world();
+    let flags = movement_tick(&mut world, input.clone());
+    assert_ne!(flags.bits() & PlayerInputFlags::START_JUMPING.bits(), 0);
+    app.update();
+    let input = app.world().resource::<SemanticInputSnapshot>();
+    assert!(input.phase(Action::Jump).released && input.phase(Action::Attack).held);
+}
+
+#[test]
+fn attack_slide_places_once_when_the_move_and_lift_arrive_together() {
+    let (mut app, window, position) = held_attack(semantic_input::touch::USE);
+    app.world_mut().write_message(TouchInput {
+        window,
+        id: 1,
+        phase: TouchPhase::Moved,
+        position,
+        force: None,
+    });
+    touch(&mut app, window, TouchPhase::Ended, position);
+    let input = app.world().resource::<SemanticInputSnapshot>();
+    assert!(input.phase(Action::Attack).released);
+    assert!(input.phase(Action::Use).pressed);
+    let (mut world, mut captured) = crate::block_use::published_tests::floor_fixture(
+        [4.5, 2.620_01, 8.32],
+        bevy::prelude::Quat::from_rotation_x(-0.9601),
+    );
+    world.insert_resource(input.clone());
+    world
+        .run_system_cached(crate::block_use::produce_block_use)
+        .unwrap();
+    app.update();
+    let input = app.world().resource::<SemanticInputSnapshot>();
+    assert!(input.phase(Action::Use).released);
+    world.insert_resource(input.clone());
+    world
+        .run_system_cached(crate::block_use::produce_block_use)
+        .unwrap();
+    let placed: Vec<_> = captured
+        .drain()
+        .iter()
+        .filter_map(protocol::test_support::transactions::observe_transaction)
+        .filter_map(|tx| tx.item_use().cloned())
+        .filter(|click| click.predicted_success)
+        .map(|click| click.position)
+        .collect();
+    assert_eq!(placed, [[4, 0, 7]]);
+}
+
+#[test]
+fn separate_place_finger_does_not_take_priority_over_held_attack() {
+    let (mut app, window, position) = held_attack(semantic_input::touch::USE);
+    app.world_mut().write_message(TouchInput {
+        window,
+        id: 2,
+        phase: TouchPhase::Started,
+        position,
+        force: None,
+    });
+    app.update();
+    let input = app.world().resource::<SemanticInputSnapshot>();
+    assert!(input.phase(Action::Attack).held && input.phase(Action::Use).pressed);
+    assert!(crate::ordered_interactions::mining_held(
+        None,
+        input,
+        app.world().get_resource(),
+    ));
+}
+
+#[test]
+fn attack_slide_places_a_block_and_keeps_both_buttons_down_until_lift() {
+    use crate::semantic_controls::SemanticTouchTargets;
+    use client_interaction::block_use::BlockUseRuntime;
+    let (mut app, window, at) = attack_slide(semantic_input::touch::USE);
+    let input = app.world().resource::<SemanticInputSnapshot>();
+    assert!(input.phase(Action::Use).pressed);
+    assert_eq!(input.look_delta(), [0.; 2]);
+    let (mut world, mut captured) = crate::block_use::published_tests::floor_fixture(
+        [4.5, 2.620_01, 8.32],
+        bevy::prelude::Quat::from_rotation_x(-0.9601),
+    );
+    world.insert_resource(input.clone());
+    world.insert_resource(std::mem::take(
+        &mut *app.world_mut().resource_mut::<SemanticTouchTargets>(),
+    ));
+    world
+        .run_system_cached(crate::block_use::produce_block_use)
+        .unwrap();
+    let uses = captured
+        .drain()
+        .iter()
+        .filter_map(protocol::test_support::transactions::observe_transaction)
+        .filter_map(|tx| tx.item_use().cloned())
+        .collect::<Vec<_>>();
+    assert_eq!(uses.len(), 1);
+    assert_eq!(
+        uses[0].action,
+        protocol::test_support::transactions::ItemUseAction::ClickBlock
+    );
+    assert!(uses[0].predicted_success);
+    assert_eq!(uses[0].trigger, Some(protocol::ItemUseTrigger::PlayerInput));
+    assert_eq!(uses[0].position, [4, 0, 7]);
+    assert_eq!(
+        world
+            .resource::<BlockUseRuntime>()
+            .last_success_destination(),
+        Some([4, 1, 7])
+    );
+    app.update();
+    let input = app.world().resource::<SemanticInputSnapshot>();
+    for action in [Action::Attack, Action::Use] {
+        assert!(input.phase(action).held && !input.phase(action).pressed);
+    }
+    touch(&mut app, window, TouchPhase::Ended, at);
+    let input = app.world().resource::<SemanticInputSnapshot>();
+    assert!(input.phase(Action::Attack).released && input.phase(Action::Use).released);
 }
 
 /// A tap in the open gem menu copies one report without taking the player to Settings.

@@ -1,4 +1,4 @@
-//! Gameplay touch controls: each finger keeps the control it pressed until it lifts.
+//! Routes gameplay fingers and their button presses through the painted touch layout.
 
 use std::time::Duration;
 
@@ -38,6 +38,8 @@ struct TouchFrame {
     lifted: Vec<TouchContact>,
     /// Controls a finger newly pressed, even if it lifted again in the same frame.
     pressed: Vec<u16>,
+    /// A second button under the finger holding Attack.
+    slide: Option<TouchContact>,
     /// Mod buttons whose finger lifted inside them, in completion order.
     mod_taps: Vec<u16>,
     /// Fingers cancelled this frame, whose ids may already carry a new press.
@@ -117,8 +119,7 @@ fn apply_touch_events(
                 state.move_to(id, position, 0);
             }
             TouchPhase::Ended => {
-                state.move_to(id, position, 0);
-                if let Some(sample) = state.end(id) {
+                if let Some(sample) = state.end_at(id, position, 0, &region) {
                     if let Some(hit_id) = sample
                         .hit_id
                         .filter(|id| touch::UTILITY_CHOICES.contains(id))
@@ -153,7 +154,9 @@ fn apply_touch_events(
             }
         }
     }
-    frame.pressed.extend(state.follow_fingers());
+    let (pressed, slide) = state.follow_fingers_at(region);
+    frame.pressed.extend(pressed);
+    frame.slide = slide;
     Ok(frame)
 }
 
@@ -331,6 +334,7 @@ pub(crate) fn drive_gameplay_touch_targets(
     let TouchFrame {
         mut lifted,
         pressed,
+        slide,
         mod_taps,
         cancelled,
     } = match apply_touch_events(&mut state, events, |position| {
@@ -419,11 +423,8 @@ pub(crate) fn drive_gameplay_touch_targets(
         world_touches.publish_point(frame.point);
     } else {
         world_touches.forget();
+        targets.slide = slide;
     }
-    // Fingers that rest keep the presentation unchanged, so publication may repeat the last frame.
-    client_shell::ui_resources::update(&mut presentation, |presentation| {
-        presentation.set_touch_contacts(held.clone())
-    });
     // The knob draws the finger's own offset; only the routed sample carries its movement.
     let viewport = [window.physical_width(), window.physical_height()].map(|side| side as f32);
     let sprint_steering = locomotion
@@ -447,6 +448,8 @@ pub(crate) fn drive_gameplay_touch_targets(
             targets.pulse(sample);
         }
     }
+    held.extend(targets.slide.iter().cloned());
+    client_shell::ui_resources::update(&mut presentation, |p| p.set_touch_contacts(held));
 }
 
 #[cfg(test)]
